@@ -13,6 +13,7 @@ use flakyfy_core::last_fm::last_fm_radio_recommendation_service::canonical_tag;
 use flakyfy_core::metadata::deezer_metadata_service::FullTrackMeta;
 use flakyfy_core::metadata::genre_normalizer::{GenreNormalizer, GenreTagAction};
 use flakyfy_core::models::domain::Song;
+use flakyfy_core::models::domain::song::PinnedFrom;
 use flakyfy_core::settings::{GenreFallbackSource, GenreSettings, MetadataSettings};
 use flakyfy_core::tagging::tag_guard;
 use flakyfy_core::tagging::{
@@ -32,10 +33,11 @@ use tracing::{debug, error, info, warn};
 use super::placement::{self, get_file_name};
 use super::{BaseDownloadService, RequestedIdentity, get_extension};
 use crate::services::common::acquisition_tracker::acquisition_event_kinds;
-use crate::services::common::album_identity::{LayoutTags, read_layout_tags};
+use crate::services::common::album_identity::{LayoutTags, artist_key, read_layout_tags, without_featured};
 use crate::services::cover_art::CoversOnHand;
 use crate::services::fingerprint::music_brainz_client::{HeartQuestions, Lane};
 use crate::services::library::navidrome_song_path_resolver::get_full_path;
+use crate::services::metadata::DeezerMetadataService;
 use crate::services::soulseek::soulseek_download_service::INCOMING_FOLDER_NAME;
 
 impl BaseDownloadService {
@@ -158,7 +160,7 @@ impl BaseDownloadService {
         }
 
         fill_album_from_file(song, file_path);
-        if album.is_none() && song.album_artist.as_deref().is_none_or(str::is_empty) {
+        if album.is_none() && song.album_artist.as_deref().is_none_or(dotnet::is_blank) {
             self.album_artist_from_catalog_album(song, requested).await;
         }
         Self::apply_single_fallback(song, settings.album_from_title);
@@ -184,18 +186,40 @@ impl BaseDownloadService {
             self.log_song_step(song, acquisition_event_kinds::TAGS, text, Some(why));
         }
 
-        let sibling = self.album_sibling(song, requested, file_path);
+        // The album folder the song joins, else a library song of the same album or a file placed
+        // lately that the library does not list yet.
+        let (sibling, from_library) = match self.album_sibling(song, requested, file_path) {
+            Some(folder) => (Some(folder), false),
+            None => {
+                let library = self.library_sibling(song, requested, album);
+                let found = library.is_some();
+                (library, found)
+            }
+        };
+        let notes_before = song.tag_plan.as_deref().map_or(0, |plan| plan.notes.len());
+        let mut copied_artist = None;
         if let Some(sibling) = &sibling {
+            // What the song carries before the library's album is copied onto it, so an album
+            // folder found when the file is placed gives the result it would have given alone.
+            if from_library {
+                song.library_pin = Some(Box::new(PinnedFrom::of(song)));
+            }
             join_album(song, sibling);
             // The album's disc count, when nothing said it: the song then shows its disc as the
             // album's files do.
             take_disc_count(song, sibling);
+            if from_library {
+                copied_artist = song.album_artist.clone();
+            }
         }
 
         if planned && !settings.tag_rehearsal {
             match album {
                 Some(album) => {
                     album.pin(song);
+                    if let Some(copied) = &copied_artist {
+                        keep_copied_artist(song, copied);
+                    }
                     if let Some(plan) = song.tag_plan.as_deref() {
                         album.capture(plan, song);
                     }
@@ -207,19 +231,28 @@ impl BaseDownloadService {
                 }
             }
         }
+        // The plan notes the library's album wrote, to be taken off again with it.
+        if let Some(pin) = song.library_pin.as_deref_mut() {
+            pin.notes = song
+                .tag_plan
+                .as_deref()
+                .and_then(|plan| plan.notes.get(notes_before..))
+                .unwrap_or_default()
+                .to_vec();
+        }
     }
 
-    /// The album artist of the album a song heart asked for, from the catalog's own listing of
-    /// that album, when nothing before it named one. A song heart's request keeps its album, so
-    /// the chosen release lends no album artist, and the catalog's best hit for the song is
-    /// often the performer's single. A track of a multi-artist album (a soundtrack) then fell
-    /// back to its own performer, and every performer became an album of its own on the library
-    /// server, while an album heart of the same album files them all under the album's artist.
-    /// Taken only from a catalog album of exactly that name whose tracklist holds this song, so
-    /// two albums that share a name stay apart.
+    /// The album artist of the album a song download asked for, read from the catalog's own
+    /// tracklist of that album, when nothing before it named one. A song that keeps the album it
+    /// asked for takes no album artist from a release on another album, and the catalog's best
+    /// hit for one track of a multi-artist album (a soundtrack) is often its performer's single:
+    /// without this the track was filed under its performer, and each performer became an album
+    /// of its own on the library server. Taken only from a catalog album of exactly that name
+    /// whose tracklist holds this song, so two albums that share a name stay apart. The album the
+    /// song was listed from is opened first; otherwise up to three albums found by the name.
     async fn album_artist_from_catalog_album(&self, song: &mut Song, requested: &RequestedIdentity) {
-        /// Albums of that name asked about, and how many of them are opened for their tracklist.
-        const NAMESAKES: i32 = 10;
+        /// How many albums the name search asks for, and how many of its namesakes are opened.
+        const SEARCHED: i32 = 10;
         const OPENED: usize = 3;
         let Some(deezer) = &self.services.deezer else {
             return;
@@ -229,37 +262,82 @@ impl BaseDownloadService {
             return;
         }
         let wanted = SongRef::new(song.title.clone(), song.artist.clone());
-        let hits = deezer.search_albums(&song.album, NAMESAKES, true).await;
-        for hit in hits
+        let listed = Some(requested.track_id.as_str())
+            .filter(|id| !id.is_empty())
+            .or(song.external_id.as_deref())
+            .filter(|id| !id.is_empty())
+            .map(|id| self.backend.listed_album_ids(id, &song.album))
+            .unwrap_or_default();
+        let mut opened: Vec<String> = Vec::new();
+        for id in listed.into_iter().take(1) {
+            opened.push(id.clone());
+            if self
+                .take_album_artist_of(deezer, &id, song, &album_key, &wanted)
+                .await
+            {
+                return;
+            }
+        }
+        let hits = deezer.search_albums_on(&song.album, SEARCHED, true, true).await;
+        let namesakes = hits
             .iter()
             .filter(|hit| SongIdentity::key(&hit.title) == album_key)
-            .take(OPENED)
-        {
-            let Some(detail) = deezer.get_album_detail(&hit.deezer_id).await else {
-                continue;
-            };
-            let artist = detail.artist.trim();
-            let holds = detail.tracks.iter().any(|track| {
-                SongIdentity::same(
-                    &wanted,
-                    &SongRef::new(track.title.clone(), track.artist.clone()),
-                    None,
-                )
-                .is_same()
-            });
-            if !holds || artist.is_empty() {
-                continue;
+            .filter(|hit| !opened.contains(&hit.deezer_id))
+            .take(OPENED);
+        for hit in namesakes {
+            if self
+                .take_album_artist_of(deezer, &hit.deezer_id, song, &album_key, &wanted)
+                .await
+            {
+                return;
             }
-            info!(
-                "Album artist of '{}' is '{artist}', from the catalog's listing of '{}'",
-                song.title, detail.title
-            );
-            song.album_artist = Some(artist.to_string());
-            if Self::is_various_artists(Some(artist)) {
-                song.is_compilation = true;
-            }
-            return;
         }
+    }
+
+    /// Opens the catalog album `id` on the catalog's background lane and, when it is the album
+    /// `album_key` names and its tracklist holds `wanted`, gives the song that album's artist
+    /// (and the compilation flag for a Various Artists album). True when it did.
+    async fn take_album_artist_of(
+        &self,
+        deezer: &DeezerMetadataService,
+        id: &str,
+        song: &mut Song,
+        album_key: &str,
+        wanted: &SongRef,
+    ) -> bool {
+        let Some(detail) = deezer.shared_album_detail(id, true).await.detail else {
+            return false;
+        };
+        let artist = detail.artist.trim();
+        if artist.is_empty() || SongIdentity::key(&detail.title) != album_key {
+            return false;
+        }
+        let holds = detail.tracks.iter().any(|track| {
+            SongIdentity::same(
+                wanted,
+                &SongRef::new(track.title.clone(), track.artist.clone()),
+                None,
+            )
+            .is_same()
+        });
+        if !holds {
+            return false;
+        }
+        info!(
+            "'{}' is filed under '{artist}', the artist of the catalog's '{}'",
+            song.title, detail.title
+        );
+        song.album_artist = Some(artist.to_string());
+        if Self::is_various_artists(Some(artist)) {
+            song.is_compilation = true;
+        }
+        if let Some(plan) = song.tag_plan.as_deref_mut() {
+            plan.notes.push(format!(
+                "album artist '{artist}' from the catalog's tracklist of '{}'",
+                detail.title
+            ));
+        }
+        true
     }
 
     /// The old catalog enrichment, asked for on its own when identification itself failed.
@@ -402,6 +480,11 @@ impl BaseDownloadService {
     /// and a disc count the song lacks always, and with a sure identification (not a rehearsal)
     /// the year, label, catalog number, barcode, disc count, album artist and release group.
     pub(super) fn pin_to_folder(&self, song: &mut Song, sibling: &AlbumSiblingFile) {
+        // An album folder the song found only now outranks the library's album identify copied:
+        // the song is put back as it was before that copy, and the folder is taken as if alone.
+        if let Some(saved) = song.library_pin.take() {
+            saved.put_back(song);
+        }
         join_album(song, sibling);
         take_disc_count(song, sibling);
         if song.tag_plan.is_some() && !self.settings.current().metadata.tag_rehearsal {
@@ -989,9 +1072,35 @@ pub struct AlbumSiblingFile {
     facts: FileFacts,
     grouping: Option<AlbumGrouping>,
     layout: Option<LayoutTags>,
+    /// The file is one of a library song or a file placed lately, not of an album folder.
+    from_library: bool,
 }
 
 impl AlbumSiblingFile {
+    /// The file at `path` of a library song or a file placed lately, read.
+    pub(super) fn read_library(path: &str) -> AlbumSiblingFile {
+        AlbumSiblingFile {
+            from_library: true,
+            ..Self::read(path)
+        }
+    }
+
+    /// The release id the file carries as its album id, when it has one.
+    pub(super) fn album_id(&self) -> Option<&str> {
+        self.grouping
+            .as_ref()
+            .and_then(|grouping| grouping.album_id.as_deref())
+    }
+
+    /// Where the file's album is, as a plan note says it.
+    fn source(&self) -> &'static str {
+        if self.from_library {
+            "the library's own"
+        } else {
+            "the album folder's own"
+        }
+    }
+
     /// The file at `path`, read.
     pub(super) fn read(path: &str) -> AlbumSiblingFile {
         let grouping = KeptIdentityTags::read(Path::new(path), None)
@@ -1004,6 +1113,7 @@ impl AlbumSiblingFile {
             facts: tag_writer_extras::read_facts(path, true),
             grouping,
             layout: read_layout_tags(Path::new(path)),
+            from_library: false,
         }
     }
 }
@@ -1070,7 +1180,8 @@ fn pin_to_sibling(song: &mut Song, sibling: &AlbumSiblingFile) {
     }
     if let Some(plan) = song.tag_plan.as_deref_mut() {
         plan.notes.push(format!(
-            "album facts taken from the album folder's own '{}'",
+            "album facts taken from {} '{}'",
+            sibling.source(),
             get_file_name(&sibling.path)
         ));
     }
@@ -1095,17 +1206,63 @@ fn take_disc_count(song: &mut Song, sibling: &AlbumSiblingFile) {
 /// the new track carries exactly the same ones and lands in that album rather than one of its
 /// own. Not a matching decision, so a rehearsal keeps it too.
 fn join_album(song: &mut Song, sibling: &AlbumSiblingFile) {
+    take_spelling(song, sibling);
     let Some(grouping) = sibling.grouping.clone() else {
         return;
     };
     song.joins_album = Some(grouping);
     if let Some(plan) = song.tag_plan.as_deref_mut() {
         plan.notes.push(format!(
-            "album grouping copied from the album folder's own '{}'",
+            "album grouping copied from {} '{}'",
+            sibling.source(),
             get_file_name(&sibling.path)
         ));
     }
     debug!("{} joins the album of {}", song.title, sibling.path);
+}
+
+/// The album's title and its album artist as the sibling's file spells them, for a song that
+/// names the same album and the same artist another way ("Sgt Pepper's" for "Sgt. Pepper's"), so
+/// the library server reads both as one album. Taken whatever the grouping values are, and in a
+/// rehearsal too: it is no matching decision.
+fn take_spelling(song: &mut Song, sibling: &AlbumSiblingFile) {
+    let facts = &sibling.facts;
+    if let Some(album) = facts
+        .album
+        .as_deref()
+        .map(str::trim)
+        .filter(|album| !album.is_empty())
+        && SongIdentity::key(&song.album) == SongIdentity::key(album)
+    {
+        song.album = album.to_string();
+    }
+    if let Some(theirs) = facts
+        .album_artist
+        .as_deref()
+        .map(str::trim)
+        .filter(|artist| !artist.is_empty())
+    {
+        let own = song
+            .album_artist
+            .as_deref()
+            .filter(|artist| !dotnet::is_blank(artist))
+            .unwrap_or(&song.artist);
+        if artist_key(&without_featured(own)) == artist_key(&without_featured(theirs)) {
+            song.album_artist = Some(theirs.to_string());
+        }
+    }
+}
+
+/// Gives the song back the album artist spelling it copied from the library's album, which an
+/// album walk's pin has just replaced, while the walk's album artist is that same artist.
+pub(super) fn keep_copied_artist(song: &mut Song, copied: &str) {
+    let same = song
+        .album_artist
+        .as_deref()
+        .is_some_and(|now| artist_key(now) == artist_key(copied));
+    if same {
+        song.album_artist = Some(copied.to_string());
+    }
 }
 
 /// A source's own album tag beats nothing, and beats filing the track under its title. Its

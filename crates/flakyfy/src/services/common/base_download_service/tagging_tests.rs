@@ -543,11 +543,12 @@ async fn catalog_only_medium_fills_blanks_only_no_release_facts_written() {
     assert!(!report.fields.contains_key("album"));
 }
 
-// ---- G2: a song heart from a multi-artist album -------------------------------------------
+// ---- G2: one song of a multi-artist album ---------------------------------------------------
 
-/// A soundtrack's song hearted on its own: the catalog's best hit for the song is the
-/// performer's single, and the soundtrack itself (album 7) is listed under `album_artist` with
-/// `tracks`.
+/// The catalog for one song of a film soundtrack downloaded on its own: its best hit for the
+/// song is the performer's single (album 5), and a name search for the soundtrack finds album 7,
+/// listed under `album_artist` with `tracks`. Album 9 is the same soundtrack under "Listed Cast",
+/// holding the song too.
 fn soundtrack_routes(album_artist: &str, tracks: &str) -> Vec<(&'static str, String)> {
     vec![
         (
@@ -560,6 +561,16 @@ fn soundtrack_routes(album_artist: &str, tracks: &str) -> Vec<(&'static str, Str
             "/album/7",
             r#"{"id":7,"title":"A Film Soundtrack","record_type":"album","nb_tracks":2,"release_date":"2025-06-20","artist":{"name":"ALBUM_ARTIST"}}"#
                 .replace("ALBUM_ARTIST", album_artist),
+        ),
+        (
+            "/album/9/tracks",
+            r#"{"data":[{"id":51,"title":"Song One","duration":200,"artist":{"name":"Performer A"}}]}"#
+                .to_string(),
+        ),
+        (
+            "/album/9",
+            r#"{"id":9,"title":"A Film Soundtrack","record_type":"album","nb_tracks":1,"release_date":"2025-06-20","artist":{"name":"Listed Cast"}}"#
+                .to_string(),
         ),
         (
             "/album/5",
@@ -575,15 +586,32 @@ fn soundtrack_routes(album_artist: &str, tracks: &str) -> Vec<(&'static str, Str
     ]
 }
 
-/// The song hearted and landed; the download's folder lives as long as the returned `Tagging`.
-async fn soundtrack_song_heart(routes: Vec<(&'static str, String)>) -> (Tagging, String) {
+/// Song One of the soundtrack, downloaded on its own in `layout`, with these catalog album ids
+/// as the albums it was listed from, filed by `template` with the Custom layout, else Flat. The
+/// temp folder lives as long as the returned `Tagging`.
+async fn soundtrack_song(
+    routes: Vec<(&'static str, String)>,
+    template: Option<&'static str>,
+    listed: &[&str],
+) -> (Tagging, String) {
     let song = Song {
         artist: "Performer A".into(),
         title: "Song One".into(),
         album: "A Film Soundtrack".into(),
+        track: Some(1),
         ..Default::default()
     };
-    let tagging = build_with(vec![("1", song)], serve(routes).await, Options::default()).await;
+    let options = Options {
+        layout: if template.is_some() {
+            FolderStructure::Custom
+        } else {
+            FolderStructure::Flat
+        },
+        template,
+        ..Default::default()
+    };
+    let tagging = build_with(vec![("1", song)], serve(routes).await, options).await;
+    *tagging.harness.backend.listed_albums.lock() = listed.iter().map(|id| id.to_string()).collect();
     let root = tagging.root().to_path_buf();
     tagging.harness.backend.land(move |_, _| {
         landed_flac(&root, "peer share", |file| {
@@ -596,11 +624,13 @@ async fn soundtrack_song_heart(routes: Vec<(&'static str, String)>) -> (Tagging,
     (tagging, path)
 }
 
+const SOUNDTRACK_TRACKS: &str = r#"{"id":51,"title":"Song One","duration":200,"artist":{"name":"Performer A"}},
+    {"id":52,"title":"Song Two","duration":180,"artist":{"name":"Performer B"}}"#;
+
 #[tokio::test]
-async fn song_heart_from_a_multi_artist_album_takes_the_albums_own_artist() {
-    let tracks = r#"{"id":51,"title":"Song One","duration":200,"artist":{"name":"Performer A"}},
-                    {"id":52,"title":"Song Two","duration":180,"artist":{"name":"Performer B"}}"#;
-    let (_tagging, path) = soundtrack_song_heart(soundtrack_routes("Film Cast", tracks)).await;
+async fn one_song_of_a_soundtrack_is_filed_under_the_soundtracks_artist() {
+    let routes = soundtrack_routes("Film Cast", SOUNDTRACK_TRACKS);
+    let (_tagging, path) = soundtrack_song(routes, None, &[]).await;
 
     assert_eq!(vorbis(&path, "ALBUM").as_deref(), Some("A Film Soundtrack"));
     assert_eq!(vorbis(&path, "ALBUMARTIST").as_deref(), Some("Film Cast"));
@@ -608,12 +638,47 @@ async fn song_heart_from_a_multi_artist_album_takes_the_albums_own_artist() {
 }
 
 #[tokio::test]
-async fn song_heart_keeps_its_performer_when_the_albums_namesake_does_not_list_the_song() {
+async fn an_album_of_the_same_name_that_does_not_list_the_song_lends_no_artist() {
     let tracks = r#"{"id":81,"title":"Something Else","duration":210,"artist":{"name":"Someone Else"}}"#;
-    let (_tagging, path) = soundtrack_song_heart(soundtrack_routes("Someone Else", tracks)).await;
+    let routes = soundtrack_routes("Someone Else", tracks);
+    let (_tagging, path) = soundtrack_song(routes, None, &[]).await;
 
     assert_eq!(vorbis(&path, "ALBUM").as_deref(), Some("A Film Soundtrack"));
     assert_eq!(vorbis(&path, "ALBUMARTIST").as_deref(), Some("Performer A"));
+}
+
+#[tokio::test]
+async fn the_album_a_song_was_listed_from_is_asked_before_any_namesake() {
+    // Album 7, the name search's namesake, lists the song too, under another artist.
+    let routes = soundtrack_routes("Namesake Cast", SOUNDTRACK_TRACKS);
+    let (_tagging, path) = soundtrack_song(routes, None, &["9"]).await;
+
+    assert_eq!(vorbis(&path, "ALBUMARTIST").as_deref(), Some("Listed Cast"));
+}
+
+#[tokio::test]
+async fn one_song_of_a_soundtrack_lands_in_the_soundtracks_album_folder() {
+    // A layout whose album folder sits under the album's artist, as an album heart files it.
+    let routes = soundtrack_routes("Film Cast", SOUNDTRACK_TRACKS);
+    let template = Some("{Album Artist}/{Album}/{Track:00} - {Title}");
+    let (_tagging, path) = soundtrack_song(routes, template, &[]).await;
+
+    assert_eq!(
+        vorbis(&path, "ALBUMARTIST").as_deref(),
+        Some("Film Cast"),
+        "{path}"
+    );
+    let path = Path::new(&path);
+    let album_folder = path.parent().expect("an album folder");
+    let artist_folder = album_folder.parent().expect("an artist folder");
+    assert_eq!(
+        album_folder.file_name().and_then(|n| n.to_str()),
+        Some("A Film Soundtrack")
+    );
+    assert_eq!(
+        artist_folder.file_name().and_then(|n| n.to_str()),
+        Some("Film Cast")
+    );
 }
 
 // ---- H: the database down and the catalog throttled ---------------------------------------
@@ -1602,11 +1667,11 @@ async fn fetch_nostalgia(on_album: fn(&str) -> Option<i32>, by_walk: bool) -> (T
         assert!(walked);
     } else {
         let album = nostalgia_album();
-        service.hold_album_listing("test", &album);
+        let hold = service.hold_album_listing("test", &album).expect("held");
         for (id, ..) in NOSTALGIA_TRACKS {
             tagging.download(id).await.expect("downloaded");
         }
-        service.finish_album_listing("test", &album).await;
+        service.finish_album_listing("test", &album, hold).await;
         // The hold is over: the next download of a listed song is its own again.
         assert!(service.held_album("1").is_none());
     }

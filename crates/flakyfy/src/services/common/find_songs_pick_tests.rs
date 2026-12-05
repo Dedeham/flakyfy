@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use flakyfy_core::fingerprint::heart_gate::{
-    AcquisitionOrigin, HeardReading, HeardRecording, HeartGate, WaitingFor,
+    AcquisitionOrigin, ExpectedSeconds, HeardReading, HeardRecording, HeartGate, WaitingFor,
 };
 use flakyfy_core::models::download::AcquisitionCandidate;
 use flakyfy_core::settings::{
@@ -852,8 +852,9 @@ impl HeartGates for PickGates {
             r: Some(pick_r()),
             heard: None,
             heard_seconds: None,
+            expected_seconds: ExpectedSeconds::NotComputed,
+            legacy_heard_seconds: None,
             reading: HeardReading::NotHeard,
-            stand_in: None,
         };
         match self.hold {
             Some(waiting_for) => GateStart::Hold {

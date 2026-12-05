@@ -13,7 +13,8 @@
 //!     for the server's own country only (neither knows another country's chart). The genre
 //!     charts, the rooms and other countries' lists have no stand-in: they keep their last list.
 //!   - An artist's ranking is Last.fm's play counts when a key is set, each row dressed by
-//!     Deezer's own top list; without a key, Deezer's list is the ranking.
+//!     Deezer's own top list; without a key, or with one Last.fm refuses, Deezer's list is the
+//!     ranking.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -27,8 +28,8 @@ use flakyfy_core::charts::chart_settings::{
     playlist_name, table_genre_name,
 };
 use flakyfy_core::charts::top_songs::{
-    APPLE_SOURCE, CatalogTrack, CountedTrack, DEEZER_SOURCE, MAX_ROWS, PlannedRow, library_hit,
-    library_query, library_title_query, merge, one_row_per_library_song,
+    APPLE_SOURCE, CatalogTrack, CountedTrack, DEEZER_SOURCE, LIBRARY_SONGS, LIBRARY_TITLE_SONGS, MAX_ROWS,
+    PlannedRow, library_hit, library_query, library_title_retry, merge, one_row_per_library_song,
 };
 use flakyfy_core::common::dotnet::is_blank;
 use flakyfy_core::common::{SongIdentity, skipped_takes};
@@ -271,7 +272,10 @@ impl TopSongsService {
     }
 
     fn has_last_fm_key(&self) -> bool {
-        self.inner.last_fm.as_ref().is_some_and(|l| l.has_api_key())
+        self.inner
+            .last_fm
+            .as_ref()
+            .is_some_and(|l| l.key_usable_for("artist.gettoptracks"))
     }
 
     // ---- artists ---------------------------------------------------------------------------
@@ -314,7 +318,11 @@ impl TopSongsService {
     }
 
     async fn build_artist(&self, name: &str, known: Option<String>) -> (TopList, bool) {
-        let last_fm = self.inner.last_fm.clone().filter(|l| l.has_api_key());
+        let last_fm = self
+            .inner
+            .last_fm
+            .clone()
+            .filter(|l| l.key_usable_for("artist.gettoptracks"));
         let name_owned = name.to_string();
         let counts_task = async move {
             match last_fm {
@@ -850,7 +858,11 @@ impl TopSongsService {
                 error: Some(apple_error),
             };
         }
-        let last_fm = self.inner.last_fm.as_ref().filter(|l| l.has_api_key());
+        let last_fm = self
+            .inner
+            .last_fm
+            .as_ref()
+            .filter(|l| l.key_usable_for("geo.gettoptracks"));
         if let (Some(last_fm), Some(code)) = (last_fm, country)
             && let Some(name) = self
                 .inner
@@ -1027,7 +1039,7 @@ impl TopSongsService {
                     let hits = self
                         .inner
                         .metadata
-                        .search_songs_by_artist_title(&row.artist, &row.title, 1, None)
+                        .search_songs_by_artist_title(&row.artist, &row.title, 1, None, None)
                         .await;
                     match hits.into_iter().next() {
                         Some(song) => {
@@ -1074,13 +1086,15 @@ impl TopSongsService {
         songs
     }
 
-    /// The library song each row already is, or None, in row order. `search_songs` searches the
-    /// caller's library and answers its song list (Navidrome's searchResult3 songs), or None when
-    /// it could not. A row is the library's only when it is the same recording, by the rule radio
-    /// uses to play a library copy in place of an outside one.
+    /// The library song each row already is, or None, in row order. `search_songs(query, songs)`
+    /// searches the caller's library for up to `songs` songs and answers its song list
+    /// (Navidrome's searchResult3 songs), or None when it could not. A row is the library's only
+    /// when it is the same recording, by the rule radio uses to play a library copy in place of an
+    /// outside one. A row searched by artist and title with no copy found is searched once more by
+    /// the bare title where that can find one ([`library_title_retry`]).
     pub async fn match_library<F, Fut>(rows: &[TopSong], search_songs: F) -> Vec<Option<Value>>
     where
-        F: Fn(String) -> Fut,
+        F: Fn(String, usize) -> Fut,
         Fut: Future<Output = Option<Vec<Value>>>,
     {
         Self::match_library_with(rows, search_songs, &MatchSession::none()).await
@@ -1088,14 +1102,15 @@ impl TopSongsService {
 
     /// [`Self::match_library`] under a session: a row the library already answered it lacks is
     /// not searched, and every answer is recorded. A row it matched is searched each time, so
-    /// the song comes back as the library has it now.
+    /// the song comes back as the library has it now. A row's two searches are recorded as one
+    /// answer under its first query; a second search that got no answer records nothing.
     pub async fn match_library_with<F, Fut>(
         rows: &[TopSong],
         search_songs: F,
         session: &MatchSession<'_>,
     ) -> Vec<Option<Value>>
     where
-        F: Fn(String) -> Fut,
+        F: Fn(String, usize) -> Fut,
         Fut: Future<Output = Option<Vec<Value>>>,
     {
         // Plain futures behind a semaphore, not a stream combinator: a combinator's closures
@@ -1105,22 +1120,19 @@ impl TopSongsService {
         let searches = rows.iter().map(|row| {
             let (artist, title) = (row.song.artist.clone(), row.song.title.clone());
             let query = library_query(&artist, &title);
-            let search = (!session.skips(&query)).then(|| search_songs(query.clone()));
+            let search = (!session.skips(&query)).then(|| search_songs(query.clone(), LIBRARY_SONGS));
             let gate = &gate;
             async move {
                 let search = search?;
+                // Both searches of a row run in one turn, so no more than four run at once.
                 let _turn = gate.acquire().await.ok()?;
                 let hits = search.await?;
                 let mut hit = library_hit(&artist, &title, &hits).cloned();
                 if hit.is_none()
-                    && let Some(by_title) = library_title_query(&artist, &title)
+                    && let Some(by_title) = library_title_retry(&artist, &title, &hits)
                 {
-                    // The file may be credited to another name of the artist ("Ye" for "Kanye
-                    // West"); the title alone finds it, and the same rule judges the hits. Held
-                    // inside this turn, so searches stay four at a time; the one miss recorded
-                    // below covers both, so the retry is not repeated.
-                    let by_title_hits = search_songs(by_title).await?;
-                    hit = library_hit(&artist, &title, &by_title_hits).cloned();
+                    let more = search_songs(by_title, LIBRARY_TITLE_SONGS).await?;
+                    hit = library_hit(&artist, &title, &more).cloned();
                 }
                 session.record(&query, hit.as_ref());
                 hit

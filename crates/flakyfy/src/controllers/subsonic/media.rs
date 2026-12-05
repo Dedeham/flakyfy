@@ -1,13 +1,13 @@
 //! `stream`, `download`, `getCoverArt` and `getTranscodeDecision`.
 
 use std::io::SeekFrom;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -32,25 +32,36 @@ use tracing::{debug, error, info, warn};
 
 use super::action_helpers::MAX_REQUEST_BODY;
 use super::caller_checks::{
-    SubsonicCall, file, is_first_byte_request, is_successful_subsonic_response, refuse_unless_signed_in,
-    requester_for, signed_in_user,
+    SubsonicCall, file, is_successful_subsonic_response, refuse_unless_signed_in, requester_for,
+    signed_in_user,
 };
+use super::media_convert::{self, Funnel};
 use crate::app::AppState;
 use crate::http::catch_all;
 use crate::http::error::{AppError, AppResult, json_status, problem};
 use crate::http::routes::RouteSet;
 use crate::http::static_files::{RangeOutcome, parse_range};
+use crate::middleware::client_address::ClientAddress;
+use crate::middleware::family_gate::sighting;
 use crate::services::common::heart_acquisition_coordinator::track_base_key;
+use crate::services::common::listening_plays::ListeningPlays;
 use crate::services::common::track_acquisition_queue::{Completion, PlayOutcome};
 use crate::services::cover_art::local_cover_cache::{CoverPicture, Fetched, NotKept};
-use crate::services::family::{FamilyCaller, LibraryScope, audio_gate, family_caller};
+use crate::services::family::device_registry::detected_device_id;
+use crate::services::family::{FamilyCaller, audio_gate, family_caller};
 use crate::services::fingerprint::music_brainz_client::heart_song;
+use crate::services::i_download_service::DirectStreamInfo;
+use crate::services::i_download_service::StreamPlay;
 use crate::services::i_music_metadata_service::IMusicMetadataService;
-use crate::services::library::{GeneratedPlaylist, navidrome_song_list};
+use crate::services::library::GeneratedPlaylist;
+use crate::services::prefetch::convert_rules::{Ask, AskOf, GateClient};
+use crate::services::prefetch::held_files::{Candidate, Held, ServeInputs};
 use crate::services::prefetch::{Capture, FpcalcClass, Source, from_start, sample_cap, sample_id_of};
 use crate::services::soulseek::soulseek_download_service::played_size;
 use crate::services::subsonic::subsonic_proxy_service::content_type_of;
 use crate::services::subsonic::{CredentialVerdict, SubsonicProxyService};
+use crate::services::you_tube::LoudnessClass;
+use crate::services::you_tube::pin_recheck::{PlayStart, play_start};
 
 pub fn routes() -> RouteSet {
     // The audio endpoints take HEAD themselves (see `audio_head`), at both spellings.
@@ -69,6 +80,10 @@ pub fn routes() -> RouteSet {
             "getTranscodeDecision",
             get(get_transcode_decision).post(get_transcode_decision),
         )
+        .subsonic(
+            "getTranscodeStream",
+            get(get_transcode_stream).post(get_transcode_stream),
+        )
 }
 
 // ---------------------------------------------------------------------------------------
@@ -77,16 +92,33 @@ pub fn routes() -> RouteSet {
 
 /// Downloads on-the-fly if needed, or streams directly in Stream mode.
 pub async fn stream(State(state): State<AppState>, req: Request) -> AppResult {
+    serve_stream(state, req, true, None).await
+}
+
+/// `stream`'s answer. `player_stream`: the request is a player's stream, so one from the first
+/// byte is that player starting the song; `download` serves an outside song through here too,
+/// and a download starts nothing. `forced`: the song id and the ask `getTranscodeStream`
+/// decoded, in place of the request's own.
+async fn serve_stream(
+    state: AppState,
+    req: Request,
+    player_stream: bool,
+    forced: Option<(String, AskOf)>,
+) -> AppResult {
+    let arrived = tokio::time::Instant::now();
+    // This request's place among the player's play starts (the scrobble path's share the
+    // sequence), taken before anything is awaited, so a later start always has a larger one.
+    let start = state.prefetch.play_start();
     let caller = family_caller(req.extensions()).cloned();
-    let address = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(address)| address.ip());
+    let address = ClientAddress::of(req.extensions());
     let call = match SubsonicCall::read(&state, req).await {
         Ok(call) => call,
         Err(response) => return Ok(response),
     };
-    let id = call.param("id").to_string();
+    let (id, forced) = match forced {
+        Some((id, ask)) => (id, Some(ask)),
+        None => (call.param("id").to_string(), None),
+    };
     // Needed so a failure here can answer with a real Subsonic error envelope instead
     // of the bare JSON this method used to emit.
     let format = call.format();
@@ -111,13 +143,16 @@ pub async fn stream(State(state): State<AppState>, req: Request) -> AppResult {
         "STREAM-IN client={client_name} id={id} isExternal={} range={range_in} ua={ua_in}",
         if is_external { "True" } else { "False" }
     );
+    if player_stream && !is_external {
+        note_listening(&state, &call, address, &id).await;
+    }
 
     if !is_external {
         let response = call.proxy.relay_stream(&call.parameters).await;
-        // Navidrome took the sign-in, so a play of a library song moves the songs fetched ahead
-        // along its queue too.
+        // Navidrome took the sign-in, so a play of a library song moves the listener's next-up
+        // songs on, and the songs fetched ahead along its queue too.
         if response.status().is_success() {
-            note_playing(&state, &call, caller.as_ref(), &id, None);
+            play_started(&state, &call, caller.as_ref(), address, &id, player_stream, start);
         }
         return Ok(response);
     }
@@ -130,11 +165,21 @@ pub async fn stream(State(state): State<AppState>, req: Request) -> AppResult {
 
     let provider = provider.unwrap_or_default();
     let external_id = external_id.unwrap_or_default();
+    // What the client asks of the song (its format and size, a time seek), read once: every play
+    // check below reads it, so a time seek of a playing song never counts as a new play.
+    let request = stream_play(&state, &call, caller.as_ref(), address).await;
+    let endpoint = if player_stream { "stream" } else { "download" };
+    let outside = media_convert::read_outside(&state, &call, &request, &id, endpoint, forced, arrived);
+    let _ = call.outside.set(outside);
+    if player_stream {
+        note_listening(&state, &call, address, &id).await;
+    }
 
-    if is_first_byte_request(call.method().as_str(), call.header("Range").as_deref()) {
+    if call.starts_play() {
         // A stream and a heart of one song id meet on one registered routing.
         state.external_id_registry.resolve_song(&external_id, true);
         warm_up_playing(&state, &external_id);
+        play_started(&state, &call, caller.as_ref(), address, &id, player_stream, start);
         // A play of a held song is one of the shim's round events.
         if !state
             .soulseek_holds
@@ -145,92 +190,66 @@ pub async fn stream(State(state): State<AppState>, req: Request) -> AppResult {
         }
     }
 
-    // Flakyfy's apps read the bytes they get, whatever the listing declared, so a song with a file
-    // here (fetched ahead, or kept by a heart) plays as that file there, for every play that
-    // starts on it, and every other play of theirs keeps the preview it started on. With getting
-    // songs ahead off and Wait for lossless on play on, every play takes the path below, which
-    // serves a kept file and waits for a copy not kept yet.
-    let prefetching = state.settings.current().prefetch.enabled;
-    let waits_for_lossless = state.settings.current().subsonic.wait_for_lossless_on_play;
-    let flakyfy_app = draws_its_own_marks(&call);
-    let owned = flakyfy_app
-        && !prefetching
-        && !waits_for_lossless
-        && state
-            .local_library
-            .get_local_path_for_external_song(&provider, &external_id)
-            .await
-            .is_some_and(|path| Path::new(&path).is_file());
-    if prefetching || owned {
-        // Who is asking only names the play; a lookup that fails leaves it to the address.
-        let who = signed_in_user(&state, &call).await.unwrap_or_default();
-        note_playing(&state, &call, caller.as_ref(), &id, Some(who.clone()));
-        if flakyfy_app {
-            let play = FlakyfyPlay {
-                caller: caller.as_ref(),
-                who: &who,
-                address,
-                provider: &provider,
-                external_id: &external_id,
-                id: &id,
-                format: &format,
-            };
-            return match play_in_flakyfy_app(&state, &call, &play).await {
-                Ok(response) => Ok(response),
-                Err(error) => {
-                    error!("Failed to stream track {id}: {error:#}");
-                    Ok(json_status(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        &json!({ "error": format!("Failed to stream: {error}") }),
-                    ))
-                }
-            };
-        }
+    // What this caller's next play takes, by the one choice every row of the song is decided by
+    // too (`HeldFiles::candidate`): a Flakyfy app's copy fetched ahead or kept version, or with Wait
+    // for lossless on play the kept version, then a copy fetched ahead. A song with a file here
+    // plays as that file in a Flakyfy app, for every play that starts on it, and every other play of
+    // theirs keeps the video it started on.
+    let listener = signed_in_user(&state, &call).await.unwrap_or_default();
+    let video = play_video(&state, &external_id, &request);
+    let inputs = stream_inputs(&state, &call, caller.as_ref(), &listener, video.as_deref());
+    let candidate = state.held_files().candidate(&inputs, &provider, &external_id);
+    let owned = inputs.octo_app && !inputs.prefetch_on && !inputs.lossless && candidate.is_some();
+    if inputs.octo_app && (inputs.prefetch_on || owned) {
+        let play = FlakyfyPlay {
+            caller: caller.as_ref(),
+            address,
+            provider: &provider,
+            external_id: &external_id,
+            id: &id,
+            format: &format,
+            stream: &request,
+            candidate: candidate.as_ref(),
+        };
+        return match play_in_flakyfy_app(&state, &call, &play).await {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                error!("Failed to stream track {id}: {error:#}");
+                Ok(json_status(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({ "error": format!("Failed to stream: {error}") }),
+                ))
+            }
+        };
     }
 
-    // A local file may only be served under an external id when this session DECLARES
-    // that id as lossless. search3 already told the client a suffix, bitrate and size,
-    // and a player picks its decoder from those, so handing back different bytes is
-    // what makes tracks silently refuse to start. With the default settings the
-    // lossless copy is reached as its own library track after the rescan instead.
-    if state.settings.current().subsonic.wait_for_lossless_on_play {
-        let listener = signed_in_user(&state, &call).await.ok();
-        let mut local_path = own_version(&state, listener.as_deref(), &provider, &external_id).await;
-        // A song fetched ahead is that lossless copy too, while getting songs ahead is on, for a
-        // caller whose plays keep copies.
-        let mut ahead = false;
-        if local_path.is_none()
-            && prefetching
-            && let Some(ready) = state.prefetch.store().ready(&provider, &external_id)
-            && state.prefetch.may_keep_copies(
-                &signed_in_user(&state, &call).await.unwrap_or_default(),
-                caller.as_ref(),
-            )
-        {
-            local_path = Some(ready.to_string_lossy().into_owned());
-            ahead = true;
-        }
-        if let Some(local_path) = local_path {
-            match outside_file(&state, &call, caller.as_ref(), &local_path).await {
-                OutsideFile::Serve => {
-                    let source = file_source(&state, &provider, &external_id, &local_path, ahead);
-                    if ahead {
-                        state.prefetch.store().touch(&provider, &external_id);
-                    }
-                    heard_file(&state, &call, &provider, &external_id, source, &local_path).await;
-                    return serve_file(&call, &local_path).await;
+    // A local file may only be served under an external id when this session DECLARES that id as
+    // lossless: a player picks its decoder from the suffix, bit rate and size it was told, and
+    // different bytes make tracks silently refuse to start.
+    if inputs.lossless
+        && let Some(file) = &candidate
+    {
+        match outside_file(&state, &call, caller.as_ref(), &file.path).await {
+            OutsideFile::Serve => {
+                let source = file_source(&state, &provider, &external_id, &file.path, file.ahead);
+                if file.ahead {
+                    state.prefetch.store().touch(&provider, &external_id);
                 }
-                OutsideFile::Relayed(response) => return Ok(response),
-                // Not this caller's to have as a file: it plays from its source below.
-                OutsideFile::Withheld => {}
+                heard_file(&state, &call, &provider, &external_id, source, &file.path).await;
+                return media_convert::serve_outside_file(&state, &call, &external_id, &file.path).await;
             }
+            OutsideFile::Relayed(response) => return Ok(response),
+            // Not this caller's to have as a file: it plays from its source below.
+            OutsideFile::Withheld => {}
         }
     }
 
     match play_external(
         &state,
         &call,
+        &request,
         caller.as_ref(),
+        address,
         &provider,
         &external_id,
         &id,
@@ -249,36 +268,121 @@ pub async fn stream(State(state): State<AppState>, req: Request) -> AppResult {
     }
 }
 
-/// A play from the first byte tells the songs fetched ahead what is playing, in the background:
-/// the stream never waits for it. `who` is the signed-in listener when already known.
-fn note_playing(
+/// A player's stream from its first byte is that player starting the song, which drops the wait
+/// Download on play holds there for another song. Looked at only while some play waits.
+async fn note_listening(state: &AppState, call: &SubsonicCall, address: Option<IpAddr>, id: &str) {
+    let listening = state.heart_acquisition_coordinator.listening();
+    if listening.is_empty() || !call.starts_play() {
+        return;
+    }
+    let Ok(who) = signed_in_user(state, call).await else {
+        return;
+    };
+    listening.started(&ListeningPlays::player_key(&who, address, call.param("c")), id);
+}
+
+/// How many outside songs after the one starting are measured ahead.
+const LOUDNESS_AHEAD: usize = 3;
+
+/// A play from the first byte, in the background (the stream never waits for it): the
+/// listener's player moves on to this song whatever Prefetch says, the next outside songs of
+/// what it plays from are measured ahead (a `stream` play only, never an offline copy), and with
+/// Prefetch on the songs fetched ahead follow, from the same reading of what plays next. `start`
+/// is the number the request took from the prefetch service as it arrived (E23a, the one
+/// sequence scrobble starts share), so a start that lands after a newer one of the same player
+/// moves nothing.
+fn play_started(
     state: &AppState,
     call: &SubsonicCall,
     caller: Option<&FamilyCaller>,
+    address: Option<IpAddr>,
     id: &str,
-    who: Option<String>,
+    player_stream: bool,
+    start: u64,
 ) {
-    if !state.settings.current().prefetch.enabled
-        || !is_first_byte_request(call.method().as_str(), call.header("Range").as_deref())
-    {
+    if !call.starts_play() || id.is_empty() {
         return;
     }
+    let offline = call
+        .header("X-Octo-Purpose")
+        .is_some_and(|purpose| purpose.trim().eq_ignore_ascii_case("offline"));
+    let measure = player_stream && !offline;
     let (state, caller, id) = (state.clone(), caller.cloned(), id.to_string());
     let (parameters, proxy) = (call.parameters.clone(), call.proxy.clone());
+    let client = call.param("c").to_string();
     tokio::spawn(async move {
-        let who = match who {
-            Some(who) => Some(who),
-            None => state
-                .request_identity
-                .username(&parameters, &proxy)
-                .await
-                .ok()
-                .flatten(),
+        let who = state
+            .request_identity
+            .username(&parameters, &proxy)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if who.trim().is_empty() {
+            return;
+        }
+        let player = ListeningPlays::player_key(&who, address, &client);
+        let Some(inputs) = state.prefetch.note_play(&player, &who, &id, start) else {
+            return;
         };
-        if let Some(who) = who.filter(|w| !w.is_empty()) {
-            state.prefetch.on_playing(&who, &id, caller.as_ref()).await;
+        if measure {
+            let next = state.prefetch.next_up(&inputs, &id, LOUDNESS_AHEAD);
+            state
+                .stream_size_warmer
+                .ask_loudness_for(&player, LoudnessClass::Next, &next);
+        }
+        if state.settings.current().prefetch.enabled {
+            state
+                .prefetch
+                .on_playing(&who, &id, caller.as_ref(), &inputs)
+                .await;
         }
     });
+}
+
+/// The serve inputs of one stream request: who asks, the family caller, the client as the family
+/// gate read it, the serve rules now, presence read from the disk, and the video the play starts
+/// on.
+fn stream_inputs<'a>(
+    state: &AppState,
+    call: &SubsonicCall,
+    caller: Option<&'a FamilyCaller>,
+    user: &'a str,
+    next_video: Option<&'a str>,
+) -> ServeInputs<'a> {
+    let settings = state.settings.current();
+    let user_agent = call.header("User-Agent").unwrap_or_default();
+    let client = call
+        .own_ask
+        .as_ref()
+        .map_or_else(|| GateClient::of(call.param("c"), &user_agent), |own| own.client);
+    let user = Some(user).filter(|user| !user.trim().is_empty());
+    ServeInputs {
+        user,
+        caller,
+        octo_app: draws_its_own_marks(call),
+        prefetch_on: settings.prefetch.enabled,
+        lossless: state.serve_lossless(),
+        client,
+        acoust_id_on: state.acoust_id.is_on(),
+        lossless_timeout_zero: settings.subsonic.lossless_wait_timeout_seconds <= 0,
+        play_target: state.family_write_gate.play_target(user).is_some(),
+        check_disk: true,
+        next_video,
+    }
+}
+
+/// The video a play of the outside song `external_id` streams: the one this request's play is
+/// bound to, else the one the song's next play starts on. None for a song with no routing.
+fn play_video(state: &AppState, external_id: &str, request: &StreamPlay) -> Option<String> {
+    let registry = &state.external_id_registry;
+    if let Some(binding) = registry.bound_play(external_id, request) {
+        return Some(binding.video);
+    }
+    registry
+        .row_facts_raw(external_id)
+        .filter(|raw| raw.registered)
+        .and_then(|raw| raw.video)
 }
 
 /// While song hearts can go to Lidarr, a play of an outside song from its first byte asks ahead
@@ -308,16 +412,19 @@ fn warm_up_playing(state: &AppState, external_id: &str) {
         .or_else(|| routing.external_album_id.clone());
     state.music_brainz.warm_up(
         external_id,
-        heart_song(&routing),
+        heart_song(
+            &routing,
+            crate::services::common::expected_length::stored_expected(&routing),
+        ),
         album,
         state.deezer_metadata.clone(),
     );
 }
 
-/// Who a first-byte play of an outside song is heard by: the signed-in listener, when there is
-/// one and the request starts at the first byte.
-async fn heard_by_whom(state: &AppState, call: &SubsonicCall) -> Option<String> {
-    if !is_first_byte_request(call.method().as_str(), call.header("Range").as_deref()) {
+/// Who a play of an outside song that starts here is heard by: the signed-in listener, when
+/// there is one and the request starts a play.
+pub(super) async fn heard_by_whom(state: &AppState, call: &SubsonicCall) -> Option<String> {
+    if !call.starts_play() {
         return None;
     }
     signed_in_user(state, call)
@@ -359,17 +466,30 @@ fn played_mark(state: &AppState, call: &SubsonicCall, external_id: &str, user: &
     }
 }
 
-/// The song's length as the routing knows it.
-fn song_seconds(state: &AppState, external_id: &str) -> Option<i32> {
-    state
-        .external_id_registry
-        .resolve_song(external_id, false)
-        .and_then(|routing| routing.snapshot().duration)
-        .filter(|seconds| *seconds > 0)
+/// The length of what a heard capture of the song played: its record's, else the length the
+/// song knows for the heard video, else a heard file's or copy's own. Never the catalog's.
+pub(super) fn heard_capture_seconds(
+    state: &AppState,
+    external_id: &str,
+    record: &HeardRecord,
+) -> Option<i32> {
+    use crate::services::fingerprint::heard_length::{file_seconds, recorded_seconds};
+    recorded_seconds(
+        Some(state.external_id_registry.as_ref()),
+        external_id,
+        Some(record),
+    )
+    .or_else(|| match &record.source {
+        HeardSource::Library { path } | HeardSource::Acquired { path } => {
+            file_seconds(path).and_then(|seconds| i32::try_from(seconds).ok())
+        }
+        HeardSource::Copy { .. } => state.heard_samples.copy_seconds(&record.source),
+        HeardSource::Video { .. } => None,
+    })
 }
 
 /// Whose `fpcalc` run a play's sample is: a heart's when the listener holds the song.
-fn sample_class(state: &AppState, provider: &str, external_id: &str, user: &str) -> FpcalcClass {
+pub(super) fn sample_class(state: &AppState, provider: &str, external_id: &str, user: &str) -> FpcalcClass {
     let holds = state
         .soulseek_holds
         .records_for(&track_base_key(provider, external_id));
@@ -383,45 +503,16 @@ fn sample_class(state: &AppState, provider: &str, external_id: &str, user: &str)
     }
 }
 
-/// The song's file here for `user`: the version kept for them, else the one kept for nobody in
-/// particular, else the most recently landed one, so a person with no version of their own still
-/// plays the song's file.
-async fn own_version(
-    state: &AppState,
-    user: Option<&str>,
-    provider: &str,
-    external_id: &str,
-) -> Option<String> {
-    let user = user.filter(|user| !user.trim().is_empty());
-    let mine = match user {
-        Some(user) => {
-            state
-                .local_library
-                .get_local_path_for_external_song_as(Some(user), provider, external_id)
-                .await
-        }
-        None => None,
-    };
-    let found = match mine {
-        Some(path) => Some(path),
-        None => {
-            state
-                .local_library
-                .get_local_path_for_external_song(provider, external_id)
-                .await
-        }
-    };
-    found.filter(|path| Path::new(path).is_file())
-}
-
-/// Keeps `source` as what `user` heard of the song now, with the played mark, and the id of its
-/// sample when its prints are already stored. Answers the record kept.
-fn keep_heard(
+/// Keeps `source` as what `user` heard of the song now, with the played mark, the length of what
+/// played when the answer named it, and the id of its sample when its prints are already stored.
+/// Answers the record kept.
+pub(super) fn keep_heard(
     state: &AppState,
     call: &SubsonicCall,
     external_id: &str,
     user: &str,
     source: HeardSource,
+    seconds: Option<i32>,
 ) -> HeardRecord {
     let sample_id = sample_id_of(&source);
     let stored = state.heard_samples.prints(&sample_id).is_some();
@@ -429,6 +520,8 @@ fn keep_heard(
         heard_at: Utc::now(),
         source,
         sample_id: stored.then_some(sample_id),
+        seconds: seconds.filter(|seconds| *seconds > 0),
+        server_made: false,
     };
     state.external_id_registry.remember_heard(
         external_id,
@@ -450,7 +543,7 @@ async fn heard_file(
     path: &str,
 ) -> Option<HeardRecord> {
     let user = heard_by_whom(state, call).await?;
-    let record = keep_heard(state, call, external_id, &user, source);
+    let record = keep_heard(state, call, external_id, &user, source, None);
     let whole = state
         .heard_samples
         .prints(&sample_id_of(&record.source))
@@ -464,7 +557,7 @@ async fn heard_file(
                 record: record.clone(),
                 limit: 0,
                 total: None,
-                song_seconds: song_seconds(state, external_id),
+                song_seconds: heard_capture_seconds(state, external_id, &record),
                 class: sample_class(state, provider, external_id, &user),
             },
         );
@@ -489,6 +582,20 @@ fn file_source(state: &AppState, provider: &str, external_id: &str, path: &str, 
     }
 }
 
+/// The header naming the video an outside song's answer was made from.
+const VIDEO_HEADER: &str = "x-octo-video";
+
+/// Names the video an outside song's answer was made from, so an Octo app tells a saved copy of
+/// another video from this one.
+pub(super) fn name_video(response: &mut Response, video: Option<&str>) {
+    if let Some(value) = video
+        .filter(|video| !video.is_empty())
+        .and_then(|video| HeaderValue::from_str(video).ok())
+    {
+        response.headers_mut().insert(VIDEO_HEADER, value);
+    }
+}
+
 /// Whether a song heart can go to Lidarr: Lidarr is one of the song hearts' sources, and its
 /// address and key are set.
 fn lidarr_takes_song_hearts(settings: &AppSettings) -> bool {
@@ -505,27 +612,62 @@ fn lidarr_takes_song_hearts(settings: &AppSettings) -> bool {
 /// One play of an outside song in an Flakyfy app, as `stream` read it.
 struct FlakyfyPlay<'a> {
     caller: Option<&'a FamilyCaller>,
-    who: &'a str,
     address: Option<IpAddr>,
     provider: &'a str,
     external_id: &'a str,
     id: &'a str,
     format: &'a str,
+    /// The request as its play sees it.
+    stream: &'a StreamPlay,
+    /// The file this caller's next play takes, before the family scope.
+    candidate: Option<&'a Candidate>,
 }
 
-/// The keys a play is kept under: its device (the listener, the address and the app), then the
-/// address and app alone, which a play started under when the listener could not be named.
-fn play_keys(who: &str, address: Option<IpAddr>, client: &str) -> Vec<String> {
-    let place = format!(
-        "{}|{}",
-        address.map(|a| a.to_string()).unwrap_or_default(),
-        client.trim().to_lowercase()
-    );
-    let unnamed = format!("|{place}");
-    if who.trim().is_empty() {
-        vec![unnamed]
+/// The play one stream request of an outside song belongs to: its device's key (the signed-in
+/// person's device as Flakyfy tells devices apart, with no address in it, so a network change
+/// mid-song is the same play; else the address and the app), with `\noffline` for an offline
+/// copy, which is a play of its own; the play token Octo's apps send; the client address as Flakyfy
+/// worked it out (behind trusted proxies), else the family gate's; and what it is for.
+async fn stream_play(
+    state: &AppState,
+    call: &SubsonicCall,
+    caller: Option<&FamilyCaller>,
+    address: Option<IpAddr>,
+) -> StreamPlay {
+    let who = signed_in_user(state, call).await.unwrap_or_default();
+    let address = address
+        .or(caller.map(|caller| caller.address))
+        .map(|a| a.to_string());
+    let purpose = call
+        .header("X-Octo-Purpose")
+        .map(|purpose| purpose.trim().to_ascii_lowercase())
+        .filter(|purpose| !purpose.is_empty());
+    let mut key = if who.trim().is_empty() {
+        format!(
+            "{}\n{}",
+            address.as_deref().unwrap_or(""),
+            call.param("c").trim().to_lowercase()
+        )
     } else {
-        vec![format!("{}|{place}", who.trim().to_lowercase()), unnamed]
+        detected_device_id(&who, &sighting(call.headers(), &call.parameters))
+    };
+    if purpose.as_deref() == Some("offline") {
+        key.push_str("\noffline");
+    }
+    StreamPlay {
+        key,
+        token: call
+            .param_opt("octoPlay")
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(str::to_string),
+        address,
+        method: call.method().as_str().to_string(),
+        purpose,
+        octo_device: call
+            .header("X-Octo-Device-Id")
+            .is_some_and(|device| !device.trim().is_empty()),
+        user_agent: call.header("User-Agent").unwrap_or_default(),
     }
 }
 
@@ -541,29 +683,49 @@ async fn play_in_flakyfy_app(
     call: &SubsonicCall,
     play: &FlakyfyPlay<'_>,
 ) -> anyhow::Result<Response> {
-    let ahead = state
-        .prefetch
-        .store()
-        .ready(play.provider, play.external_id)
-        .filter(|_| state.settings.current().prefetch.enabled)
-        .filter(|_| state.prefetch.may_keep_copies(play.who, play.caller))
-        .map(|path| path.to_string_lossy().into_owned());
-    let ready = match &ahead {
-        Some(path) => Some(path.clone()),
-        None => own_version(state, Some(play.who), play.provider, play.external_id).await,
-    };
+    let ahead = play
+        .candidate
+        .filter(|file| file.ahead)
+        .map(|file| file.path.clone());
+    let ready = play.candidate.map(|file| file.path.clone());
     let range = call.header("Range");
-    let length = state
+    // The one play-start rule decides: a play's start from the first byte takes what is ready,
+    // and every later request of the play (a new token from a later byte included) gets what it
+    // started on. A look at the song (a HEAD, a scout read) reads by its range and starts nothing.
+    let looks = play.stream.peeks();
+    let binding = state
         .external_id_registry
-        .lookup(play.external_id)
-        .and_then(|routing| routing.snapshot().duration);
+        .bound_play(play.external_id, play.stream);
+    let starts = if looks {
+        from_start(range.as_deref())
+    } else {
+        play_start(play.stream, range.as_deref(), binding.as_ref()) == PlayStart::Start { switch: true }
+    };
+    let from_first_byte = starts && call.outside_ask().map_or(0, |outside| outside.ask.offset) == 0;
+    // The play's window runs the served source's own length: the ready file a start from the
+    // first byte takes; for a later request, the file its play started on, else its bound video.
+    let served_file = if from_first_byte {
+        ready.clone()
+    } else {
+        state
+            .prefetch
+            .sources()
+            .started_file(std::slice::from_ref(&play.stream.key), play.id)
+            .map(|path| path.to_string_lossy().into_owned())
+    };
+    let length = crate::services::fingerprint::heard_length::served_seconds(
+        &state.external_id_registry,
+        play.external_id,
+        served_file.as_deref(),
+        binding.as_ref().map(|bound| bound.video.as_str()),
+    );
     let source = state.prefetch.sources().choose(
-        &play_keys(play.who, play.address, call.param("c")),
+        std::slice::from_ref(&play.stream.key),
         play.id,
-        from_start(range.as_deref()),
+        from_first_byte,
         ready.as_deref().map(Path::new),
         length,
-        !call.method().as_str().eq_ignore_ascii_case("HEAD"),
+        !looks,
     );
     // The play's own acquisition starts once its source is chosen, carrying what it played.
     let (response, heard) = match source {
@@ -578,7 +740,7 @@ async fn play_in_flakyfy_app(
                     info!("Playing {} from its FLAC copy ({file})", play.id);
                     let heard =
                         heard_file(state, call, play.provider, play.external_id, heard_source, &file).await;
-                    let response = serve_file(call, &file)
+                    let response = media_convert::serve_outside_file(state, call, play.external_id, &file)
                         .await
                         .unwrap_or_else(IntoResponse::into_response);
                     (response, heard)
@@ -606,7 +768,9 @@ async fn preview_or_none(
     call: &SubsonicCall,
     play: &FlakyfyPlay<'_>,
 ) -> anyhow::Result<(Response, Option<HeardRecord>)> {
-    if let Some(preview) = direct_stream(state, call, play.provider, play.external_id, play.id).await? {
+    if let Some(preview) =
+        direct_stream(state, call, play.stream, play.provider, play.external_id, play.id).await?
+    {
         return Ok(preview);
     }
     warn!("Direct stream not available for {}", play.id);
@@ -627,26 +791,26 @@ async fn start_play_acquisition(
     play: &FlakyfyPlay<'_>,
     heard: Option<HeardRecord>,
 ) -> anyhow::Result<()> {
-    let settings = state.settings.current().subsonic.clone();
-    let range = call.header("Range");
-    let first_byte = is_first_byte_request(call.method().as_str(), range.as_deref());
-    if !first_byte && !settings.wait_for_lossless_on_play {
+    let lossless = state.serve_lossless();
+    let first_byte = call.starts_play();
+    if !first_byte && !lossless {
         return Ok(());
     }
     let who = signed_in_user(state, call).await.map_err(anyhow::Error::new)?;
     let proven_somehow = heard.is_some() || state.acoust_id.is_on();
     if first_byte {
-        state.heart_acquisition_coordinator.queue_play_heard(
+        state.heart_acquisition_coordinator.queue_play_from(
+            &ListeningPlays::player_key(&who, play.address, call.param("c")),
             play.provider,
             play.external_id,
-            requester_for(state, Some(&who)).as_deref(),
+            requester_for(Some(&who)).as_deref(),
             Some(play.id),
             Some(&who),
             heard,
         );
     }
     // With AcoustID off and nothing heard, nothing could prove the lossless copy.
-    if settings.wait_for_lossless_on_play
+    if lossless
         && proven_somehow
         && let Some(target) = state.family_write_gate.play_target(Some(&who))
     {
@@ -676,7 +840,7 @@ fn queue_lossless_play(
         true,
         None,
         true,
-        requester_for(state, Some(who)).as_deref(),
+        requester_for(Some(who)).as_deref(),
         false,
         None,
     )
@@ -722,7 +886,7 @@ pub async fn download(State(state): State<AppState>, req: Request) -> AppResult 
     let outside = state.local_library.parse_song_id(call.param("id")).0;
     let req = Request::from_parts(parts, Body::from(body));
     if outside {
-        stream(State(state), req).await
+        serve_stream(state, req, false, None).await
     } else {
         Ok(catch_all::catch_all(State(state), req).await)
     }
@@ -734,39 +898,40 @@ pub async fn download(State(state): State<AppState>, req: Request) -> AppResult 
 async fn play_external(
     state: &AppState,
     call: &SubsonicCall,
+    request: &StreamPlay,
     caller: Option<&FamilyCaller>,
+    address: Option<IpAddr>,
     provider: &str,
     external_id: &str,
     id: &str,
     format: &str,
 ) -> anyhow::Result<Response> {
-    let settings = state.settings.current().subsonic.clone();
     // Lossless-on-play remains an explicit opt-in. Normal playback starts no
     // acquisition unless DownloadOnPlay or LidarrAlbumOnPlay are on: owned ids
     // already went to Navidrome above, and missing ids stream from YouTube below.
     // Hearts are the normal permanent-copy gesture.
-    // Only a request from the first byte is a play. Clients ask again with a later
-    // Range on every seek and while buffering. A transcoded request (format,
-    // maxBitRate) is still a play and counts.
-    let range = call.header("Range");
-    let first_byte = is_first_byte_request(call.method().as_str(), range.as_deref());
+    // Only a request that starts a play counts. Clients ask again with a later Range (or a
+    // time seek) on every seek and while buffering. A transcoded request (format, maxBitRate)
+    // is still a play and counts.
+    let first_byte = call.starts_play();
     // The play is queued once its source is chosen, with what that source played.
     let queue_play = |heard: Option<HeardRecord>| async move {
         if !first_byte {
             return Ok::<(), anyhow::Error>(());
         }
         let who = signed_in_user(state, call).await.map_err(anyhow::Error::new)?;
-        state.heart_acquisition_coordinator.queue_play_heard(
+        state.heart_acquisition_coordinator.queue_play_from(
+            &ListeningPlays::player_key(&who, address, call.param("c")),
             provider,
             external_id,
-            requester_for(state, Some(&who)).as_deref(),
+            requester_for(Some(&who)).as_deref(),
             Some(id),
             Some(&who),
             heard,
         );
         Ok(())
     };
-    if settings.wait_for_lossless_on_play {
+    if state.serve_lossless() {
         let who = signed_in_user(state, call).await.map_err(anyhow::Error::new)?;
         // A family member's play keeps a copy only when they may add songs at once, and then
         // in their own library; otherwise it plays from the source below.
@@ -780,6 +945,7 @@ async fn play_external(
             let (response, heard) = serve_acquired(
                 state,
                 call,
+                request,
                 caller,
                 acquisition,
                 provider,
@@ -794,7 +960,7 @@ async fn play_external(
         }
     }
 
-    if let Some((direct, heard)) = direct_stream(state, call, provider, external_id, id).await? {
+    if let Some((direct, heard)) = direct_stream(state, call, request, provider, external_id, id).await? {
         queue_play(heard).await?;
         return Ok(direct);
     }
@@ -833,6 +999,7 @@ fn lossless_failure_words(message: &str) -> String {
 async fn serve_acquired(
     state: &AppState,
     call: &SubsonicCall,
+    request: &StreamPlay,
     caller: Option<&FamilyCaller>,
     acquisition: Option<Completion>,
     provider: &str,
@@ -843,7 +1010,7 @@ async fn serve_acquired(
 ) -> anyhow::Result<(Response, Option<HeardRecord>)> {
     let Some(acquisition) = acquisition else {
         info!("AcoustID is off, so no lossless copy of {id} can be proven; the FLAC stand-in plays");
-        return match flac_stand_in(state, call, provider, external_id).await? {
+        return match flac_stand_in(state, call, request, provider, external_id).await? {
             Some(served) => Ok(served),
             None => Ok((
                 state
@@ -888,13 +1055,14 @@ async fn serve_acquired(
                 info!(
                     "Lossless wait ended early for {id} ({reason}); the FLAC stand-in plays while the fetch continues"
                 );
-                if let Some(served) = flac_stand_in(state, call, provider, external_id).await? {
+                if let Some(served) = flac_stand_in(state, call, request, provider, external_id).await? {
                     return Ok(served);
                 }
                 // The user opted into a bounded wait, trading the declared-lossless contract for
                 // playback that starts; timeout 0 keeps the contract exact.
                 if fallback
-                    && let Some(preview) = direct_stream(state, call, provider, external_id, id).await?
+                    && let Some(preview) =
+                        direct_stream(state, call, request, provider, external_id, id).await?
                 {
                     return Ok(preview);
                 }
@@ -933,11 +1101,16 @@ async fn serve_acquired(
                 &path,
             )
             .await;
-            Ok((serve_file(call, &path).await.map_err(anyhow::Error::new)?, heard))
+            Ok((
+                media_convert::serve_outside_file(state, call, external_id, &path)
+                    .await
+                    .map_err(anyhow::Error::new)?,
+                heard,
+            ))
         }
         OutsideFile::Relayed(response) => Ok((response, None)),
         OutsideFile::Withheld => {
-            if let Some(preview) = direct_stream(state, call, provider, external_id, id).await? {
+            if let Some(preview) = direct_stream(state, call, request, provider, external_id, id).await? {
                 return Ok(preview);
             }
             Ok((
@@ -958,26 +1131,42 @@ fn not_proven(error: &anyhow::Error) -> bool {
 
 /// The song's preview as a whole FLAC file: its whole copy converted once into
 /// `<preview copies>/flac/<video id>.flac` and served as a file, so a `Range` read gets its real
-/// length and a seek works. A HEAD reads the built file's headers, or before it is built gets the
-/// type alone and builds nothing; a play from the first byte builds it and is heard from that
-/// video. None when there is no video or the file could not be made.
+/// length and a seek works. The video is the play's own: a running play keeps the FLAC of the video
+/// it started on, and a play's start from the first byte (or a look) takes a chosen version first.
+/// A HEAD reads the built file's headers, or before it is built gets the type alone and builds
+/// nothing; a play from the first byte builds it and is heard from that video. None when there is
+/// no video or the file could not be made.
 async fn flac_stand_in(
     state: &AppState,
     call: &SubsonicCall,
+    request: &StreamPlay,
     provider: &str,
     external_id: &str,
 ) -> anyhow::Result<Option<(Response, Option<HeardRecord>)>> {
-    let pinned = state
-        .external_id_registry
-        .resolve_song(external_id, false)
-        .and_then(|routing| routing.snapshot().you_tube_id)
-        .filter(|video| !video.trim().is_empty());
+    // A client that asked for a format or a smaller copy gets it, made from the same video; the
+    // stand-in is built as before when that copy cannot be had.
+    if let Some(outside) = call.outside_ask().cloned()
+        && !matches!(outside.ask.ask, Ask::None)
+    {
+        match media_convert::converted_stream(state, call, provider, external_id, true).await? {
+            Funnel::Answer(response, heard) => return Ok(Some((response, heard))),
+            Funnel::AsIs => {
+                return direct_stream(state, call, request, provider, external_id, &outside.id).await;
+            }
+            Funnel::Today => {}
+        }
+    }
+    let registry = &state.external_id_registry;
+    let range = call.header("Range");
+    let (decision, pinned, confirmed) = stand_in_video(state, request, range.as_deref(), external_id);
     if call.method().as_str().eq_ignore_ascii_case("HEAD") {
         if let Some(built) = pinned
             .as_deref()
             .and_then(|video| state.preview_copies.built_flac(video))
         {
-            return Ok(Some((serve_file(call, &built.to_string_lossy()).await?, None)));
+            let mut response = serve_file(call, &built.to_string_lossy()).await?;
+            name_video(&mut response, pinned.as_deref());
+            return Ok(Some((response, None)));
         }
         let mut response = Response::new(Body::empty());
         response
@@ -988,11 +1177,6 @@ async fn flac_stand_in(
             .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
         return Ok(Some((response, None)));
     }
-    let confirmed = state
-        .external_id_registry
-        .stream_facts(external_id)
-        .filter(|facts| facts.size_confirmed)
-        .and_then(|facts| facts.size);
     let (video, total) = match pinned {
         Some(video) => (video, confirmed),
         None => {
@@ -1003,6 +1187,7 @@ async fn flac_stand_in(
                     provider,
                     external_id,
                     Some("bytes=0-1"),
+                    None,
                     &CancellationToken::new(),
                 )
                 .await?;
@@ -1024,6 +1209,25 @@ async fn flac_stand_in(
         warn!("No FLAC stand-in could be made of {video}");
         return Ok(None);
     };
+    // A play that starts here keeps this video's FLAC for its later requests.
+    if matches!(decision, PlayStart::Start { .. }) {
+        registry.note_play(external_id);
+        registry.bind_play(external_id, request, &video);
+        // The shim never sees this play: Flakyfy asks the measurement itself, for this player, and
+        // the completion reaches this song through the video.
+        state.stream_size_warmer.note_interest(&video, external_id, true);
+        if let Some(who) = heard_by_whom(state, call).await {
+            let player = ListeningPlays::player_key(&who, call.address, call.param("c"));
+            state.stream_size_warmer.ask_loudness_for(
+                &player,
+                LoudnessClass::Play,
+                &[external_id.to_string()],
+            );
+        }
+        if let Some(total) = total {
+            registry.confirm_play_size(external_id, request, total);
+        }
+    }
     let mut heard = None;
     if let Some(user) = heard_by_whom(state, call).await
         && let Some((size, content_type)) = state.preview_copies.copy_facts(&video)
@@ -1039,6 +1243,7 @@ async fn flac_stand_in(
                 content_type,
                 itag: None,
             },
+            registry.video_seconds_of(external_id, &video),
         );
         if let Some(copy) = state.preview_copies.copy_path_of(&video, Some(size), None) {
             state.heard_samples.sample_file(
@@ -1049,15 +1254,57 @@ async fn flac_stand_in(
                     record: record.clone(),
                     limit: 0,
                     total: Some(size),
-                    song_seconds: song_seconds(state, external_id),
+                    song_seconds: heard_capture_seconds(state, external_id, &record),
                     class: sample_class(state, provider, external_id, &user),
                 },
             );
         }
         heard = Some(record);
     }
-    let response = serve_file(call, &flac.to_string_lossy()).await?;
+    let mut response = serve_file(call, &flac.to_string_lossy()).await?;
+    name_video(&mut response, Some(&video));
     Ok(Some((response, heard)))
+}
+
+/// Which video the FLAC stand-in answers one request with, by the one play-start rule: a running
+/// play (or a look at the song) keeps its binding's video and that video's size; a play's start
+/// from the first byte, and a look, first take a chosen version (the video it leaves loses its
+/// whole copy when no other song pins it). Anything else gets the song's pin, with its confirmed
+/// size while the song plays that very video. Answers the request's place in its play too.
+pub(crate) fn stand_in_video(
+    state: &AppState,
+    request: &StreamPlay,
+    range: Option<&str>,
+    external_id: &str,
+) -> (PlayStart, Option<String>, Option<u64>) {
+    let registry = &state.external_id_registry;
+    let binding = registry.bound_play(external_id, request);
+    let decision = play_start(request, range, binding.as_ref());
+    let routing = registry.resolve_song(external_id, false);
+    if matches!(decision, PlayStart::Start { switch: true } | PlayStart::Peek)
+        && let Some(routing) = &routing
+        && let Some(left) = registry.apply_choice_at_start(routing)
+    {
+        state.preview_copies.drop_copy(&left);
+    }
+    let bound = match decision {
+        PlayStart::Continue | PlayStart::Peek => binding,
+        PlayStart::Start { .. } => None,
+    };
+    match bound {
+        Some(bound) => (decision, Some(bound.video), bound.size),
+        None => {
+            let pinned = routing
+                .as_ref()
+                .and_then(|routing| routing.snapshot().you_tube_id)
+                .filter(|video| !video.trim().is_empty());
+            let confirmed = registry
+                .song_stream_facts(external_id)
+                .filter(|facts| facts.size_confirmed)
+                .and_then(|facts| facts.size);
+            (decision, pinned, confirmed)
+        }
+    }
 }
 
 /// What Flakyfy does with a file it holds for an outside song, for one caller.
@@ -1080,44 +1327,45 @@ async fn outside_file(
     caller: Option<&FamilyCaller>,
     path: &str,
 ) -> OutsideFile {
-    let Some(caller) = caller else {
-        return OutsideFile::Serve;
-    };
-    let full = navidrome_song_list::full_path(path);
-    let song = state.library_index.find_by_path(&full);
-    let scope = if caller.managed {
-        LibraryScope::Viewer(caller.user.clone())
-    } else {
-        LibraryScope::Shared
-    };
-    if !state
-        .library_scope
-        .allows(&scope, song.as_ref().map(|s| s.id.as_str()), Some(&full))
+    let inputs = stream_inputs(state, call, caller, "", None);
+    match state
+        .held_files()
+        .scope_of(&inputs, call.param("id"), &Candidate::at(path))
     {
-        return OutsideFile::Withheld;
+        Held::RelayedAtCeiling { library_id, .. } => {
+            let Some(caller) = caller else {
+                return OutsideFile::Serve;
+            };
+            let mut parameters = call.parameters.clone();
+            parameters.insert("id".into(), library_id);
+            let offline = call
+                .header("X-Octo-Purpose")
+                .is_some_and(|purpose| purpose.trim().eq_ignore_ascii_case("offline"));
+            audio_gate::rewrite_parameters(caller, "stream", &mut parameters, inputs.client, offline);
+            OutsideFile::Relayed(call.proxy.relay_stream(&parameters).await)
+        }
+        Held::Withheld => OutsideFile::Withheld,
+        Held::File { .. } | Held::None => OutsideFile::Serve,
     }
-    if audio_gate::ceiling(caller).is_none() {
-        return OutsideFile::Serve;
-    }
-    let Some(song) = song else {
-        return OutsideFile::Withheld;
-    };
-    let mut parameters = call.parameters.clone();
-    parameters.insert("id".into(), song.id);
-    audio_gate::rewrite_parameters(caller, "stream", &mut parameters);
-    OutsideFile::Relayed(call.proxy.relay_stream(&parameters).await)
 }
 
 /// Proxy the lossy preview straight from the CDN, with what it played: a play from the first
 /// byte keeps the video as what the listener heard and takes its sample from the bytes on their
-/// way. `None` when no source resolved.
+/// way. The answer names its video (`X-Octo-Video`). `None` when no source resolved.
 async fn direct_stream(
     state: &AppState,
     call: &SubsonicCall,
+    request: &StreamPlay,
     provider: &str,
     external_id: &str,
     id: &str,
 ) -> anyhow::Result<Option<(Response, Option<HeardRecord>)>> {
+    // A client that asked for a format or a smaller copy is answered first, before the range
+    // check below, which reads the source's size, not the copy's.
+    match media_convert::converted_stream(state, call, provider, external_id, false).await? {
+        Funnel::Answer(response, heard) => return Ok(Some((response, heard))),
+        Funnel::AsIs | Funnel::Today => {}
+    }
     // Forward the client's Range header up the chain so the shim can
     // ask googlevideo for the requested byte range and we can return
     // a proper 206. iOS Subsonic clients refuse to play non-FLAC
@@ -1128,12 +1376,22 @@ async fn direct_stream(
 
     // A range that starts past the end of a stream whose size a play confirmed is refused here,
     // the way a file would refuse it, so a player probing the end learns the length without a
-    // relay. A size a lookup only reported is not refused on.
-    if let Some(size) = state
-        .external_id_registry
-        .stream_facts(external_id)
-        .filter(|facts| facts.size_confirmed)
-        .and_then(|facts| facts.size)
+    // relay. A play bound to its video is held to that video's size; any other request to the
+    // song's own, while the song plays its video. A size a lookup only reported is not refused on.
+    let binding = state.external_id_registry.bound_play(external_id, request);
+    let bound_size = match play_start(request, range_header.as_deref(), binding.as_ref()) {
+        PlayStart::Continue | PlayStart::Peek => binding.map(|bound| bound.size),
+        PlayStart::Start { .. } => None,
+    };
+    let confirmed = match bound_size {
+        Some(size) => size,
+        None => state
+            .external_id_registry
+            .song_stream_facts(external_id)
+            .filter(|facts| facts.size_confirmed)
+            .and_then(|facts| facts.size),
+    };
+    if let Some(size) = confirmed
         && let Some(range) = range_header.as_deref()
         && matches!(parse_range(range, size), RangeOutcome::Unsatisfiable)
     {
@@ -1146,6 +1404,7 @@ async fn direct_stream(
             provider,
             external_id,
             range_header.as_deref(),
+            Some(request),
             &CancellationToken::new(),
         )
         .await?
@@ -1158,10 +1417,12 @@ async fn direct_stream(
         direct.quality.as_deref().unwrap_or(""),
         direct.status_code
     );
-    // The shim measures a played song's loudness; ask for it once it has had time to.
+    // The shim measures a played song's loudness while it plays; its completion reaches this
+    // song's routing through the video it played.
     let played = matches!(direct.status_code, 200 | 206);
-    if played && is_first_byte_request(call.method().as_str(), range_header.as_deref()) {
-        state.stream_size_warmer.after_play(external_id);
+    if played && let Some(video) = direct.video_id.as_deref() {
+        // The shim measures a video it streams, so every answered request wakes the feed for it.
+        state.stream_size_warmer.note_interest(video, external_id, true);
     }
 
     // What played, for the listener: the video and its sample, taken from the bytes on their way.
@@ -1182,8 +1443,8 @@ async fn direct_stream(
             content_type: direct.content_type.clone(),
             itag: direct.itag,
         };
-        let record = keep_heard(state, call, external_id, &user, source);
-        let song = song_seconds(state, external_id);
+        let record = keep_heard(state, call, external_id, &user, source, direct.seconds);
+        let song = heard_capture_seconds(state, external_id, &record);
         let extension = if direct.content_type.contains("webm") {
             "webm"
         } else {
@@ -1208,8 +1469,19 @@ async fn direct_stream(
 
     // Manual stream copy: the network stream isn't seekable, so the upstream's status code +
     // Content-Range are forwarded verbatim and the bytes copied to the response body.
-    let mut response = Response::new(Body::from_stream(body));
+    let direct = DirectStreamInfo {
+        audio_stream: body,
+        ..direct
+    };
+    Ok(Some((stream_response(direct), heard)))
+}
+
+/// A stream's answer as it came: its status, length, type and range, `Accept-Ranges`, and the
+/// video it was made from (`X-Octo-Video`).
+pub(super) fn stream_response(direct: DirectStreamInfo) -> Response {
+    let mut response = Response::new(Body::from_stream(direct.audio_stream));
     *response.status_mut() = StatusCode::from_u16(direct.status_code).unwrap_or(StatusCode::OK);
+    name_video(&mut response, direct.video_id.as_deref());
     let headers = response.headers_mut();
     if let Some(length) = direct.content_length {
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
@@ -1223,7 +1495,7 @@ async fn direct_stream(
     {
         headers.insert(header::CONTENT_RANGE, range);
     }
-    Ok(Some((response, heard)))
+    response
 }
 
 /// 416 with `Content-Range: bytes */<size>`, as a file past its end answers.
@@ -1239,16 +1511,37 @@ fn range_not_satisfiable(size: u64) -> Response {
 }
 
 /// The file, typed by its extension, with single-range support and no ETag or Last-Modified.
-async fn serve_file(call: &SubsonicCall, path: &str) -> Result<Response, AppError> {
-    serve_path(call.headers(), path).await
+pub(super) async fn serve_file(call: &SubsonicCall, path: &str) -> Result<Response, AppError> {
+    let file = tokio::fs::File::open(path).await?;
+    let length = file.metadata().await?.len();
+    serve_handle(call, file, length, content_type_for_file(path)).await
 }
 
 /// [`serve_file`] for any caller with request headers.
 pub(crate) async fn serve_path(request_headers: &HeaderMap, path: &str) -> Result<Response, AppError> {
-    let content_type = content_type_for_file(path);
-    let mut file = tokio::fs::File::open(path).await?;
+    let file = tokio::fs::File::open(path).await?;
     let length = file.metadata().await?.len();
+    serve_headers_handle(request_headers, file, length, content_type_for_file(path)).await
+}
 
+/// An opened file of `length` bytes as `content_type`, with single-range support and no ETag or
+/// Last-Modified.
+pub(super) async fn serve_handle(
+    call: &SubsonicCall,
+    file: tokio::fs::File,
+    length: u64,
+    content_type: &str,
+) -> Result<Response, AppError> {
+    serve_headers_handle(call.headers(), file, length, content_type).await
+}
+
+/// [`serve_handle`] for any caller with request headers.
+async fn serve_headers_handle(
+    request_headers: &HeaderMap,
+    mut file: tokio::fs::File,
+    length: u64,
+    content_type: &str,
+) -> Result<Response, AppError> {
     // An If-Range the file cannot be checked against (it has no validators) sends it whole.
     let range = request_headers
         .get(header::RANGE)
@@ -1276,7 +1569,9 @@ pub(crate) async fn serve_path(request_headers: &HeaderMap, path: &str) -> Resul
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(count));
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    let content_type =
+        HeaderValue::from_str(content_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_TYPE, content_type);
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Some(range) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
         headers.insert(header::CONTENT_RANGE, range);
@@ -1284,8 +1579,9 @@ pub(crate) async fn serve_path(request_headers: &HeaderMap, path: &str) -> Resul
     Ok(response)
 }
 
-/// `GetContentType`: the audio type of a file by its extension, `audio/mpeg` by default.
-fn content_type_for_file(path: &str) -> &'static str {
+/// `GetContentType`: the audio type of a file by its extension; `application/octet-stream` for
+/// one it does not know.
+pub(super) fn content_type_for_file(path: &str) -> &'static str {
     let extension = Path::new(path)
         .extension()
         .map(|e| dotnet::to_lower_invariant(&e.to_string_lossy()))
@@ -1293,11 +1589,16 @@ fn content_type_for_file(path: &str) -> &'static str {
     match extension.as_str() {
         "mp3" => "audio/mpeg",
         "flac" => "audio/flac",
-        "ogg" => "audio/ogg",
-        "m4a" => "audio/mp4",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "m4a" | "mp4" => "audio/mp4",
         "wav" => "audio/wav",
         "aac" => "audio/aac",
-        _ => "audio/mpeg",
+        "aiff" | "aif" => "audio/aiff",
+        "webm" => "audio/webm",
+        "wv" => "audio/x-wavpack",
+        "ape" => "audio/x-monkeys-audio",
+        "caf" => "audio/x-caf",
+        _ => "application/octet-stream",
     }
 }
 
@@ -2128,8 +2429,8 @@ pub async fn get_transcode_decision(State(state): State<AppState>, req: Request)
     let (is_external, _, _) = state.local_library.parse_song_id(&media_id);
 
     if is_external {
-        debug!("getTranscodeDecision: direct-play for external id {media_id}");
-        return Ok(direct_play_response(&state));
+        debug!("getTranscodeDecision: Flakyfy decides for external id {media_id}");
+        return Ok(media_convert::transcode_decision(&state, &call, &media_id));
     }
 
     match call
@@ -2156,7 +2457,7 @@ pub async fn get_transcode_decision(State(state): State<AppState>, req: Request)
 /// Feishin's subsonic-controller.ts: requiresTranscoding = !td?.canDirectPlay. Returning the
 /// minimal envelope lets it advance to /rest/stream which is where our own controller takes
 /// over for externals.
-fn direct_play_response(state: &AppState) -> Response {
+pub(super) fn direct_play_response(state: &AppState) -> Response {
     state
         .subsonic_response_builder
         .create_json_response(json!({
@@ -2165,6 +2466,30 @@ fn direct_play_response(state: &AppState) -> Response {
             "transcodeDecision": { "canDirectPlay": true, "canTranscode": false },
         }))
         .into_response()
+}
+
+/// OpenSubsonic `getTranscodeStream`. For an outside song the `transcodeParams` Flakyfy's decision
+/// made are read back into an ask and the song is answered as `stream` answers it; any other id
+/// is Navidrome's.
+pub async fn get_transcode_stream(State(state): State<AppState>, req: Request) -> AppResult {
+    let (parts, body) = req.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, MAX_REQUEST_BODY).await else {
+        return Ok(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+    };
+    let call = SubsonicCall::from_parts(&state, &parts, body.clone());
+    let media_id = call.param("mediaId").to_string();
+    let req = Request::from_parts(parts, Body::from(body));
+    if !state.local_library.parse_song_id(&media_id).0 {
+        return Ok(catch_all::catch_all(State(state), req).await);
+    }
+    let Some(ask) = media_convert::ask_from_params(call.param("transcodeParams"), call.param("offset"))
+    else {
+        return Ok(json_status(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "transcodeParams is not one Flakyfy made" }),
+        ));
+    };
+    serve_stream(state, req, true, Some((media_id, ask))).await
 }
 
 #[cfg(test)]
@@ -2194,11 +2519,20 @@ mod tests {
             ("/m/a.mp3", "audio/mpeg"),
             ("/m/a.FLAC", "audio/flac"),
             ("/m/a.ogg", "audio/ogg"),
+            ("/m/a.oga", "audio/ogg"),
+            ("/m/a.opus", "audio/ogg"),
             ("/m/a.m4a", "audio/mp4"),
+            ("/m/a.mp4", "audio/mp4"),
             ("/m/a.wav", "audio/wav"),
             ("/m/a.aac", "audio/aac"),
-            ("/m/a.opus", "audio/mpeg"),
-            ("/m/a", "audio/mpeg"),
+            ("/m/a.aiff", "audio/aiff"),
+            ("/m/a.aif", "audio/aiff"),
+            ("/m/a.webm", "audio/webm"),
+            ("/m/a.wv", "audio/x-wavpack"),
+            ("/m/a.ape", "audio/x-monkeys-audio"),
+            ("/m/a.caf", "audio/x-caf"),
+            ("/m/a", "application/octet-stream"),
+            ("/m/a.xyz", "application/octet-stream"),
         ] {
             assert_eq!(content_type_for_file(path), content_type, "{path}");
         }

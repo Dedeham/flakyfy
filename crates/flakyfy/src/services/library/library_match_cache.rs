@@ -103,7 +103,7 @@ impl LibraryMatchCache {
         }
     }
 
-    /// A session for a listener under a given library state, without reading the library.
+    /// A session for `username` under the library state `key`, with no library read.
     #[cfg(test)]
     pub fn session_for_tests(&self, username: &str, key: &str) -> MatchSession<'_> {
         MatchSession {

@@ -9,6 +9,7 @@ use flakyfy_core::last_fm::SimilarTrack;
 use flakyfy_core::radio::radio_provider::LISTEN_BRAINZ;
 use flakyfy_core::radio::{RadioAnswer, RadioMatch, RadioSeed};
 use flakyfy_core::settings::SettingsStore;
+use flakyfy_core::soulseek::CatalogSource;
 use indexmap::IndexMap;
 
 use super::radio_source::IRadioSource;
@@ -34,6 +35,7 @@ fn tracks(tracks: Vec<ListenBrainzTrack>) -> Vec<SimilarTrack> {
         .map(|track| {
             SimilarTrack::new(track.artist, track.title, track.score)
                 .with_duration(track.duration_seconds)
+                .with_catalog(track.duration_seconds, CatalogSource::ListenBrainz)
                 .with_provider(Some(LISTEN_BRAINZ.to_string()))
         })
         .collect()

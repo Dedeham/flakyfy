@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use flakyfy_core::common::dotnet;
 use flakyfy_core::json::element::{ElementResult, enumerate_array, get_int32, get_string, try_get_property};
 use flakyfy_core::models::domain::Song;
+use flakyfy_core::soulseek::StreamFacts;
+use flakyfy_core::soulseek::catalog_length::CatalogSource;
 use flakyfy_core::soulseek::soulseek_metadata_service::{RoutingKind, SoulseekRouting};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -17,8 +19,9 @@ use tracing::debug;
 pub use flakyfy_core::last_fm::last_fm_radio_track_resolver::is_same_recording;
 
 use crate::services::i_music_metadata_service::IMusicMetadataService;
-use crate::services::soulseek::{ExternalIdRegistry, SoulseekMetadataService};
+use crate::services::soulseek::{ExternalIdRegistry, SoulseekMetadataService, TakeOffer};
 use crate::services::subsonic::SubsonicProxyService;
+use crate::services::you_tube::YouTubeHit;
 
 /// What a scrobbled library song's entry says beside the song itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -72,6 +75,7 @@ impl LastFmRadioTrackResolver {
             && route.snapshot().kind == RoutingKind::Song
         {
             let route = route.snapshot();
+            let catalog_seconds = ExternalIdRegistry::catalog_of(&route);
             let details = ScrobbleDetails {
                 cover_art: Some(id.to_string()),
                 ..Default::default()
@@ -81,8 +85,11 @@ impl LastFmRadioTrackResolver {
                     id: id.to_string(),
                     artist: route.artist.unwrap_or_default(),
                     title: route.title.unwrap_or_default(),
-                    album: route.album.unwrap_or_default(),
+                    album: route.album.clone().unwrap_or_default(),
+                    // The mint length, read by a re-mint of the song; scrobbles read the
+                    // catalog's length.
                     duration: route.duration,
+                    catalog_seconds,
                     is_local: false,
                     external_provider: Some(SoulseekMetadataService::PROVIDER_NAME.to_string()),
                     external_id: Some(id.to_string()),
@@ -144,14 +151,17 @@ impl LastFmRadioTrackResolver {
 
     /// The library's copy when it has the recording, else the first external placeholder.
     ///
-    /// `you_tube_id`: a video a source already named for this song (YouTube Music).
+    /// `duration` is the placeholder's mint length (its id's input); `catalog` the track's own
+    /// catalog length with its source; `you_tube`: a video a source already named for this song
+    /// (YouTube Music), with that row's length of it.
     pub async fn resolve(
         &self,
         artist: &str,
         title: &str,
         duration: Option<i32>,
+        catalog: Option<(i32, CatalogSource)>,
         authenticated_parameters: &IndexMap<String, String>,
-        you_tube_id: Option<&str>,
+        you_tube: Option<(&str, Option<i32>)>,
     ) -> Option<Song> {
         if let Some(local) = self
             .try_find_local_match(artist, title, authenticated_parameters)
@@ -161,24 +171,41 @@ impl LastFmRadioTrackResolver {
         }
         let hit = self
             .metadata
-            .search_songs_by_artist_title(artist, title, 1, duration)
+            .search_songs_by_artist_title(artist, title, 1, duration, catalog)
             .await
             .into_iter()
             .next()?;
         // A source that already named the video saves the search later, and plays exactly what
-        // it suggested.
-        if let Some(video) = you_tube_id.filter(|video| !video.is_empty()) {
-            self.registry.pin_video(&hit.id, video, false);
-            self.registry
-                .remember_pick(&hit.id, video, SoulseekRouting::VIDEO_NAMED);
+        // it suggested; its row's length of the video is that video's listed length.
+        if let Some((video, seconds)) = you_tube.filter(|(video, _)| !video.is_empty()) {
+            let facts = StreamFacts::default().with_listed_seconds(seconds);
+            // The video a source named is offered as no song row: on a song whose takes have
+            // marks it never replaces a marked pin and never fills an empty one; only the take's
+            // proven video lands, through the one writer over a marked pin, and a marked pin is
+            // left to the recheck.
+            let named = YouTubeHit {
+                video_id: video.to_string(),
+                duration: seconds,
+                pick: SoulseekRouting::VIDEO_PICK,
+                ..Default::default()
+            };
+            let plays = match self.registry.offer_background_hit(&hit.id, &named) {
+                TakeOffer::AsBefore => self.registry.remember_hit_with_row(&hit.id, video, &facts),
+                TakeOffer::Offered(plays) => plays,
+                TakeOffer::Kept => false,
+            };
+            if plays {
+                self.registry
+                    .remember_pick(&hit.id, video, SoulseekRouting::VIDEO_NAMED);
+            }
         }
         Some(hit)
     }
 
     /// Navidrome's search for the artist and title, as the listener; the first hit that is the
-    /// same recording. A library that files the artist under another name ("Ye" for "Kanye
-    /// West") finds nothing under the name asked, so when that search has no match the title
-    /// alone is searched once more, and the same rule judges its hits.
+    /// same recording. With none, the bare title is searched once more where that can find a copy
+    /// (`library_title_retry`: a library may file the artist under another name, "Ye" for "Kanye
+    /// West"), and the same rule judges its hits.
     pub async fn try_find_local_match(
         &self,
         artist: &str,
@@ -188,28 +215,32 @@ impl LastFmRadioTrackResolver {
         // Navidrome wants every word it is given, so a joined credit ("Kordhell, Scarlxrd") or a
         // video title ("... (Official Video)") would find nothing: the main artist and the core
         // title find the candidates, and is_same_recording still decides the version.
-        let first = library_query(artist, title);
-        if let Some(song) = self
-            .local_match_for_query(&first, artist, title, authenticated_parameters)
-            .await
-        {
-            return Some(song);
+        let query = library_query(artist, title);
+        let hits = self
+            .library_songs(&query, LIBRARY_SONGS, authenticated_parameters)
+            .await?;
+        if let Some(found) = self.local_copy(artist, title, &hits) {
+            return found;
         }
-        let by_title = library_title_query(artist, title)?;
-        self.local_match_for_query(&by_title, artist, title, authenticated_parameters)
-            .await
+        let by_title = library_title_retry(artist, title, &hits)?;
+        let hits = self
+            .library_songs(&by_title, LIBRARY_TITLE_SONGS, authenticated_parameters)
+            .await?;
+        self.local_copy(artist, title, &hits).flatten()
     }
 
-    async fn local_match_for_query(
+    /// Up to `songs` of Navidrome's songs for a query, as the listener; None when it gave no
+    /// readable answer. Navidrome answers a search that found nothing with an empty
+    /// `searchResult3` (no `song` list), which is an empty list here, not "no answer".
+    async fn library_songs(
         &self,
         query: &str,
-        artist: &str,
-        title: &str,
+        songs: usize,
         authenticated_parameters: &IndexMap<String, String>,
-    ) -> Option<Song> {
+    ) -> Option<Vec<Value>> {
         let mut parameters = authenticated_parameters.clone();
         parameters.insert("query".into(), query.to_string());
-        parameters.insert("songCount".into(), "5".into());
+        parameters.insert("songCount".into(), songs.to_string());
         parameters.insert("albumCount".into(), "0".into());
         parameters.insert("artistCount".into(), "0".into());
         parameters.insert("f".into(), "json".into());
@@ -218,34 +249,54 @@ impl LastFmRadioTrackResolver {
         if result.body.is_empty() {
             return None;
         }
-        let read = || -> anyhow::Result<Option<Song>> {
+        let read = || -> anyhow::Result<Option<Vec<Value>>> {
             let document: Value = serde_json::from_slice(&result.body)?;
             let Some(response) = try_get_property(&document, "subsonic-response")? else {
                 return Ok(None);
             };
-            let Some(search) = try_get_property(response, "searchResult3")? else {
+            if response.get("status").and_then(Value::as_str) != Some("ok") {
                 return Ok(None);
+            }
+            let songs = match try_get_property(response, "searchResult3")? {
+                Some(search) => try_get_property(search, "song")?,
+                None => None,
             };
-            let Some(songs @ Value::Array(_)) = try_get_property(search, "song")? else {
-                return Ok(None);
-            };
-            for song in enumerate_array(songs)? {
+            match songs {
+                None => Ok(Some(Vec::new())),
+                Some(songs @ Value::Array(_)) => Ok(Some(enumerate_array(songs)?.to_vec())),
+                Some(_) => Ok(None),
+            }
+        };
+        match read() {
+            Ok(songs) => songs,
+            Err(error) => {
+                debug!("local radio match lookup failed for '{query}': {error}");
+                None
+            }
+        }
+    }
+
+    /// The first of the songs that is the recording: Some(song) for a match, Some(None) when the
+    /// match could not be read as a song (no copy, and nothing more to search), None for no match.
+    fn local_copy(&self, artist: &str, title: &str, hits: &[Value]) -> Option<Option<Song>> {
+        let read = || -> anyhow::Result<Option<Song>> {
+            for song in hits {
                 let hit_artist = string(song, "artist")?;
                 let hit_title = string(song, "title")?;
                 let id = string(song, "id")?;
                 if id.is_empty() || !is_same_recording(artist, title, &hit_artist, &hit_title) {
                     continue;
                 }
-
                 return Ok(Some(library_song(song)?));
             }
             Ok(None)
         };
         match read() {
-            Ok(song) => song,
+            Ok(Some(song)) => Some(Some(song)),
+            Ok(None) => None,
             Err(error) => {
                 debug!("local radio match lookup failed for {artist} - {title}: {error}");
-                None
+                Some(None)
             }
         }
     }
@@ -447,7 +498,8 @@ fn shuffle<T>(items: &mut [T]) {
 }
 
 /// What the library is searched with for a song: the one the charts search with too.
-pub use flakyfy_core::charts::top_songs::{library_query, library_title_query};
+pub use flakyfy_core::charts::top_songs::library_query;
+use flakyfy_core::charts::top_songs::{LIBRARY_SONGS, LIBRARY_TITLE_SONGS, library_title_retry};
 
 /// The songs of an album or a random-songs answer that have an id.
 fn songs(parent: &Value) -> ElementResult<Vec<Song>> {
@@ -481,6 +533,7 @@ fn library_song(song: &Value) -> ElementResult<Song> {
         isrcs: texts(song, "isrc")?,
         music_brainz_recording_id: nullable_string(song, "musicBrainzId")?,
         is_local: true,
+        library_row: Some(std::sync::Arc::new(song.clone())),
         ..Default::default()
     })
 }
@@ -567,6 +620,7 @@ mod tests {
                 "The Artist",
                 "The Song",
                 Some(200),
+                None,
                 &auth(&[("u", "alice"), ("t", "token"), ("s", "salt")]),
                 None,
             )
@@ -601,7 +655,7 @@ mod tests {
         )
         .await;
         let song = resolver
-            .resolve("A", "T", Some(180), &auth(&[("u", "alice")]), None)
+            .resolve("A", "T", Some(180), None, &auth(&[("u", "alice")]), None)
             .await;
         assert_eq!(song.map(|song| song.id), Some(expected.id));
     }
@@ -643,14 +697,70 @@ mod tests {
         };
 
         resolver
-            .resolve("A", "T", Some(180), &IndexMap::new(), Some("video-1"))
+            .resolve(
+                "A",
+                "T",
+                Some(180),
+                None,
+                &IndexMap::new(),
+                Some(("video-1", None)),
+            )
             .await;
         assert_eq!(video(&resolver).as_deref(), Some("video-1"));
 
         resolver
-            .resolve("A", "T", Some(180), &IndexMap::new(), Some("video-2"))
+            .resolve(
+                "A",
+                "T",
+                Some(180),
+                None,
+                &IndexMap::new(),
+                Some(("video-2", None)),
+            )
             .await;
         assert_eq!(video(&resolver).as_deref(), Some("video-1"));
+    }
+
+    #[tokio::test]
+    async fn a_radio_tracks_catalog_and_named_video_lengths_reach_the_routing_apart() {
+        let metadata = Arc::new(FakeMetadata::default());
+        let (resolver, _server) = resolver(
+            r#"{"subsonic-response":{"status":"ok","searchResult3":{}}}"#,
+            metadata.clone(),
+        )
+        .await;
+        let id = resolver
+            .registry
+            .register(flakyfy_core::soulseek::SoulseekRouting {
+                kind: flakyfy_core::soulseek::RoutingKind::Song,
+                artist: Some("Kavinsky".into()),
+                title: Some("Nightcall".into()),
+                duration: Some(258),
+                ..Default::default()
+            });
+        metadata.hits.lock().insert(
+            ("Kavinsky".into(), "Nightcall".into()),
+            Song {
+                id: id.clone(),
+                ..Default::default()
+            },
+        );
+        resolver
+            .resolve(
+                "Kavinsky",
+                "Nightcall",
+                Some(258),
+                Some((257, CatalogSource::LastFm)),
+                &auth(&[("u", "alice"), ("t", "token"), ("s", "salt")]),
+                Some(("vid-named", Some(259))),
+            )
+            .await
+            .expect("a song");
+        let r = resolver.registry.lookup(&id).expect("registered").snapshot();
+        assert_eq!(r.you_tube_id.as_deref(), Some("vid-named"));
+        assert_eq!(r.stream_seconds, Some(259));
+        assert_eq!(r.duration, Some(258), "the mint length stays the id's input");
+        assert!(r.song_row_video);
     }
 
     /// The library is searched with the main artist and the core title, a seed is a song, an

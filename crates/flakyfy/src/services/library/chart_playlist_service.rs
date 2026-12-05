@@ -13,12 +13,12 @@
 //! A listener's lists are those of their own chart country, then the same lists for each country
 //! they pinned (`Popular right now · Japan`). They are made one after another (six lists searched
 //! at once would ask Navidrome two dozen searches at a time), only those that are due, a song on
-//! two lists is searched once, a list is listed as soon as its chart is known while search
-//! discovery is on (the warm worker fetches the charts at start, so an app's first look after a
-//! restart has them), and a list's change time moves only when its songs do.
+//! two lists is searched once, a list is listed once it is made (the first look waits for the
+//! first lists a moment, and the warm worker fetches the charts at start, so they are made fast),
+//! and a list's change time moves only when its songs do.
 
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,14 +27,15 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flakyfy_core::charts::apple_pages::ChartGenre;
 use flakyfy_core::charts::chart_settings::{self, ChartKind, OVERALL, list_id, list_key, split_list};
 use flakyfy_core::charts::top_songs::{
-    APPLE_SOURCE, library_hit, library_query, library_title_query, one_row_per_library_song,
+    APPLE_SOURCE, LIBRARY_SONGS, LIBRARY_TITLE_SONGS, library_hit, library_query, library_title_retry,
+    one_row_per_library_song,
 };
 use flakyfy_core::common::{Clock, skipped_takes};
 use flakyfy_core::library::generated_playlist_service::{period_index, playlist_id, user_key};
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioTrack};
 use flakyfy_core::settings::{ExplicitFilter, SettingsStore};
-use flakyfy_core::soulseek::LengthSource;
+use flakyfy_core::soulseek::catalog_length::CatalogSource;
 use flakyfy_core::soulseek::soulseek_metadata_service::{RoutingKind, SoulseekRouting};
 use flakyfy_subsonic::SubsonicResponseBuilder;
 use flakyfy_subsonic::subsonic_request_parser::Parameters;
@@ -274,25 +275,17 @@ impl ChartPlaylistService {
         if !any_made && let Some(building) = building {
             let _ = tokio::time::timeout(FIRST_LIST_WAIT, building).await;
         }
-        let discovery = self.inner.settings.current().subsonic.enable_search_discovery;
+        // A list is listed once it is made, so its count and its length come from the same rows.
         let mut lists = Vec::new();
-        for (list, name) in self.charts_for(username).await {
-            let made = self.current(username, &list);
-            let chart = split_list(&list).0;
-            let pool = match &made {
-                Some(made) if !made.entries.is_empty() => made.entries.len(),
-                _ if discovery => {
-                    let country = self.country_for(username, &list).await;
-                    match self.inner.top_songs.peek_chart_in(country, chart).await {
-                        Some(source) => source.songs.len().min(chart_settings::max_songs(chart)),
-                        None => 0,
-                    }
-                }
-                _ => 0,
+        for (list, _) in self.charts_for(username).await {
+            let Some(made) = self
+                .current(username, &list)
+                .filter(|made| !made.entries.is_empty())
+            else {
+                continue;
             };
-            if pool > 0 {
-                lists.push(self.playlist(username, &list, made.map_or(name, |m| m.name), pool));
-            }
+            let pool = made.entries.len();
+            lists.push(self.playlist(username, &list, made.name, pool));
         }
         lists
     }
@@ -389,6 +382,11 @@ impl ChartPlaylistService {
             .unwrap_or_default()
     }
 
+    /// The list's rows as last made, for its count and length in a listing. Never makes one.
+    pub fn made_entries(&self, username: &str, chart: &str) -> Option<Vec<Value>> {
+        self.current(username, chart).map(|made| made.entries)
+    }
+
     /// Outside songs play by their id, which Flakyfy remembers in memory for a while. A list holds
     /// still for hours, so before it is handed out each of its outside songs is made known again
     /// if it was forgotten: the same song gives the same id.
@@ -430,7 +428,8 @@ impl ChartPlaylistService {
                 duration: song.duration,
                 ..Default::default()
             });
-            registry.remember_length(&id, song.duration, LengthSource::Deezer);
+            // A chart row is the catalog's track: its length is the catalog's.
+            registry.remember_catalog(&id, song.duration, CatalogSource::Deezer);
         }
     }
 
@@ -460,6 +459,11 @@ impl ChartPlaylistService {
                             title: song.title.clone(),
                             album: Some(song.album.clone()),
                             duration: song.duration,
+                            catalog_seconds: song.duration.filter(|seconds| *seconds > 0),
+                            catalog_from: song
+                                .duration
+                                .filter(|seconds| *seconds > 0)
+                                .map(|_| CatalogSource::Deezer),
                             source: TRACK_SOURCE.to_string(),
                             resolved_id: Some(song.id.clone()),
                             external_provider: song.external_provider.clone(),
@@ -596,6 +600,9 @@ impl ChartPlaylistService {
         let skip_covers_and_instrumentals = settings.soulseek.skip_covers_and_instrumentals;
         let explicit_filter = self.explicit_filter_for(username);
         let mut searched: HashMap<String, Option<Vec<Value>>> = HashMap::new();
+        // The bare-title searches by their query, and the first queries whose row had one.
+        let mut by_title_found: HashMap<String, Option<Vec<Value>>> = HashMap::new();
+        let mut title_searched: HashSet<String> = HashSet::new();
         let session = match &self.inner.library_matches {
             Some(cache) => cache.session(&self.inner.proxy, &auth, username).await,
             None => MatchSession::none(),
@@ -644,60 +651,57 @@ impl ChartPlaylistService {
                 let (proxy, auth, gate) = (self.inner.proxy.clone(), auth.clone(), &gate);
                 async move {
                     let _turn = gate.acquire().await.ok();
-                    let found = search_library(&proxy, &auth, &query).await;
+                    let found = search_library(&proxy, &auth, &query, LIBRARY_SONGS).await;
                     (query, found)
                 }
             });
             let answers: Vec<(String, Option<Vec<Value>>)> = futures::future::join_all(asks).await;
             searched.extend(answers);
 
-            // A copy filed under another name of the artist ("Ye" for "Kanye West") is not found
-            // by the artist's name asked: where the library answered but has no such song, ask
-            // once more with the title alone, as one search per song, four at a time. What it
-            // finds is added to that row's hits, so the same rule judges them and the other
-            // lists reuse them; a miss stays recorded as one miss below.
+            // A row the library answered without its copy is searched once more by the bare
+            // title where that can find one (a copy filed under another name of the artist). The
+            // songs found join the row's own answer, so the same rule judges them, later lists
+            // reuse them and the row stays one recorded answer; a second search that got no
+            // answer leaves the row unanswered.
             let mut retries: Vec<(String, String)> = Vec::new();
             for (row, query) in rows.iter().zip(&queries) {
+                if title_searched.contains(query) || retries.iter().any(|(first, _)| first == query) {
+                    continue;
+                }
                 let Some(Some(hits)) = searched.get(query) else {
                     continue;
                 };
-                if session.skips(query)
-                    || library_hit(&row.song.artist, &row.song.title, hits).is_some()
-                    || retries.iter().any(|(q, _)| q == query)
-                {
+                if session.skips(query) || library_hit(&row.song.artist, &row.song.title, hits).is_some() {
                     continue;
                 }
-                if let Some(by_title) = library_title_query(&row.song.artist, &row.song.title) {
+                if let Some(by_title) = library_title_retry(&row.song.artist, &row.song.title, hits) {
                     retries.push((query.clone(), by_title));
                 }
             }
-            let to_search: Vec<String> = {
-                let mut seen: Vec<String> = Vec::new();
-                for (_, by_title) in &retries {
-                    if !searched.contains_key(by_title) && !seen.contains(by_title) {
-                        seen.push(by_title.clone());
-                    }
+            let mut by_title_queries: Vec<String> = Vec::new();
+            for (_, by_title) in &retries {
+                if !by_title_found.contains_key(by_title) && !by_title_queries.contains(by_title) {
+                    by_title_queries.push(by_title.clone());
                 }
-                seen
-            };
+            }
             let gate = tokio::sync::Semaphore::new(LIBRARY_SEARCHES_AT_ONCE);
-            let asks = to_search.into_iter().map(|query| {
+            let asks = by_title_queries.into_iter().map(|query| {
                 let (proxy, auth, gate) = (self.inner.proxy.clone(), auth.clone(), &gate);
                 async move {
                     let _turn = gate.acquire().await.ok();
-                    let found = search_library(&proxy, &auth, &query).await;
+                    let found = search_library(&proxy, &auth, &query, LIBRARY_TITLE_SONGS).await;
                     (query, found)
                 }
             });
-            searched.extend(futures::future::join_all(asks).await);
+            by_title_found.extend(futures::future::join_all(asks).await);
             for (query, by_title) in retries {
-                match searched.get(&by_title).cloned().flatten() {
+                title_searched.insert(query.clone());
+                match by_title_found.get(&by_title).cloned().flatten() {
                     Some(more) => {
                         if let Some(Some(hits)) = searched.get_mut(&query) {
                             hits.extend(more);
                         }
                     }
-                    // The retry was not answered: the row is unanswered, not a recorded miss.
                     None => {
                         searched.insert(query, None);
                     }
@@ -749,7 +753,7 @@ impl ChartPlaylistService {
                 explicit_filter,
                 skip_covers_and_instrumentals,
                 count,
-                |song| Value::Object(self.inner.responses.convert_song_to_json(song)),
+                |song| Value::Object(self.inner.responses.convert_song_to_json_stored(song)),
             );
             let hash = entries_hash(&entries);
             let now = self.inner.clock.now();
@@ -867,10 +871,15 @@ fn period_start(period: i64) -> DateTime<Utc> {
 
 /// Navidrome's songs for a query, searched as the listener with only their sign-in: Some (maybe
 /// empty) when it answered, None when it did not. Library only.
-async fn search_library(proxy: &SubsonicProxyService, auth: &Parameters, query: &str) -> Option<Vec<Value>> {
+async fn search_library(
+    proxy: &SubsonicProxyService,
+    auth: &Parameters,
+    query: &str,
+    songs: usize,
+) -> Option<Vec<Value>> {
     let mut search = auth.clone();
     search.insert("query".into(), query.to_string());
-    search.insert("songCount".into(), "5".into());
+    search.insert("songCount".into(), songs.to_string());
     search.insert("albumCount".into(), "0".into());
     search.insert("artistCount".into(), "0".into());
     search.insert("f".into(), "json".into());

@@ -93,8 +93,22 @@ jobs:
             ffmpeg libchromaprint-tools fonts-noto-cjk fonts-symbola fonts-dejavu-core
           sudo chown -R "$USER" ~/apt-debs
 
+      # Building the flakyfy crate's tests while others build beside it, then running them, needs
+      # more memory than the runner has; with no room to page, the runner is killed and the job
+      # says only that it lost communication. A 12 GB swap file and two compiles at a time keep
+      # it inside the machine.
+      - name: Swap for the test build
+        run: |
+          sudo swapoff -a
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 12G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace -j 2
 
   # The required check. always() matters: without it a failed lint or test job would leave this
   # one skipped, and branch protection counts a skipped check as passed.
@@ -157,7 +171,13 @@ jobs:
       - name: Install test dependencies
         run: pip install -r yt-dlp-shim/requirements-dev.txt
 
+      # ffmpeg for the /download format tests, which read the files they land.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Shim tests
+        env:
+          FLAKYFY_TESTS_NEED_FFMPEG: "1"
         run: pytest yt-dlp-shim/tests -q
 
   # The dashboards (app/wwwroot): plain JavaScript with no build step, tested with Node's own test

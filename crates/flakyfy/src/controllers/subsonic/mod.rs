@@ -12,6 +12,7 @@ pub mod playlists;
 pub mod search;
 pub mod similar_songs;
 pub mod stations;
+pub mod stream_versions;
 pub mod top_songs;
 pub mod transitions;
 
@@ -24,9 +25,12 @@ pub(crate) mod caller_checks;
 pub mod downloads;
 pub mod extensions;
 pub mod family;
+pub mod folders;
+pub mod held;
 pub mod imports;
 pub mod lyrics;
 pub mod media;
+pub mod media_convert;
 pub mod stars;
 
 pub(crate) mod playlist_names;
@@ -59,6 +63,8 @@ mod lyrics_endpoint_tests;
 #[cfg(test)]
 mod marked_lists_tests;
 #[cfg(test)]
+mod media_convert_tests;
+#[cfg(test)]
 mod media_tests;
 #[cfg(test)]
 mod merged_browsing_tests;
@@ -75,7 +81,11 @@ mod scrobble_tests;
 #[cfg(test)]
 mod search_album_ownership_tests;
 #[cfg(test)]
+mod search_race_tests;
+#[cfg(test)]
 mod stream_length_tests;
+#[cfg(test)]
+mod stream_versions_tests;
 #[cfg(test)]
 mod transitions_tests;
 
@@ -173,4 +183,6 @@ pub fn routes() -> RouteSet {
         .merge(stations::routes())
         .merge(places::routes())
         .merge(animated_art::routes())
+        .merge(folders::routes())
+        .merge(stream_versions::routes())
 }

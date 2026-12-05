@@ -1067,11 +1067,9 @@ async fn match_library_finds_the_same_recording_only_and_gives_a_library_song_to
         top(3, "Daft Punk", "Get Lucky (Radio Edit)"),
         top(4, "Daft Punk", "Around the World"),
     ];
-    let asked = AtomicUsize::new(0);
-    let queries = std::sync::Mutex::new(Vec::<String>::new());
-    let found = TopSongsService::match_library(&rows, |query| {
-        asked.fetch_add(1, Ordering::SeqCst);
-        queries.lock().unwrap().push(query.clone());
+    let asked = Mutex::new(Vec::<(String, usize)>::new());
+    let found = TopSongsService::match_library(&rows, |query, songs| {
+        asked.lock().push((query.clone(), songs));
         async move {
             match query.as_str() {
                 "Air Sexy Boy" => Some(vec![
@@ -1091,83 +1089,111 @@ async fn match_library_finds_the_same_recording_only_and_gives_a_library_song_to
     assert_eq!(found[1].as_ref().unwrap()["id"], "nd-lucky");
     assert!(found[2].is_none());
     assert!(found[3].is_none());
-    // Row 1 found nothing that is its recording, so it asked once more by title alone. Rows 2 and
-    // 3 matched the same library song (row 3 loses it to the higher ranked row 2 afterwards), so
-    // neither retried; row 4's library did not answer, which is not asked again.
-    assert_eq!(asked.load(Ordering::SeqCst), 5, "{:?}", queries.lock().unwrap());
+    // Row 1's answer held "Sexy Boy" under another credit, so the bare title was asked once, for
+    // twenty songs; rows 2 and 3 found their copy and row 4's library did not answer, so none of
+    // them asked again.
+    assert_eq!(
+        *asked.lock(),
+        [
+            ("Air Sexy Boy".to_string(), 5),
+            ("Daft Punk Get Lucky".to_string(), 5),
+            ("Daft Punk Get Lucky".to_string(), 5),
+            ("Daft Punk Around the World".to_string(), 5),
+            ("Sexy Boy".to_string(), 20),
+        ]
+    );
 }
 
-/// Navidrome's full-text search as it behaves: every word asked must be in the song's own indexed
-/// text (its title and the artist credit the file carries, nothing else).
-fn fake_navidrome(songs: &'static [(&'static str, &'static str, &'static str)], query: &str) -> Vec<Value> {
+/// Navidrome's full-text search as it behaves: every word asked is in the song's own indexed text
+/// (its title and the artist credit its file carries), and at most `songs` come back.
+fn indexed_library(library: &[(&str, &str, &str)], query: &str, songs: usize) -> Vec<Value> {
     let words: Vec<String> = query
         .to_lowercase()
         .split_whitespace()
         .map(str::to_string)
         .collect();
-    songs
+    library
         .iter()
         .filter(|(_, artist, title)| {
             let indexed = format!("{artist} {title}").to_lowercase();
             let have: Vec<&str> = indexed.split_whitespace().collect();
-            words.iter().all(|w| have.contains(&w.as_str()))
+            words.iter().all(|word| have.contains(&word.as_str()))
         })
-        .take(5)
+        .take(songs)
         .map(|(id, artist, title)| json!({"id": id, "artist": artist, "title": title}))
         .collect()
 }
 
-static FILED_UNDER_YE: &[(&str, &str, &str)] = &[
+const FILED_UNDER_YE: &[(&str, &str, &str)] = &[
     ("nd-wire", "Ye", "Through the Wire"),
     ("nd-wire-cover", "Some Band", "Through the Wire"),
     ("nd-jesus", "Ye", "Jesus Walks"),
 ];
 
 #[tokio::test]
-async fn match_library_finds_a_song_filed_under_the_artists_other_name() {
+async fn match_library_finds_a_copy_filed_under_another_name_of_the_artist() {
     let rows = vec![
         top(1, "Kanye West", "Through the Wire"),
         top(2, "Kanye West", "Jesus Walks (Explicit)"),
     ];
-    let asked = std::sync::Mutex::new(Vec::<String>::new());
-    let found = TopSongsService::match_library(&rows, |query| {
-        asked.lock().unwrap().push(query.clone());
-        let hits = fake_navidrome(FILED_UNDER_YE, &query);
+    assert!(indexed_library(FILED_UNDER_YE, "Kanye West Through the Wire", 5).is_empty());
+    let asked = Mutex::new(Vec::<(String, usize)>::new());
+    let found = TopSongsService::match_library(&rows, |query, songs| {
+        asked.lock().push((query.clone(), songs));
+        let hits = indexed_library(FILED_UNDER_YE, &query, songs);
         async move { Some(hits) }
     })
     .await;
-    // The first query ("Kanye West Through the Wire") finds nothing in this index.
-    assert!(fake_navidrome(FILED_UNDER_YE, "Kanye West Through the Wire").is_empty());
     assert_eq!(found[0].as_ref().unwrap()["id"], "nd-wire");
     assert_eq!(found[1].as_ref().unwrap()["id"], "nd-jesus");
-    assert_eq!(asked.lock().unwrap().len(), 4, "one retry per row, no more");
+    let asked = asked.lock().clone();
+    assert_eq!(
+        asked.len(),
+        4,
+        "each row once by name and once by title: {asked:?}"
+    );
+    assert!(asked.contains(&("Through the Wire".to_string(), 20)));
 }
 
 #[tokio::test]
-async fn match_library_title_retry_never_matches_another_artists_song() {
-    // The library only has another artist's song of that title: the retry finds it, the rule
-    // refuses it.
-    static OTHER_ARTIST: &[(&str, &str, &str)] = &[("nd-cover", "Some Band", "Through the Wire")];
+async fn match_library_never_takes_another_artists_song_or_take_found_by_title() {
     let rows = vec![top(1, "Kanye West", "Through the Wire")];
-    let found = TopSongsService::match_library(&rows, |query| {
-        let hits = fake_navidrome(OTHER_ARTIST, &query);
-        async move { Some(hits) }
-    })
-    .await;
-    assert!(found[0].is_none());
-
-    // The right artist but another version of the song is no match either.
-    static LIVE: &[(&str, &str, &str)] = &[("nd-live", "Ye", "Through the Wire (Live)")];
-    let found = TopSongsService::match_library(&rows, |query| {
-        let hits = fake_navidrome(LIVE, &query);
-        async move { Some(hits) }
-    })
-    .await;
-    assert!(found[0].is_none());
+    for library in [
+        // Only another artist's song of that title.
+        &[("nd-cover", "Some Band", "Through the Wire")][..],
+        // The artist, but another take of the song.
+        &[("nd-live", "Ye", "Through the Wire (Live)")][..],
+    ] {
+        let found = TopSongsService::match_library(&rows, |query, songs| {
+            let hits = indexed_library(library, &query, songs);
+            async move { Some(hits) }
+        })
+        .await;
+        assert!(found[0].is_none(), "{library:?}");
+    }
 }
 
 #[tokio::test]
-async fn match_library_title_retry_is_cached_as_one_miss_and_a_failed_retry_is_not() {
+async fn match_library_asks_once_for_a_song_by_an_artist_with_no_other_names() {
+    let rows: Vec<TopSong> = (1..=10)
+        .map(|i| top(i, "Radiohead", &format!("Song {i}")))
+        .collect();
+    let asked = AtomicUsize::new(0);
+    let found = TopSongsService::match_library(&rows, |_, _| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        async { Some(Vec::new()) }
+    })
+    .await;
+    assert!(found.iter().all(Option::is_none));
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        10,
+        "a song the library lacks costs one search"
+    );
+}
+
+#[tokio::test]
+async fn match_library_records_both_searches_as_one_miss_but_not_an_unanswered_second() {
     let rows = vec![top(1, "Kanye West", "Heartless")];
     let cache = crate::services::library::LibraryMatchCache::default();
     let session = cache.session_for_tests("alice", "k");
@@ -1175,7 +1201,7 @@ async fn match_library_title_retry_is_cached_as_one_miss_and_a_failed_retry_is_n
     for _ in 0..3 {
         let found = TopSongsService::match_library_with(
             &rows,
-            |_| {
+            |_, _| {
                 asked.fetch_add(1, Ordering::SeqCst);
                 async { Some(Vec::new()) }
             },
@@ -1187,19 +1213,14 @@ async fn match_library_title_retry_is_cached_as_one_miss_and_a_failed_retry_is_n
     assert_eq!(
         asked.load(Ordering::SeqCst),
         2,
-        "searched once by name and once by title, then skipped"
+        "by name and by title once, then the recorded miss skips both"
     );
 
-    // A retry that gets no answer is not remembered as a miss.
     let cache = crate::services::library::LibraryMatchCache::default();
     let session = cache.session_for_tests("alice", "k");
-    let asked = AtomicUsize::new(0);
     TopSongsService::match_library_with(
         &rows,
-        |query| {
-            asked.fetch_add(1, Ordering::SeqCst);
-            async move { (query == "Kanye West Heartless").then(Vec::new) }
-        },
+        |query, _| async move { (query == "Kanye West Heartless").then(Vec::new) },
         &session,
     )
     .await;
@@ -1239,7 +1260,7 @@ async fn match_library_never_searches_more_than_four_at_once() {
     let rows: Vec<TopSong> = (1..=20).map(|i| top(i, "Artist", &format!("Song {i}"))).collect();
     let running = Arc::new(AtomicUsize::new(0));
     let most = Arc::new(AtomicUsize::new(0));
-    TopSongsService::match_library(&rows, |_| {
+    TopSongsService::match_library(&rows, |_, _| {
         let (running, most) = (Arc::clone(&running), Arc::clone(&most));
         async move {
             let now = running.fetch_add(1, Ordering::SeqCst) + 1;

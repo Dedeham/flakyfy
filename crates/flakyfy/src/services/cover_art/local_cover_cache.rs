@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use flakyfy_core::common::single_flight::SingleFlight;
-use flakyfy_media::cover::badged_covers::BadgedCovers;
+use flakyfy_media::cover::badged_covers::{BadgedCovers, BadgedStats};
 use flakyfy_media::cover::cover_image;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -251,6 +251,11 @@ impl LocalCoverCache {
     /// How many copies are kept on disk.
     pub fn kept_count(&self) -> usize {
         self.inner.index.lock().entries.len()
+    }
+
+    /// What the cover cuts kept in memory hold, for the admin status.
+    pub fn cut_stats(&self) -> BadgedStats {
+        self.inner.cuts.stats()
     }
 
     /// Whether a copy of the cover `id` is kept.

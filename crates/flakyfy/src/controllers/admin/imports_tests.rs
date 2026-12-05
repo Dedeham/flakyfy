@@ -791,6 +791,15 @@ async fn for_another_user_makes_the_list_its_playlist_and_its_downloads_theirs()
         .respond_with(answer(serde_json::json!([])))
         .mount(&rig._navidrome)
         .await;
+    // The keeper reads each song's facts before it adds it: a song Navidrome does not know is
+    // left out.
+    Mock::given(method("GET"))
+        .and(path("/api/song/nd-1"))
+        .respond_with(answer(
+            serde_json::json!({ "id": "nd-1", "title": "One", "artist": "Band", "libraryId": 1 }),
+        ))
+        .mount(&rig._navidrome)
+        .await;
     Mock::given(method("POST"))
         .and(path("/api/playlist/pl-1/tracks"))
         .and(body_string_contains("nd-1"))
@@ -1115,11 +1124,12 @@ async fn the_page_lists_who_it_can_import_for() {
     assert_eq!(signed_out.status, StatusCode::UNAUTHORIZED);
 }
 
-/// While an import's songs are checked with Flakyfy's own AcoustID key (the person has no key of
-/// their own), the overview carries the import card's line: a free key of their own checks them
-/// faster, and where to get one. With a key of their own it carries none.
+/// While an import's songs are checked with Flakyfy's own AcoustID application key (the person has
+/// none of their own), the overview carries the import card's line: the pace, after hearts and
+/// plays, with no link sending anyone to register an application. With a key of their own it
+/// carries none.
 #[tokio::test]
-async fn the_import_card_says_a_key_of_ones_own_checks_faster_while_octos_own_checks_the_songs() {
+async fn the_import_card_says_the_pace_while_octos_own_key_checks_the_songs() {
     use std::sync::Arc;
 
     use crate::services::fingerprint::{AcoustIdClient, AcoustIdRateLimitHandler, AcoustIdRateLimiter};
@@ -1154,9 +1164,12 @@ async fn the_import_card_says_a_key_of_ones_own_checks_faster_while_octos_own_ch
         .json();
     assert_eq!(
         page["overview"]["acoustIdKey"],
-        serde_json::json!({ "text": built_in_key_pace(), "link": ACOUST_ID_NEW_KEY })
+        serde_json::json!({ "text": built_in_key_pace() })
     );
-    assert!(built_in_key_pace().contains("one every 20 seconds"));
+    assert_eq!(
+        built_in_key_pace(),
+        "Flakyfy checks these songs with AcoustID one every 20 seconds, after hearts and plays"
+    );
 
     let mut own = (*state.settings.current()).clone();
     own.soulseek.acoust_id_api_key = "user-key".into();

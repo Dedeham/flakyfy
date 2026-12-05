@@ -1,7 +1,10 @@
 //! Handler tests for the Subsonic routes, through the assembled pipeline (`tower::oneshot`)
 //! against Navidrome and the other upstreams stood in for by wiremock.
 
+mod folders;
+mod held_playlists;
 mod native;
+mod native_held;
 mod radio;
 mod search_paging;
 mod similar_songs;
@@ -122,6 +125,7 @@ impl IMusicMetadataService for TestMetadata {
         title: &str,
         _: i32,
         duration: Option<i32>,
+        _: Option<(i32, flakyfy_core::soulseek::catalog_length::CatalogSource)>,
     ) -> Vec<Song> {
         match self.by_artist_title.lock().as_ref() {
             Some(answer) => answer(artist, title, duration),

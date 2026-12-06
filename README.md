@@ -80,23 +80,6 @@ On the starter stack Navidrome runs from the same `docker-compose.yml`, turned o
 
 </details>
 
-## Try it in the cloud
-
-No server at home? Each button below rents you a small server and starts Flakyfy on it, with the starter Navidrome beside it. Flakyfy is free; the host bills you for the server.
-
-[![Deploy on Hostinger](https://assets.hostinger.com/vps/deploy.svg)](https://www.hostinger.com/docker-hosting?compose_url=https://raw.githubusercontent.com/Dedeham/flakyfy/main/deploy/cloud/docker-compose.yml)
-[![Deploy on Elestio](https://docs.elest.io/img/deploy-on-elestio.png)](https://dash.elest.io/deploy?source=cicd&social=dockerCompose&url=https://github.com/Dedeham/flakyfy)
-
-- **Hostinger** runs [`deploy/cloud/docker-compose.yml`](deploy/cloud/docker-compose.yml) on one of its VPS plans.
-- **Elestio** runs the same file on a server of its own, with HTTPS in front, and makes up both passwords for you.
-
-Before you start:
-
-- **Set the two passwords** in the host's environment settings, unless it makes them up for you: `NAVIDROME_ADMIN_PASSWORD` (the `admin` login for Navidrome, the dashboard and your apps) and `SLSKD_PASSWORD` (Flakyfy's own login for slskd). Without them the deploy stops and says which is missing. Add `LASTFM_API_KEY` and your Soulseek login too, or set them later on the dashboard.
-- **The disk fills with music.** Every song you keep is a file on that server, so pick a plan with room to grow.
-- **Put HTTPS in front** before you sign in to the dashboard over the public internet. Flakyfy itself serves plain HTTP on port 5274 (Elestio already adds HTTPS).
-- **You are responsible** for what you download and for your host's terms of service.
-
 ## The Octo apps
 
 Any Subsonic app works with Flakyfy. The Octo apps, [Octo Player](https://github.com/winters27/octo-player) for Android, iPhone, Windows and Linux, are made for it: the music Flakyfy finds sits beside your library, and keeping a song is just **Add to library**.
@@ -662,6 +645,14 @@ because their star button means Add. The person's sign-in is held in memory
 with the download until the song arrives (a password is first turned into a token, so the
 password itself is never held), and a restart drops it.
 
+### What if all 5 Soulseek peers reject?
+
+The next source in your heart order is tried. If every one fails and notifications are set up, you get a **Download failed** message; your music app itself hears nothing, because the heart was answered straight away. The heart may clear on the app's next sync, since Navidrome never stored a favorite for a song it doesn't have. Try again later or grab the file by hand.
+
+### Can it run without Last.fm?
+
+Yes. Existing snapshots are served first; Starter and pinned stations can fall back to accessible local seeds/genres, but fresh external discovery is degraded. The Last.fm pane reports that state explicitly.
+
 ### Why is Octo, the project Flakyfy comes from, a refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr)?
 
 The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In April 2026 Tidal hardened their API and broke every TIDAL proxy at once. Rather than patch around it, Octo was rebuilt on two sources that don't depend on a single fragile vendor API: YouTube via yt-dlp, and Soulseek via slskd. The old repo is archived; development moved to Octo, and Flakyfy carries on from there.
@@ -677,6 +668,8 @@ Different audience. If you pay for streaming and want every play to enrich your 
 
 Other practical differences in Octo and Flakyfy: a real admin UI, multi-peer Soulseek retry, HTTP Range support for iOS clients, Last.fm-driven discovery and radio, an interactive installer.
 
+
+## How Flakyfy works
 
 ### Background
 
@@ -1455,20 +1448,6 @@ Three sources tried in order; first hit wins:
 
 Cached cross-source so a queue scroll doesn't trigger N external API calls per visible song.
 
-### FAQ
-
-**Do downloaded songs get tagged?**
-Yes. Every download is matched against the fingerprint service, the music database and Deezer, tagged with the full release set and ReplayGain, given the largest cover found, and filed per `FolderStructure` before the Navidrome rescan. See [Do downloaded songs get tagged correctly?](#do-downloaded-songs-get-tagged-correctly) above.
-
-**What if all 5 Soulseek peers reject?**
-The next source in your heart order is tried. If every one fails and notifications are set up, you get a **Download failed** message; your music app itself hears nothing, because the heart was answered straight away. The heart may clear on the app's next sync, since Navidrome never stored a favorite for a song it doesn't have. Try again later or grab the file by hand.
-
-**Can it run without Soulseek?**
-Yes. Enable YouTube for lossy downloads (Opus by default, see `YOUTUBE_DOWNLOAD_FORMAT`), Lidarr for album-level heart acquisition, or disable every song-heart source to keep discovery without automatic acquisition.
-
-**Can it run without Last.fm?**
-Yes. Existing snapshots are served first; Starter and pinned stations can fall back to accessible local seeds/genres, but fresh external discovery is degraded. The Last.fm pane reports that state explicitly.
-
 ### Development
 
 Flakyfy is written in Rust (the workspace in `Cargo.toml`, under `crates/`). `rust-toolchain.toml` picks the toolchain, so `rustup` installs it on first use. Build and test on Linux or WSL; `cargo check` also works on Windows:
@@ -1529,10 +1508,6 @@ Project layout:
 
 ---
 
-## License
-
-[GPL-3.0](LICENSE)
-
 ## Moving from Octo
 
 An Octo install moves over in place. Your settings, family, music, trash and history stay where they are, because Flakyfy reads Octo's folders as they are, and the Octo apps keep working without any change. Stay in the same folder, so Docker keeps its volumes:
@@ -1568,3 +1543,7 @@ the image).
 - [**winters27/octo**](https://github.com/winters27/octo): Octo, the project Flakyfy was forked from. Flakyfy started from Octo release 2026.10.15, is renamed and has its own logo, and now goes its own way.
 - [**V1ck3s/octo-fiesta**](https://github.com/V1ck3s/octo-fiesta): the upstream root of this lineage. The Qobuz/Deezer/Yandex Subsonic-proxy concept that Flakyfy eventually rebuilt around YouTube + Soulseek started here.
 - [**bransoned/octo-fiestarr**](https://github.com/bransoned/octo-fiestarr): the intermediate fork of octo-fiesta whose codebase Octo's earliest commits descended from.
+
+## License
+
+[GPL-3.0](LICENSE)

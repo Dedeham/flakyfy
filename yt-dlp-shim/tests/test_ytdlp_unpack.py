@@ -118,8 +118,9 @@ def test_bytecode_is_compiled_when_asked(zips, tmp_path):
 
 
 def test_find_ready_looks_in_every_root(zips, tmp_path):
-    baked = make_folder(zips, tmp_path / "baked", V1)
-    wanted = unpack.zip_hash(zips(V1))
+    path = zips(V1)  # one zip: a second build can differ by a zip timestamp and so by its hash
+    wanted = unpack.zip_hash(path)
+    baked = unpack.unpack(path, str(tmp_path / "baked"), wanted, V1)
 
     assert unpack.find_ready(wanted, [str(tmp_path / "root"), str(tmp_path / "baked")]) == baked
     assert unpack.find_ready("0" * 16, [str(tmp_path / "baked")]) is None

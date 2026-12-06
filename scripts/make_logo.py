@@ -1,41 +1,38 @@
 #!/usr/bin/env python3
-"""Draws the Flakyfy snowflake: app/Assets/flakyfy_logo.svg and flakyfy_logo.png (needs pycairo)."""
-import math
+"""Draws the Flakyfy pulse: app/Assets/flakyfy_logo.svg and flakyfy_logo.png (needs pycairo)."""
 import cairo
 
 S = 1024
-ARM = 380  # centre to arm tip
-BRANCHES = [(0.45, 0.26), (0.72, 0.17)]  # (position along the arm, branch length) as fractions of ARM
+COLOUR = "#22C3A6"
+WIDTH = 70
+# One smooth wave, absolute "M x y" then cubic "C x1 y1 x2 y2 x y" segments.
+PATH = (
+    "M110 512 C156 458.6666666666667 178 458.6666666666667 224 512 C270 672.0 292 672.0 338 512 "
+    "C384 192.0 406 192.0 452 512 C498 912.0 520 912.0 566 512 C612 192.0 634 192.0 680 512 "
+    "C726 672.0 748 672.0 794 512 C840 458.6666666666667 862 458.6666666666667 908 512"
+)
 
 
 def draw(ctx):
-    ctx.translate(S / 2, S / 2)
-    g = cairo.LinearGradient(0, -ARM, 0, ARM)
-    g.add_color_stop_rgb(0, 0.40, 0.82, 1.0)  # ice blue
-    g.add_color_stop_rgb(1, 0.36, 0.25, 0.85)  # indigo
-    ctx.set_source(g)
+    n = [float(v) for v in PATH.replace("M", " ").replace("C", " ").split()]
+    ctx.move_to(*n[:2])
+    for i in range(2, len(n), 6):
+        ctx.curve_to(*n[i : i + 6])
+    ctx.set_source_rgb(*(int(COLOUR[i : i + 2], 16) / 255 for i in (1, 3, 5)))
+    ctx.set_line_width(WIDTH)
     ctx.set_line_cap(cairo.LINE_CAP_ROUND)
     ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-    for i in range(6):
-        ctx.save()
-        ctx.rotate(i * math.pi / 3)
-        ctx.set_line_width(46)
-        ctx.move_to(0, 0)
-        ctx.line_to(0, -ARM)
-        ctx.stroke()
-        ctx.set_line_width(34)
-        for pos, ln in BRANCHES:
-            y, l = -ARM * pos, ARM * ln
-            for sign in (-1, 1):
-                ctx.move_to(0, y)
-                ctx.line_to(sign * l * math.sin(math.pi / 3), y - l * math.cos(math.pi / 3))
-                ctx.stroke()
-        ctx.restore()
+    ctx.stroke()
 
 
 out = "app/Assets/flakyfy_logo"
-with cairo.SVGSurface(out + ".svg", S, S) as svg:
-    draw(cairo.Context(svg))
+# Cairo's SVG is bloated; the same path as plain SVG is the clean file.
+with open(out + ".svg", "w") as f:
+    f.write(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}" width="{S}" height="{S}">'
+        f'<path d="{PATH}" fill="none" stroke="{COLOUR}" stroke-width="{WIDTH}" '
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>\n'
+    )
 png = cairo.ImageSurface(cairo.FORMAT_ARGB32, S, S)
 draw(cairo.Context(png))
 png.write_to_png(out + ".png")

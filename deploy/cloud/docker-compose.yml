@@ -22,7 +22,7 @@ services:
   # Flakyfy itself. Its image tag is this release's number (bumped with the VERSION file; CI
   # checks it). Every other setting has a dashboard control and a sensible default.
   flakyfy:
-    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.12.06}
     restart: unless-stopped
     logging: *logging
     ports:
@@ -59,7 +59,7 @@ services:
 
   # yt-dlp behind a small HTTP service: songs found online play through it. Internal only.
   yt-dlp-shim:
-    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.12.06}
     restart: unless-stopped
     logging: *logging
     environment:
@@ -78,7 +78,7 @@ services:
 
   # Reads each song once, read-only, for the apps' blends and Sounds alike radio. Internal only.
   flakyfy-sonic:
-    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.12.06}
     restart: unless-stopped
     logging: *logging
     init: true

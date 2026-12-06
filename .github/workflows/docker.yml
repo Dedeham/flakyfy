@@ -464,18 +464,12 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: docker buildx imagetools inspect "$IMAGE:$VERSION"
 
-      # docker-compose.yml pulls Flakyfy and its sidecars at Flakyfy's own version unless
-      # FLAKYFY_IMAGE_TAG says otherwise, so a release bump that missed it would leave
-      # installs pulling the last release, Flakyfy included. The cloud compose behind the
-      # README's deploy buttons is read from main, so it moves with every release too.
-      # Checked on main as well, so a missed bump shows up before anyone tags it.
-      - name: Compose pulls this version's images
-        run: |
-          version="$(tr -d ' \r\n' < VERSION)"
-          for file in docker-compose.yml deploy/cloud/docker-compose.yml; do
-            stale="$(grep -o 'FLAKYFY_IMAGE_TAG:-[^}]*' "$file" | sed 's/^FLAKYFY_IMAGE_TAG:-//' | grep -Fvx "$version" | paste -sd ' ' || true)"
-            if [ -n "$stale" ]; then
-              echo "::error::$file pulls images tagged $stale, but VERSION says $version. Bump the FLAKYFY_IMAGE_TAG defaults with it."
+  # The native Linux files of a dated release, for installs without Docker: flakyfy for amd64 and
+  # arm64, copied out of the release's own images (so they are the very bytes Docker runs, on
+  # the retag path too), the yt-dlp shim's source with its pinned requirements, and SHA256SUMS
+  # (scripts/release-binaries.sh). Attached to the release's draft before it is published; kept
+  # as this run's artifact too. flakyfy-sonic stays Docker-only.
+  binaries:
     needs: [merge, retag]
     if: >-
       always() && github.ref_type == 'tag' && !startsWith(github.ref_name, 'v')

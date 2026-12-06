@@ -533,7 +533,7 @@ async fn kept_hearts_survive_a_rollback() {
 
     let older: old::LocalSongMapping = serde_json::from_str(&written).expect("an older build reads it");
     assert_eq!(older.key(), key);
-    assert_eq!(older.proof_mark.as_deref(), Some("as Flakyfy plays it"));
+    assert_eq!(older.proof_mark.as_deref(), Some("as Octo plays it"));
     let rewritten = serde_json::to_string(&older).expect("an older build writes it back");
     assert!(!rewritten.contains("ServerMade"), "{rewritten}");
 

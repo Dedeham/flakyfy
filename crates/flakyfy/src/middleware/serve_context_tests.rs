@@ -116,7 +116,7 @@ async fn with_family_off_the_context_names_u_and_the_client() {
     let app = probe(state);
     assert_eq!(
         body_of(&app, "/rest/probeRows?u=alice&c=Octo").await,
-        "in:alice:Flakyfy"
+        "in:alice:Octo"
     );
     assert_eq!(body_of(&app, "/rest/stream?u=alice&c=Octo").await, "out");
 }

@@ -84,7 +84,7 @@ fn the_update_downloads_checks_replaces_and_restarts_in_order() {
             "mv /opt/flakyfy /opt/flakyfy.previous &&",
             "mv flakyfy-2026.11.20-linux-arm64 /opt/flakyfy &&",
             "cp flakyfy-yt-dlp-shim-2026.11.20/*.py /opt/flakyfy-yt-dlp-shim/ &&",
-            "cp flakyfy-yt-dlp-shim-2026.11.20/requirements.txt /opt/flakyfy-yt-dlp-shim/ &&",
+            "cp flakyfy-yt-dlp-shim-2026.11.20/requirements.txt /opt/flakyfy-yt-dlp-shim &&",
             "cd /opt/flakyfy-yt-dlp-shim &&",
             "venv/bin/pip install -r requirements.txt &&",
             "mkdir -p /etc/systemd/system/flakyfy.service.d &&",

@@ -59,6 +59,23 @@ pub struct AheadSidecar {
     /// The YouTube video it was made from, when it came from YouTube.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_id: Option<String>,
+    /// The video the song played when the copy landed, which its identity was checked against: a
+    /// person's choice of the song's version is served only from a copy judged against that very
+    /// video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub judged_video: Option<String>,
+}
+
+/// What [`PrefetchStore::drop_misjudged`] did with a song's copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Misjudged {
+    /// No copy, or one judged against the video asked for.
+    Fits,
+    /// Judged against another video: deleted.
+    Deleted,
+    /// Judged against another video, and kept: a heart or a play holds it, or the folder is not
+    /// Flakyfy's own.
+    Kept,
 }
 
 impl AheadSidecar {
@@ -89,6 +106,7 @@ impl AheadSidecar {
             verification: song.verification.as_deref().map(VerificationMirror::of),
             promoted: false,
             video_id: None,
+            judged_video: None,
         }
     }
 }
@@ -127,10 +145,14 @@ impl VerificationMirror {
     pub fn of(result: &VerificationResult) -> Self {
         VerificationMirror {
             verdict: result.verdict.name().to_string(),
-            // A link one person's submissions make is kept as a match AcoustID was unsure of,
-            // which every earlier release reads.
+            // A link one person's submissions make is kept as a match AcoustID was unsure of, and
+            // a match named in another script or checked by names alone as a source that
+            // disagreed, which every earlier release reads.
             reason: match result.reason {
                 InconclusiveReason::LoneLink => InconclusiveReason::BelowThreshold,
+                InconclusiveReason::OtherScript | InconclusiveReason::NamesOnly => {
+                    InconclusiveReason::SourceDisagreed
+                }
                 other => other,
             }
             .name()
@@ -315,6 +337,8 @@ struct Entry {
     source_file: Option<String>,
     /// The YouTube video it was made from, when it came from YouTube.
     video_id: Option<String>,
+    /// The video its identity was checked against when it landed.
+    judged_video: Option<String>,
     /// Hearts and plays holding it as what they heard: no sweep removes it meanwhile. Kept in
     /// memory; a hold takes its copies again at start.
     holders: HashSet<String>,
@@ -325,6 +349,8 @@ struct State {
     /// The folder the index was read from, once it has been.
     read_from: Option<PathBuf>,
     entries: HashMap<String, Entry>,
+    /// Songs whose copy changed under this lock, stamped once it is let go.
+    pending_stamps: Vec<String>,
 }
 
 /// One song ready in the folder, for the dashboard.
@@ -336,11 +362,27 @@ pub struct ReadySong {
     pub size: u64,
 }
 
+/// What the index knows of one ready song, read without looking at the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyRecord {
+    pub path: PathBuf,
+    pub size: u64,
+    /// The file's length as its check measured it, when it did.
+    pub seconds: Option<i32>,
+    pub promoted: bool,
+    pub judged_video: Option<String>,
+    pub ready_at: DateTime<Utc>,
+}
+
+/// Told, after the index's lock is let go, the external ids whose ready copy appeared or went.
+pub type ChangedHook = Arc<dyn Fn(&[String]) + Send + Sync>;
+
 /// The index of songs fetched ahead.
 pub struct PrefetchStore {
     folder: FolderFn,
     clock: Clock,
     state: Mutex<State>,
+    changed: std::sync::OnceLock<ChangedHook>,
 }
 
 impl PrefetchStore {
@@ -349,7 +391,59 @@ impl PrefetchStore {
             folder,
             clock,
             state: Mutex::new(State::default()),
+            changed: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Tells `hook` the songs whose ready copy appeared or went. Once only.
+    pub fn on_changed(&self, hook: ChangedHook) {
+        let _ = self.changed.set(hook);
+    }
+
+    /// Whether the stamp hook was given.
+    #[cfg(test)]
+    pub(crate) fn has_on_changed(&self) -> bool {
+        self.changed.get().is_some()
+    }
+
+    /// Tells the hook the songs under `keys` (`provider:id`) changed. Called with no lock held.
+    fn stamp(&self, keys: Vec<String>) {
+        if keys.is_empty() {
+            return;
+        }
+        let Some(hook) = self.changed.get() else {
+            return;
+        };
+        let ids: Vec<String> = keys
+            .iter()
+            .filter_map(|key| key.split_once(':').map(|(_, id)| id.to_string()))
+            .collect();
+        hook(&ids);
+    }
+
+    /// The index's record of a song, read without looking at the disk (rows read this; plays
+    /// check the file).
+    pub fn record(&self, provider: &str, external_id: &str) -> Option<ReadyRecord> {
+        let state = self.current();
+        let entry = state.entries.get(&key(provider, external_id))?;
+        Some(ReadyRecord {
+            path: entry.path.clone(),
+            size: entry.size,
+            seconds: entry
+                .verification
+                .as_ref()
+                .map(|verification| verification.duration_seconds)
+                .filter(|seconds| *seconds > 0),
+            promoted: entry.promoted,
+            judged_video: entry.judged_video.clone(),
+            ready_at: entry.ready_at,
+        })
+    }
+
+    /// Takes the keys stamped under the lock; call with the guard dropped.
+    fn flush_stamps(&self) {
+        let keys = std::mem::take(&mut self.state.lock().pending_stamps);
+        self.stamp(keys);
     }
 
     /// The folder the songs are kept in now.
@@ -362,8 +456,17 @@ impl PrefetchStore {
         let folder = self.folder();
         let mut state = self.state.lock();
         if state.read_from.as_deref() != Some(folder.as_path()) {
+            let before: Vec<String> = state.entries.keys().cloned().collect();
             state.entries = read_folder(&folder);
+            let first_read = state.read_from.is_none();
             state.read_from = Some(folder);
+            if !first_read {
+                // Another folder: every song of either one changed. Stamped off this lock by
+                // the next caller that lets it go.
+                let mut keys = before;
+                keys.extend(state.entries.keys().cloned());
+                state.pending_stamps.extend(keys);
+            }
             if !state.entries.is_empty() {
                 info!(
                     "Songs downloaded ahead ready in {}: {}",
@@ -387,8 +490,11 @@ impl PrefetchStore {
         if path.is_file() {
             return Some(path);
         }
-        // Removed from outside Flakyfy: forgotten.
+        // Removed from outside Flakyfy: forgotten, and its song stamped once the lock goes.
         state.entries.remove(&key);
+        state.pending_stamps.push(key);
+        drop(state);
+        self.flush_stamps();
         None
     }
 
@@ -418,8 +524,11 @@ impl PrefetchStore {
         if let Some((key, entry)) = read_entry(path)
             && !state.entries.contains_key(&key)
         {
-            state.entries.insert(key, entry);
+            state.entries.insert(key.clone(), entry);
+            state.pending_stamps.push(key);
         }
+        drop(state);
+        self.flush_stamps();
     }
 
     /// How many songs are ready, and their size in bytes (kept copies included, which still take
@@ -467,6 +576,9 @@ impl PrefetchStore {
                 delete(&entry.path);
             }
         }
+        state.pending_stamps.extend(gone.iter().cloned());
+        drop(state);
+        self.flush_stamps();
         gone.len()
     }
 
@@ -509,8 +621,11 @@ impl PrefetchStore {
                 delete(&entry.path);
                 total = total.saturating_sub(size);
                 gone += 1;
+                state.pending_stamps.push(key);
             }
         }
+        drop(state);
+        self.flush_stamps();
         if gone > 0 {
             info!("Deleted {gone} songs downloaded ahead that were not played");
         }
@@ -584,6 +699,42 @@ impl PrefetchStore {
             entry.holders.remove(holder);
         }
     }
+
+    /// The video the song's copy was judged against when it landed.
+    pub fn judged_video(&self, provider: &str, external_id: &str) -> Option<String> {
+        self.current()
+            .entries
+            .get(&key(provider, external_id))
+            .and_then(|entry| entry.judged_video.clone())
+    }
+
+    /// Deletes the song's copy when it was judged against another video than `video` (a play on
+    /// it then gets `Gone` and starts again, so no play mixes two files), unless a heart or a play
+    /// holds it, which keeps it, unserved, until it is let go. Nothing goes from a folder that is
+    /// not Flakyfy's own.
+    pub fn drop_misjudged(&self, provider: &str, external_id: &str, video: &str) -> Misjudged {
+        let mut state = self.current();
+        let key = key(provider, external_id);
+        let Some(entry) = state.entries.get(&key) else {
+            return Misjudged::Fits;
+        };
+        if entry.judged_video.as_deref() == Some(video) {
+            return Misjudged::Fits;
+        }
+        if !entry.holders.is_empty() || !state.read_from.as_deref().is_some_and(owns_folder) {
+            return Misjudged::Kept;
+        }
+        if let Some(entry) = state.entries.remove(&key) {
+            delete(&entry.path);
+            info!(
+                "Deleted the copy of {key} downloaded ahead: it was checked against another version than the one chosen"
+            );
+            state.pending_stamps.push(key);
+        }
+        drop(state);
+        self.flush_stamps();
+        Misjudged::Deleted
+    }
 }
 
 impl PrefetchedFiles for PrefetchStore {
@@ -598,6 +749,9 @@ impl PrefetchedFiles for PrefetchStore {
         let entry = state.entries.get(&key).filter(|e| !e.promoted)?.clone();
         if !entry.path.is_file() {
             state.entries.remove(&key);
+            state.pending_stamps.push(key);
+            drop(state);
+            self.flush_stamps();
             return None;
         }
         let side = sidecar_path(&entry.path);
@@ -627,6 +781,10 @@ impl PrefetchedFiles for PrefetchStore {
             let _ = std::fs::remove_file(&side);
             state.entries.remove(&key);
         }
+        // Offered to no new play now (promoted or moved out): what rows serve changed.
+        state.pending_stamps.push(key);
+        drop(state);
+        self.flush_stamps();
         Some(Taken {
             path: into.to_path_buf(),
             sidecar,
@@ -655,7 +813,11 @@ impl PrefetchedFiles for PrefetchStore {
         let now = self.clock.now();
         entry.last_used = now;
         set_modified(&sidecar_path(path), now);
-        state.entries.insert(key(provider, external_id), entry);
+        let key = key(provider, external_id);
+        state.entries.insert(key.clone(), entry);
+        state.pending_stamps.push(key);
+        drop(state);
+        self.flush_stamps();
     }
 }
 
@@ -767,6 +929,7 @@ fn read_entry(path: &Path) -> Option<(String, Entry)> {
             verification: None,
             source_file: sidecar.source_file,
             video_id: sidecar.video_id,
+            judged_video: sidecar.judged_video,
             holders: HashSet::new(),
         },
     ))
@@ -1107,6 +1270,34 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_judged_against_another_video_is_deleted_unless_it_is_held() {
+        let w = world();
+        let path = w.put("x", 10);
+        let mut sidecar: AheadSidecar =
+            serde_json::from_slice(&std::fs::read(sidecar_path(&path)).expect("the facts")).expect("reads");
+        sidecar.judged_video = Some("old".into());
+        write_sidecar(&path, &sidecar).expect("written");
+        // A store that reads the folder anew, as a restart would.
+        let folder = w.folder();
+        let store = PrefetchStore::new(Arc::new(move || folder.clone()), Clock::system());
+        assert_eq!(store.judged_video("soulseek", "x").as_deref(), Some("old"));
+        assert_eq!(store.drop_misjudged("soulseek", "x", "old"), Misjudged::Fits);
+
+        assert!(store.hold("soulseek:x", "ede"));
+        assert_eq!(store.drop_misjudged("soulseek", "x", "new"), Misjudged::Kept);
+        assert!(path.is_file(), "a held copy stays");
+        store.release("soulseek:x", "ede");
+        assert_eq!(store.drop_misjudged("soulseek", "x", "new"), Misjudged::Deleted);
+        assert!(!path.is_file());
+        assert_eq!(store.ready("soulseek", "x"), None);
+        assert_eq!(
+            store.drop_misjudged("soulseek", "x", "new"),
+            Misjudged::Fits,
+            "nothing left"
+        );
+    }
+
+    #[test]
     fn names_are_safe_for_any_id() {
         assert_eq!(file_name("soulseek", "a/b c", ".flac"), "soulseek_a-b-c.flac");
         assert_eq!(
@@ -1121,5 +1312,58 @@ mod tests {
         if cfg!(unix) {
             assert!(free_bytes(&dir.path().join("not/yet")).is_some_and(|free| free > 0));
         }
+    }
+
+    #[test]
+    fn a_ready_copy_appearing_or_going_is_told_after_the_lock_goes() {
+        let w = world();
+        let told: Arc<parking_lot::Mutex<Vec<String>>> = Arc::default();
+        let seen = Arc::clone(&told);
+        w.store.on_changed(Arc::new(move |ids: &[String]| {
+            seen.lock().extend(ids.iter().cloned())
+        }));
+        let path = w.put("song-1", 10);
+        w.store.adopt(&path);
+        assert!(
+            w.store.record("soulseek", "song-1").is_some(),
+            "read without the disk"
+        );
+        std::fs::remove_file(&path).expect("removed");
+        assert!(w.store.ready("soulseek", "song-1").is_none());
+        let told = told.lock().clone();
+        assert!(told.iter().filter(|id| *id == "song-1").count() >= 1, "{told:?}");
+    }
+
+    #[test]
+    fn the_stamp_hook_is_told_after_the_stores_lock_is_let_go() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let folder = dir.path().join("prefetch");
+        assert!(prepare_folder(&folder).expect("the folder"));
+        let in_folder = folder.clone();
+        let store = Arc::new(PrefetchStore::new(
+            Arc::new(move || in_folder.clone()),
+            Clock::system(),
+        ));
+        let told = Arc::new(Mutex::new(0usize));
+        let (count, weak) = (Arc::clone(&told), Arc::downgrade(&store));
+        store.on_changed(Arc::new(move |_: &[String]| {
+            if let Some(store) = weak.upgrade() {
+                assert!(store.state.try_lock().is_some(), "told after the store's lock");
+            }
+            *count.lock() += 1;
+        }));
+        let path = folder.join(file_name("soulseek", "song-2", "flac"));
+        std::fs::write(&path, vec![0u8; 10]).expect("the file");
+        let song = Song {
+            artist: "Artist".into(),
+            title: "Song 2".into(),
+            ..Default::default()
+        };
+        let sidecar = AheadSidecar::of("soulseek", "song-2", &path, &song, None, Utc::now());
+        write_sidecar(&path, &sidecar).expect("the facts");
+        store.kept("soulseek", "song-2", &path, None);
+        std::fs::remove_file(&path).expect("removed");
+        assert!(store.ready("soulseek", "song-2").is_none());
+        assert!(*told.lock() >= 1, "the hook was told");
     }
 }

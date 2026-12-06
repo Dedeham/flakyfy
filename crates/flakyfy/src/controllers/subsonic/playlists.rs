@@ -5,6 +5,7 @@
 //! served per viewer, and changed through `updatePlaylist` and `deletePlaylist` by whoever
 //! may (see [`crate::services::family::family_playlists`]).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -16,11 +17,14 @@ use flakyfy_core::common::dotnet;
 use flakyfy_core::common::dotnet::eq_ignore_case;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists;
+use flakyfy_core::models::radio::LastFmRadioStation;
 use flakyfy_core::settings::GeneratedPlaylistSettings;
 use flakyfy_core::settings::NoticeKind;
+use flakyfy_core::soulseek::row_facts::ServeShape;
 use flakyfy_subsonic::SubsonicReply;
 use flakyfy_subsonic::subsonic_request_parser::Parameters;
 use flakyfy_subsonic::subsonic_response_builder::chart_playlist_comment;
+use flakyfy_subsonic::subsonic_response_builder::{RowKind, row_writer};
 use flakyfy_subsonic::xml::XElement;
 use futures::StreamExt;
 use indexmap::IndexMap;
@@ -45,6 +49,8 @@ use crate::services::library::library_action_playlist_provisioner::{
     REMOVE_PLAYLIST, REQUEST_FLAC_PLAYLIST, REQUEST_PLAYLIST,
 };
 use crate::services::library::{GeneratedPlaylist, LibraryActionPlaylistProvisioner};
+use crate::services::playlists::held_playlists::ListedPlaylist;
+use crate::services::playlists::held_store::HeldEntry;
 use crate::services::subsonic::SubsonicResponseBuilderExt;
 use flakyfy_core::family::abilities::RequestQuality;
 use tracing::info;
@@ -77,10 +83,13 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
 
     let username = listener_name_of(&state, &call.parameters, &call.proxy, &call.parts.headers).await;
 
-    // This listener's Review and Duplicates playlists carry Flakyfy's glyph cover.
-    let notices = notice_titles(&state, &username);
+    // The row pass: this listener's notice playlists carry Flakyfy's glyph cover, their notice and
+    // upkeep playlists are marked, and a playlist Flakyfy holds counts the songs found online it
+    // holds, as this viewer is shown them.
+    let listed = listed_rows(&relay.body, &format);
+    let marks = RowMarks::for_caller(&state, &call, &username).with_held(&state, caller.as_ref(), &listed);
     let mut relay = relay;
-    if let Some(body) = mark_notice_rows(&relay.body, &format, &username, &notices) {
+    if let Some(body) = marks.apply(&relay.body, &format) {
         relay.body = body.into();
     }
 
@@ -114,13 +123,28 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
     };
     // The chart lists, on whether or not the mixes are: after the stations, before the mixes.
     let charts = state.chart_playlists.list(&username, &call.parameters).await;
-    // Liked Songs, listed before every other playlist.
-    let liked = state
-        .generated_playlists
-        .liked_row(&username, &call.parameters)
-        .await
-        .map(|row| liked_playlist_fields(builder, &row, &mix_settings));
-    let family = family_rows(&state, caller.as_ref()).await;
+    // Liked Songs, listed before every other playlist, its count and its length from one read
+    // of the hearted songs (the last read that worked when this one did not).
+    let liked = if mix_settings.liked_songs {
+        state
+            .generated_playlists
+            .liked(&username, &call.parameters)
+            .await
+            .filter(|liked| !liked.songs.is_empty())
+            .map(|liked| {
+                let mut fields = liked_playlist_fields(
+                    builder,
+                    &liked.row,
+                    &mix_settings,
+                    node_totals(&state, &liked.songs).1,
+                );
+                served_changed(&state, &username, &mut fields, &[]);
+                fields
+            })
+    } else {
+        None
+    };
+    let family = family_rows(&state, caller.as_ref(), &username).await;
     let import_owner = state
         .request_identity
         .username(&call.parameters, &call.proxy)
@@ -128,6 +152,9 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
         .ok()
         .flatten()
         .unwrap_or_default();
+    // The owner's held playlists missing from this listing are checked, and creations left
+    // unfinished are attached, in the background.
+    super::held::after_listing(&state, &import_owner, listed);
     let imports = state.imports.streaming_lists(&import_owner);
     if stations.is_empty()
         && family.is_empty()
@@ -139,22 +166,33 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
         return call.file(&relay.body, relay.content_type.as_deref());
     }
 
-    let rows: Vec<serde_json::Map<String, Value>> = stations
+    let mut rows: Vec<serde_json::Map<String, Value>> = Vec::new();
+    for station in &stations {
+        let mut fields = builder.radio_playlist_fields(station);
+        served_changed(&state, &username, &mut fields, &station_song_ids(station));
+        rows.push(fields);
+    }
+    rows.extend(family);
+    for list in &imports {
+        rows.push(import_row(&state, &import_owner, &username, list));
+    }
+    for list in &charts {
+        rows.push(chart_row(&state, &username, list));
+    }
+    for mix in &generated {
+        rows.push(mix_row(&state, &username, mix, &mix_settings));
+    }
+    let listed: Vec<String> = rows
         .iter()
-        .map(|station| builder.radio_playlist_fields(station))
-        .chain(family)
-        .chain(
-            imports
-                .iter()
-                .map(crate::services::imports::import_streaming::playlist_fields),
-        )
-        .chain(charts.iter().map(|list| chart_playlist_fields(builder, list)))
-        .chain(
-            generated
-                .iter()
-                .map(|mix| builder.generated_playlist_fields(mix, &mix_settings)),
-        )
+        .chain(liked.iter())
+        .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
         .collect();
+    state.list_changed.forget_others(&username, &listed);
+    let rows: Vec<serde_json::Map<String, Value>> = rows
+        .iter()
+        .map(|row| row_writer::json_row(RowKind::Playlist, row, ServeShape::Full))
+        .collect();
+    let liked = liked.map(|row| row_writer::json_row(RowKind::Playlist, &row, ServeShape::Full));
     let merged = if format.eq_ignore_ascii_case("json") {
         merge_json(
             &relay.body,
@@ -201,6 +239,7 @@ pub(crate) fn chart_playlist_fields(
     };
     let mut fields = builder.generated_playlist_fields(list, &wide);
     fields.insert("songCount".into(), list.pool_size.into());
+    fields.insert("duration".into(), 0.into());
     let (chart, pinned) = chart_settings::list_from_key(&list.key).unwrap_or_default();
     let kind = chart_settings::kind_word(&chart).unwrap_or("overall");
     let mut genre = list.name.strip_prefix("Top ").unwrap_or(&list.name);
@@ -216,6 +255,152 @@ pub(crate) fn chart_playlist_fields(
     if let Some(title) = super::media::chart_cover_words(&chart, pinned.as_deref(), &list.name) {
         fields.insert("octoCoverTitle".into(), title.into());
     }
+    fields
+}
+
+/// A list's count and length from the rows it serves, each as its row goes out: a library row's
+/// own `duration`; an outside row's served length (the next play's, else the catalog's), never
+/// the length stored in the row (a stored row with neither goes out with no `duration`, A3), so
+/// such a row counts 0.
+fn node_totals(state: &AppState, rows: &[Node]) -> (usize, i64) {
+    let seconds = rows
+        .iter()
+        .map(|row| {
+            let outside = matches!(row.get("isExternal"), Some(Node::Bool(true)));
+            let id = row.get("id").and_then(Node::as_str);
+            let stored = match row.get("duration") {
+                Some(Node::Number(text)) => text.parse::<f64>().ok().map(|seconds| seconds as i64),
+                _ => None,
+            };
+            let seconds = match id {
+                Some(id) if outside => state.served_seconds(id).map(i64::from),
+                _ => stored,
+            };
+            seconds.unwrap_or(0).max(0)
+        })
+        .sum();
+    (rows.len(), seconds)
+}
+
+/// [`node_totals`] over rows held as values.
+fn value_totals(state: &AppState, rows: &[Value]) -> (usize, i64) {
+    let nodes: Vec<Node> = rows.iter().map(Node::from_value).collect();
+    node_totals(state, &nodes)
+}
+
+/// The outside songs' ids among a list's rows.
+fn outside_ids(rows: &[Node]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| matches!(row.get("isExternal"), Some(Node::Bool(true))))
+        .filter_map(|row| row.get("id").and_then(Node::as_str).map(str::to_string))
+        .collect()
+}
+
+/// A station's outside songs' ids, by the ids its tracks resolved to.
+pub(super) fn station_song_ids(station: &LastFmRadioStation) -> Vec<String> {
+    station
+        .tracks
+        .iter()
+        .filter(|track| !track.is_local)
+        .filter_map(|track| track.resolved_id.clone())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// Sets a list row's `changed` to the one served for it ([`AppState::list_changed_at`]).
+pub(super) fn served_changed(
+    state: &AppState,
+    username: &str,
+    fields: &mut serde_json::Map<String, Value>,
+    songs: &[String],
+) {
+    let Some(id) = fields.get("id").and_then(Value::as_str).map(str::to_string) else {
+        return;
+    };
+    let own = fields
+        .get("changed")
+        .and_then(Value::as_str)
+        .and_then(super::held::parse_instant)
+        .unwrap_or(DateTime::UNIX_EPOCH);
+    let served = state.list_changed_at(username, &id, own, songs);
+    fields.insert("changed".into(), utc_millis(&served).into());
+}
+
+/// A mix (or a Made for you list, or an artist mix) as a row: its count and its length from the
+/// same kept rows. A listed mix always has them (a mix is listed only once its draw is kept).
+fn mix_row(
+    state: &AppState,
+    username: &str,
+    mix: &GeneratedPlaylist,
+    settings: &GeneratedPlaylistSettings,
+) -> serde_json::Map<String, Value> {
+    let mut fields = state
+        .subsonic_response_builder
+        .generated_playlist_fields(mix, settings);
+    let drawn = state.generated_playlists.drawn(username, mix).unwrap_or_default();
+    let (count, seconds) = node_totals(state, &drawn);
+    fields.insert("songCount".into(), count.into());
+    fields.insert("duration".into(), seconds.into());
+    kept_cover(&mut fields, mix, count);
+    served_changed(state, username, &mut fields, &outside_ids(&drawn));
+    fields
+}
+
+/// A mix's cover id from the count of its kept rows, as the row and its getPlaylist both say it:
+/// the id names the picture as drawn, which shows that count.
+fn kept_cover(fields: &mut serde_json::Map<String, Value>, mix: &GeneratedPlaylist, count: usize) {
+    let version = flakyfy_media::cover::CoverBook::shipped().version;
+    fields.insert("coverArt".into(), format!("{}_{version}c{count}", mix.id).into());
+}
+
+/// A chart list as a row: its count and length from the rows it was made with.
+fn chart_row(state: &AppState, username: &str, list: &GeneratedPlaylist) -> serde_json::Map<String, Value> {
+    let mut fields = chart_playlist_fields(&state.subsonic_response_builder, list);
+    let entries = state
+        .chart_playlists
+        .which(username, &list.id)
+        .and_then(|chart| state.chart_playlists.made_entries(username, &chart))
+        .unwrap_or_default();
+    let (count, seconds) = value_totals(state, &entries);
+    if !entries.is_empty() {
+        fields.insert("songCount".into(), count.into());
+    }
+    fields.insert("duration".into(), seconds.into());
+    let nodes: Vec<Node> = entries.iter().map(Node::from_value).collect();
+    served_changed(state, username, &mut fields, &outside_ids(&nodes));
+    fields
+}
+
+/// A list read from a streaming service as a row: its length from each track's library copy
+/// (as read for the owner), else its outside song's served length, else the source's length.
+fn import_row(
+    state: &AppState,
+    owner: &str,
+    username: &str,
+    list: &crate::services::imports::ImportList,
+) -> serde_json::Map<String, Value> {
+    let mut fields = import_row_fields(list);
+    let mut ids = Vec::new();
+    let mut seconds = 0i64;
+    for track in &list.tracks {
+        let cached = track
+            .library_id
+            .as_deref()
+            .and_then(|library_id| state.imports.cached_song(owner, library_id));
+        let length = match cached {
+            Some(song) => song.get("duration").and_then(Value::as_i64),
+            None => {
+                let routing = crate::services::imports::import_streaming::preview_routing(track);
+                let id = crate::services::soulseek::ExternalIdRegistry::make_short_id(&routing);
+                let served = state.served_seconds(&id).map(i64::from);
+                ids.push(id);
+                served.or(track.seconds.map(i64::from))
+            }
+        };
+        seconds += length.unwrap_or(0).max(0);
+    }
+    fields.insert("duration".into(), seconds.into());
+    served_changed(state, username, &mut fields, &ids);
     fields
 }
 
@@ -273,80 +458,335 @@ fn notice_of(
         .map(|(_, word)| *word)
 }
 
-/// Marks the listener's notice playlists in a getPlaylists or getPlaylist answer: `coverArt`
-/// becomes the notice's painted cover and `octoNotice` names the notice, so every client shows
-/// the glyph and the Flakyfy apps know which list it is. A playlist of anyone else, or one named
-/// like a notice that is off, is left as Navidrome sent it. None when nothing was marked, or the
-/// body is not one this reads.
-pub(super) fn mark_notice_rows(
-    body: &[u8],
-    format: &str,
-    username: &str,
-    notices: &[(String, &'static str)],
-) -> Option<Vec<u8>> {
-    if notices.is_empty() {
-        return None;
-    }
+/// The playlist rows of a `getPlaylists` answer: id, name and owner of each.
+pub(super) fn listed_rows(body: &[u8], format: &str) -> Vec<ListedPlaylist> {
+    let mut rows = Vec::new();
     if format.eq_ignore_ascii_case("json") {
-        let mut root = Node::parse(std::str::from_utf8(body).ok()?).ok()?;
-        let response = root
-            .as_object_mut()?
-            .get_mut("subsonic-response")?
-            .as_object_mut()?;
-        let mut rows: Vec<&mut IndexMap<String, Node>> = Vec::new();
-        for (key, value) in response.iter_mut() {
-            match (key.as_str(), value) {
-                ("playlists", Node::Object(holder)) => match holder.get_mut("playlist") {
-                    Some(Node::Array(list)) => rows.extend(list.iter_mut().filter_map(Node::as_object_mut)),
-                    Some(Node::Object(one)) => rows.push(one),
-                    _ => {}
-                },
-                ("playlist", Node::Object(one)) => rows.push(one),
-                _ => {}
+        let Ok(root) = serde_json::from_slice::<Value>(body) else {
+            return rows;
+        };
+        let list = &root["subsonic-response"]["playlists"]["playlist"];
+        let items: Vec<&Value> = match list {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(_) => vec![list],
+            _ => Vec::new(),
+        };
+        for item in items {
+            let text = |name: &str| {
+                item.get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let id = text("id");
+            if !id.is_empty() {
+                rows.push(ListedPlaylist {
+                    id,
+                    name: text("name"),
+                    owner: text("owner"),
+                    created: super::held::parse_instant(&text("created")),
+                });
             }
         }
-        let mut marked = false;
-        for row in rows {
-            let word = notice_of(
-                row.get("owner").and_then(Node::as_str),
-                row.get("name").and_then(Node::as_str),
-                username,
-                notices,
-            );
-            if let Some(word) = word {
-                row.insert(
-                    "coverArt".into(),
-                    Node::String(format!("{NOTICE_COVER_PREFIX}{word}")),
+        return rows;
+    }
+    let Ok(root) = XElement::parse(&String::from_utf8_lossy(body)) else {
+        return rows;
+    };
+    for holder in root.elements().filter(|element| element.name == "playlists") {
+        for row in holder.elements().filter(|row| row.name == "playlist") {
+            let text = |name: &str| row.attribute(name).unwrap_or_default().to_string();
+            let id = text("id");
+            if !id.is_empty() {
+                rows.push(ListedPlaylist {
+                    id,
+                    name: text("name"),
+                    owner: text("owner"),
+                    created: super::held::parse_instant(&text("created")),
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// A held playlist's streamed songs as one viewer is shown them, and when its list last changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct HeldRow {
+    pub songs: i64,
+    pub seconds: i64,
+    pub changed: DateTime<Utc>,
+}
+
+/// The streamed entries a viewer is shown of a held playlist whose list last changed at
+/// `changed`: a kid profile skips the explicit ones, from each snapshot's explicit status, as
+/// family playlist totals do.
+pub(super) fn held_row(
+    entries: &[HeldEntry],
+    changed: DateTime<Utc>,
+    kid: bool,
+    unrated_is_explicit: bool,
+    served: &dyn Fn(&str) -> Option<i32>,
+) -> HeldRow {
+    let mut row = HeldRow {
+        songs: 0,
+        seconds: 0,
+        changed,
+    };
+    for entry in entries {
+        if entry.library_id.is_some() || entry.outside_id.is_none() {
+            continue;
+        }
+        let status = entry
+            .song
+            .as_ref()
+            .and_then(|song| song.explicit_status.as_deref())
+            .unwrap_or("");
+        if kid && ExplicitMark::from_status(status).blocks_clean_only(unrated_is_explicit) {
+            continue;
+        }
+        row.songs += 1;
+        let snapshot = entry.song.as_ref().and_then(|song| song.seconds);
+        let seconds = entry.outside_id.as_deref().and_then(served).or(snapshot);
+        row.seconds += i64::from(seconds.unwrap_or(0).max(0));
+    }
+    row
+}
+
+/// A held playlist's streamed songs' ids.
+pub(super) fn held_outside_ids(entries: &[HeldEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.library_id.is_none())
+        .filter_map(|entry| entry.outside_id.clone())
+        .collect()
+}
+
+/// One field the row pass sets.
+enum RowField {
+    Text(String),
+    Flag,
+    Number(i64),
+}
+
+impl RowField {
+    fn node(self) -> Node {
+        match self {
+            RowField::Text(text) => Node::String(text),
+            RowField::Flag => Node::Bool(true),
+            RowField::Number(number) => Node::Number(number.to_string()),
+        }
+    }
+
+    fn text(self) -> String {
+        match self {
+            RowField::Text(text) => text,
+            RowField::Flag => "true".to_string(),
+            RowField::Number(number) => number.to_string(),
+        }
+    }
+
+    fn value(self) -> Value {
+        match self {
+            RowField::Text(text) => Value::String(text),
+            RowField::Flag => Value::Bool(true),
+            RowField::Number(number) => number.into(),
+        }
+    }
+}
+
+/// A number field of a row as JSON or XML writes it, read whole.
+fn whole_number(text: &str) -> i64 {
+    text.trim().parse::<f64>().map_or(0, |number| number as i64)
+}
+
+/// What the row pass writes on one caller's playlist rows: the notice playlists' glyph cover and
+/// `octoNotice`, `octoUpkeep` on the caller's own upkeep playlists (notices included), and the
+/// streamed songs of the playlists Flakyfy holds in `songCount`, `duration` and `changed`.
+pub(super) struct RowMarks {
+    username: String,
+    notices: Vec<(String, &'static str)>,
+    upkeep: crate::services::library::library_action_playlist_provisioner::UpkeepTitles,
+    held: HashMap<String, HeldRow>,
+}
+
+impl RowMarks {
+    /// The caller's notice and upkeep titles; no held rows.
+    pub(super) fn for_caller(state: &AppState, call: &SubsonicCall, username: &str) -> RowMarks {
+        let upkeep = if username.trim().is_empty() {
+            Default::default()
+        } else {
+            LibraryActionPlaylistProvisioner::new(call.proxy.clone(), state.settings.clone())
+                .with_family(state.family_store.clone())
+                .upkeep_titles(username)
+        };
+        RowMarks {
+            username: username.to_string(),
+            notices: notice_titles(state, username),
+            upkeep,
+            held: HashMap::new(),
+        }
+    }
+
+    /// With the streamed songs of every listed playlist Flakyfy holds, as `viewer` is shown them.
+    pub(super) fn with_held(
+        mut self,
+        state: &AppState,
+        viewer: Option<&FamilyCaller>,
+        rows: &[ListedPlaylist],
+    ) -> RowMarks {
+        let kid = viewer.is_some_and(kid_filter::is_kid);
+        let unrated = state.settings.current().family.kid_unrated_is_explicit;
+        for row in rows.iter().filter(|row| state.held_playlists.contains(&row.id)) {
+            if let Some(view) = state.held_playlists.view_of(&row.id) {
+                let mut counted = held_row(&view.entries, view.changed, kid, unrated, &|id: &str| {
+                    state.served_seconds(id)
+                });
+                counted.changed = state.list_changed_at(
+                    &self.username,
+                    &row.id,
+                    counted.changed,
+                    &held_outside_ids(&view.entries),
                 );
-                row.insert("octoNotice".into(), Node::String(word.to_string()));
+                self.held.insert(row.id.clone(), counted);
+            }
+        }
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.notices.is_empty() && self.upkeep.is_empty() && self.held.is_empty()
+    }
+
+    /// The fields to set on one row, from what the row says now.
+    fn changes(
+        &self,
+        id: Option<&str>,
+        owner: Option<&str>,
+        name: Option<&str>,
+        songs: Option<i64>,
+        seconds: Option<i64>,
+        changed: Option<&str>,
+    ) -> Vec<(&'static str, RowField)> {
+        let mut out = Vec::new();
+        if let Some(word) = notice_of(owner, name, &self.username, &self.notices) {
+            out.push(("coverArt", RowField::Text(format!("{NOTICE_COVER_PREFIX}{word}"))));
+            out.push(("octoNotice", RowField::Text(word.to_string())));
+            out.push(("octoUpkeep", RowField::Flag));
+            let notice = crate::services::library::library_action_playlist_provisioner::UpkeepKind::Notice;
+            out.push(("octoUpkeepKind", RowField::Text(notice.wire().to_string())));
+        } else if let (Some(owner), Some(name)) = (owner, name)
+            && !self.username.trim().is_empty()
+            && dotnet::eq_ignore_case(owner, &self.username)
+            && let Some(kind) = self.upkeep.kind(name)
+        {
+            out.push(("octoUpkeep", RowField::Flag));
+            out.push(("octoUpkeepKind", RowField::Text(kind.wire().to_string())));
+        }
+        if let Some(held) = id.and_then(|id| self.held.get(id)) {
+            out.push(("songCount", RowField::Number(songs.unwrap_or(0) + held.songs)));
+            out.push(("duration", RowField::Number(seconds.unwrap_or(0) + held.seconds)));
+            let listed = changed.and_then(super::held::parse_instant);
+            let newest = listed.map_or(held.changed, |at| at.max(held.changed));
+            out.push(("changed", RowField::Text(utc_millis(&newest))));
+        }
+        out
+    }
+
+    /// The row pass over a getPlaylists or getPlaylist answer. None when nothing was marked, or
+    /// the body is not one this reads.
+    pub(super) fn apply(&self, body: &[u8], format: &str) -> Option<Vec<u8>> {
+        if self.is_empty() {
+            return None;
+        }
+        if format.eq_ignore_ascii_case("json") {
+            let mut root = Node::parse(std::str::from_utf8(body).ok()?).ok()?;
+            let response = root
+                .as_object_mut()?
+                .get_mut("subsonic-response")?
+                .as_object_mut()?;
+            let mut rows: Vec<&mut IndexMap<String, Node>> = Vec::new();
+            for (key, value) in response.iter_mut() {
+                match (key.as_str(), value) {
+                    ("playlists", Node::Object(holder)) => match holder.get_mut("playlist") {
+                        Some(Node::Array(list)) => {
+                            rows.extend(list.iter_mut().filter_map(Node::as_object_mut))
+                        }
+                        Some(Node::Object(one)) => rows.push(one),
+                        _ => {}
+                    },
+                    ("playlist", Node::Object(one)) => rows.push(one),
+                    _ => {}
+                }
+            }
+            let mut marked = false;
+            for row in rows {
+                let number = |name: &str| match row.get(name) {
+                    Some(Node::Number(text)) => Some(whole_number(text)),
+                    _ => None,
+                };
+                let changes = self.changes(
+                    row.get("id").and_then(Node::as_str),
+                    row.get("owner").and_then(Node::as_str),
+                    row.get("name").and_then(Node::as_str),
+                    number("songCount"),
+                    number("duration"),
+                    row.get("changed").and_then(Node::as_str),
+                );
+                for (name, field) in changes {
+                    row.insert(name.into(), field.node());
+                    marked = true;
+                }
+            }
+            return marked.then(|| root.to_json_string(false).into_bytes());
+        }
+        if !format.eq_ignore_ascii_case("xml") {
+            return None;
+        }
+        let mut root = XElement::parse(&String::from_utf8_lossy(body)).ok()?;
+        let mut marked = false;
+        let mut mark = |row: &mut XElement| {
+            let changes = self.changes(
+                row.attribute("id"),
+                row.attribute("owner"),
+                row.attribute("name"),
+                row.attribute("songCount").map(whole_number),
+                row.attribute("duration").map(whole_number),
+                row.attribute("changed"),
+            );
+            for (name, field) in changes {
+                row.set_attr(name, field.text());
                 marked = true;
             }
-        }
-        return marked.then(|| root.to_json_string(false).into_bytes());
-    }
-    if !format.eq_ignore_ascii_case("xml") {
-        return None;
-    }
-    let mut root = XElement::parse(&String::from_utf8_lossy(body)).ok()?;
-    let mut marked = false;
-    let mut mark = |row: &mut XElement| {
-        let word = notice_of(row.attribute("owner"), row.attribute("name"), username, notices);
-        if let Some(word) = word {
-            row.set_attr("coverArt", format!("{NOTICE_COVER_PREFIX}{word}"));
-            row.set_attr("octoNotice", word.to_string());
-            marked = true;
-        }
-    };
-    for element in root.elements_mut() {
-        if element.name == "playlists" {
-            for row in element.elements_mut().filter(|row| row.name == "playlist") {
-                mark(row);
+        };
+        for element in root.elements_mut() {
+            if element.name == "playlists" {
+                for row in element.elements_mut().filter(|row| row.name == "playlist") {
+                    mark(row);
+                }
+            } else if element.name == "playlist" {
+                mark(element);
             }
-        } else if element.name == "playlist" {
-            mark(element);
+        }
+        marked.then(|| root.to_xml_string().into_bytes())
+    }
+
+    /// The notice and upkeep marks on a row built as fields. Counts are left to the builder,
+    /// which counts the songs it writes.
+    pub(super) fn mark_fields(&self, fields: &mut serde_json::Map<String, Value>) {
+        let owner = fields.get("owner").and_then(Value::as_str).map(str::to_string);
+        let name = fields.get("name").and_then(Value::as_str).map(str::to_string);
+        for (key, field) in self.changes(None, owner.as_deref(), name.as_deref(), None, None, None) {
+            fields.insert(key.to_string(), field.value());
         }
     }
-    marked.then(|| root.to_xml_string().into_bytes())
+}
+
+/// An imported snapshot's playlist row, marked `octoImport` so Octo's apps keep it read-only.
+fn import_row_fields(list: &crate::services::imports::ImportList) -> serde_json::Map<String, Value> {
+    let mut fields = crate::services::imports::import_streaming::playlist_fields(list);
+    fields.insert("octoImport".into(), true.into());
+    fields
 }
 
 /// Liked Songs as a playlist row: the keys a mix has, read-only, with its real song count and
@@ -355,10 +795,11 @@ pub(crate) fn liked_playlist_fields(
     builder: &flakyfy_subsonic::SubsonicResponseBuilder,
     list: &GeneratedPlaylist,
     settings: &GeneratedPlaylistSettings,
+    seconds: i64,
 ) -> serde_json::Map<String, Value> {
     let mut fields = builder.generated_playlist_fields(list, settings);
     fields.insert("songCount".into(), list.pool_size.into());
-    fields.insert("duration".into(), (i64::from(list.pool_size) * 210).into());
+    fields.insert("duration".into(), seconds.into());
     fields.insert("comment".into(), "Your hearted songs, newest first".into());
     // Always current, so there is no time it is good until.
     fields.remove("validUntil");
@@ -402,7 +843,11 @@ fn prepend_xml(
 
 /// The family playlists as playlist rows for this caller: none while Family is off or for an
 /// account outside the family.
-async fn family_rows(state: &AppState, caller: Option<&FamilyCaller>) -> Vec<serde_json::Map<String, Value>> {
+async fn family_rows(
+    state: &AppState,
+    caller: Option<&FamilyCaller>,
+    username: &str,
+) -> Vec<serde_json::Map<String, Value>> {
     if !state.settings.current().family.enabled {
         return Vec::new();
     }
@@ -412,9 +857,27 @@ async fn family_rows(state: &AppState, caller: Option<&FamilyCaller>) -> Vec<ser
     let mut rows = Vec::new();
     for playlist in family_playlists::visible_playlists(&state.family_playlists, caller) {
         let (count, seconds) = family_playlist_totals(state, &playlist, caller).await;
-        rows.push(family_playlist_fields(&playlist, caller, count, seconds));
+        let mut fields = family_playlist_fields(&playlist, caller, count, seconds);
+        served_changed(
+            state,
+            username,
+            &mut fields,
+            &family_outside_ids(&playlist, caller),
+        );
+        rows.push(fields);
     }
     rows
+}
+
+/// The outside songs a family playlist shows `viewer`.
+fn family_outside_ids(playlist: &FamilyPlaylist, viewer: &FamilyCaller) -> Vec<String> {
+    family_playlists::shown_entries(playlist, viewer)
+        .into_iter()
+        .filter_map(|shown| match shown.serve {
+            Serve::Outside(id) => Some(id),
+            Serve::Library { .. } => None,
+        })
+        .collect()
 }
 
 /// What a family playlist's row counts for `viewer`: the songs they are shown and how many
@@ -439,7 +902,11 @@ async fn family_playlist_totals(
                 Serve::Outside(id) => {
                     let stored = playlist.entries.get(shown.stored);
                     let (seconds, mark) = outside_facts(state, stored, &id).await;
-                    (seconds.unwrap_or(0), kid && mark.blocks_clean_only(unrated))
+                    let served = state.served_seconds(&id).map(i64::from);
+                    (
+                        served.or(seconds).unwrap_or(0),
+                        kid && mark.blocks_clean_only(unrated),
+                    )
                 }
             }
         })
@@ -476,7 +943,8 @@ async fn outside_facts(
     )
 }
 
-/// An outside song's length in seconds and its explicit mark word, from the catalog.
+/// An outside song's length in seconds (the catalog's for this very track, never the length its
+/// id was made from) and its explicit mark word, from the catalog.
 async fn outside_lookup(state: &AppState, id: &str) -> (Option<i64>, Option<String>) {
     let (external, provider, external_id) = state.local_library.parse_song_id(id);
     if !external {
@@ -497,10 +965,13 @@ async fn outside_lookup(state: &AppState, id: &str) -> (Option<i64>, Option<Stri
         ExplicitMark::Clean => "clean",
         ExplicitMark::Unrated => "",
     };
-    (song.duration.map(i64::from), Some(status.to_string()))
+    (
+        song.catalog_seconds.filter(|seconds| *seconds > 0).map(i64::from),
+        Some(status.to_string()),
+    )
 }
 
-fn utc_millis(at: &DateTime<Utc>) -> String {
+pub(super) fn utc_millis(at: &DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
@@ -551,6 +1022,7 @@ fn family_playlist_fields(
 fn field_attributes(fields: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     fields
         .iter()
+        .filter(|(name, value)| row_writer::xml_attribute_kept(RowKind::Playlist, name, value))
         .map(|(name, value)| (name.clone(), xml_value(value)))
         .collect()
 }
@@ -668,25 +1140,27 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
                         return Node::from_value(&song);
                     }
                 }
-                let song = crate::services::imports::import_streaming::preview_song(
+                let mut song = crate::services::imports::import_streaming::preview_song(
                     &state.external_id_registry,
                     &track,
                 );
-                let mut fields = builder.convert_song_to_json(&song);
-                // A list read from a file may have no lengths, and some players need the
-                // field to be a number: 0 says the length is unknown.
-                fields.entry("duration".to_string()).or_insert(0.into());
-                Node::from_value(&Value::Object(fields))
+                // The import's source row names the track's length: the catalog's, as the import
+                // trickle keeps it.
+                state.external_id_registry.remember_catalog(
+                    &song.id,
+                    track.seconds,
+                    flakyfy_core::soulseek::catalog_length::CatalogSource::Import,
+                );
+                song.catalog_seconds = track.seconds.filter(|seconds| *seconds > 0);
+                Node::from_value(&Value::Object(builder.convert_song_to_json(&song)))
             })
             .buffered(FAMILY_SONGS_AT_ONCE)
             .collect()
             .await;
+        let mut fields = import_row_fields(&list);
+        served_changed(state, &username, &mut fields, &outside_ids(&entries));
         return builder
-            .create_entries_playlist_response(
-                format,
-                crate::services::imports::import_streaming::playlist_fields(&list),
-                &entries,
-            )
+            .create_entries_playlist_response(format, fields, &entries)
             .into_response();
     }
 
@@ -706,34 +1180,19 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
                 .into_response();
         }
         let settings = state.settings.current().generated_playlists.clone();
-        let Some(mut entries) = state
-            .generated_playlists
-            .liked_songs(&username, &call.parameters)
-            .await
-        else {
+        // The count, the length and the rows from one read of the hearted songs.
+        let Some(liked) = state.generated_playlists.liked(&username, &call.parameters).await else {
             return builder
                 .create_error(format, 0, "Unable to read your hearted songs")
                 .into_response();
         };
+        let mut entries = liked.songs;
         if let Some(marks) = state.generated_playlists.marks(&username, &call.parameters).await {
             state.generated_playlists.overlay(&username, &mut entries, &marks);
         }
-        let row = state
-            .generated_playlists
-            .liked_row(&username, &call.parameters)
-            .await
-            .unwrap_or_else(|| GeneratedPlaylist {
-                id: id.clone(),
-                key: for_you_lists::LIKED_KIND.to_string(),
-                kind: for_you_lists::LIKED_KIND.to_string(),
-                label: settings.effective_liked_songs_name(),
-                name: settings.effective_liked_songs_name(),
-                owner: username.trim().to_string(),
-                pool_size: 0,
-                period_start_utc: chrono::Utc::now(),
-                period_end_utc: chrono::Utc::now(),
-            });
-        let fields = liked_playlist_fields(builder, &row, &settings);
+        let mut fields =
+            liked_playlist_fields(builder, &liked.row, &settings, node_totals(state, &entries).1);
+        served_changed(state, &username, &mut fields, &[]);
         return builder
             .create_entries_playlist_response(format, fields, &entries)
             .into_response();
@@ -768,8 +1227,11 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
             state.generated_playlists.overlay(&username, &mut entries, &marks);
         }
         let settings = state.settings.current().generated_playlists.clone();
+        let mut fields = builder.generated_playlist_fields(&mix, &settings);
+        kept_cover(&mut fields, &mix, entries.len());
+        served_changed(state, &username, &mut fields, &outside_ids(&entries));
         return builder
-            .create_generated_playlist_response(format, &mix, &settings, &entries)
+            .create_stored_entries_playlist_response(format, fields, &entries)
             .into_response();
     }
 
@@ -811,7 +1273,7 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
                     return entry;
                 }
                 match state.sync_catalog.try_get_song(&username, id) {
-                    Some(synced) => Value::Object(builder.convert_song_to_json(&synced)),
+                    Some(synced) => Value::Object(builder.convert_song_to_json_fresh(&synced)),
                     None => entry,
                 }
             })
@@ -819,6 +1281,12 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
         state
             .radio_queues
             .register(outside.iter().map(|song| song.id.clone()));
+        ask_list_loudness(
+            state,
+            &call,
+            &username,
+            outside.iter().map(|song| song.id.clone()),
+        );
         let metadata = Arc::clone(&state.metadata_service);
         tokio::spawn(async move { metadata.prewarm_you_tube_ids(&outside, 8).await });
         let list = state
@@ -829,10 +1297,20 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
                     .chart_playlists
                     .playlist(&username, &chart, String::new(), 0)
             });
-        let fields = chart_playlist_fields(builder, &list);
+        let mut fields = chart_playlist_fields(builder, &list);
+        let nodes: Vec<Node> = entries.iter().map(Node::from_value).collect();
+        served_changed(state, &username, &mut fields, &outside_ids(&nodes));
         return builder
-            .create_chart_playlist_response(format, fields, &entries)
+            .create_stored_chart_playlist_response(format, fields, &entries)
             .into_response();
+    }
+
+    // A playlist Flakyfy holds, or kept aside (this read moves it back): every song in its place,
+    // the library songs as Navidrome describes them to this caller.
+    if super::held::has_part(state, &id)
+        && let Some(answer) = super::held::get_held(state, &call, &id).await
+    {
+        return answer;
     }
 
     let Some(station) = playlist_stations(state, &username)
@@ -841,8 +1319,8 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
     else {
         return match call.proxy.relay_safe("rest/getPlaylist", &call.parameters).await {
             Some(relay) if is_successful_subsonic_response(&relay.body, format) => {
-                let notices = notice_titles(state, &username);
-                match mark_notice_rows(&relay.body, format, &username, &notices) {
+                let marks = RowMarks::for_caller(state, &call, &username);
+                match marks.apply(&relay.body, format) {
                     Some(body) => call.file(&body.into(), relay.content_type.as_deref()),
                     None => call.file(&relay.body, relay.content_type.as_deref()),
                 }
@@ -867,9 +1345,60 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
         .await;
     let songs = serve_station_songs(state, &username, songs, &suggested);
     queue_refresh_if_stale(state, &username);
+    ask_list_loudness(
+        state,
+        &call,
+        &username,
+        songs
+            .iter()
+            .filter(|song| !song.is_local)
+            .map(|song| song.id.clone()),
+    );
+    let mut fields = builder.radio_playlist_fields(&station);
+    served_changed(state, &username, &mut fields, &station_song_ids(&station));
     builder
-        .create_radio_playlist_response(format, &station, &songs)
+        .create_songs_playlist_response(format, fields, &songs)
         .into_response()
+}
+
+/// A station, a chart or a song radio just served: its outside songs are one of the listener's
+/// next-up lists (so the next songs after a play are known for it), and its first three are
+/// measured ahead, for this listener's player.
+pub(super) fn ask_list_loudness(
+    state: &AppState,
+    call: &SubsonicCall,
+    username: &str,
+    ids: impl Iterator<Item = String>,
+) {
+    if username.trim().is_empty() {
+        return;
+    }
+    let served: Vec<String> = ids.collect();
+    if served.is_empty() {
+        return;
+    }
+    let first: Vec<String> = served.iter().take(3).cloned().collect();
+    state.next_up_lists.register(
+        username,
+        crate::services::soulseek::next_up_lists::ListKind::Station,
+        served,
+    );
+    let player = list_player(&call.parts.extensions, username, call.param_or("c", ""));
+    state.stream_size_warmer.ask_loudness_for(
+        &player,
+        crate::services::you_tube::LoudnessClass::List,
+        &first,
+    );
+}
+
+/// The key of the player a station's list is served to: the listener, the address the request
+/// came from as Flakyfy worked it out, and the app.
+pub(crate) fn list_player(extensions: &axum::http::Extensions, username: &str, client: &str) -> String {
+    crate::services::common::listening_plays::ListeningPlays::player_key(
+        username,
+        crate::middleware::client_address::ClientAddress::of(extensions),
+        client,
+    )
 }
 
 pub async fn mutate_internet_radio_station(State(state): State<AppState>, req: Request) -> Response {
@@ -895,9 +1424,53 @@ pub async fn mutate_playlist(State(state): State<AppState>, req: Request) -> Res
 }
 
 /// What a family action playlist does with a song put in it.
-enum FamilyPlaylistAction {
+pub(super) enum FamilyPlaylistAction {
     Request(RequestQuality),
     Remove,
+}
+
+/// The action of a family member's action playlist named `name` ("Request a copy", "Request a
+/// copy in FLAC", "Remove from my library"); None for any other name.
+pub(super) fn family_action_of(name: &str) -> Option<FamilyPlaylistAction> {
+    let name = name.trim();
+    if name.eq_ignore_ascii_case(REQUEST_PLAYLIST) {
+        Some(FamilyPlaylistAction::Request(RequestQuality::Best))
+    } else if name.eq_ignore_ascii_case(REQUEST_FLAC_PLAYLIST) {
+        Some(FamilyPlaylistAction::Request(RequestQuality::Flac))
+    } else if name.eq_ignore_ascii_case(REMOVE_PLAYLIST) {
+        Some(FamilyPlaylistAction::Remove)
+    } else {
+        None
+    }
+}
+
+/// Each song becomes a request, or leaves `user`'s library, as the action playlist `name` says.
+pub(super) async fn run_family_action(
+    state: &AppState,
+    user: &str,
+    name: &str,
+    action: &FamilyPlaylistAction,
+    songs: &[String],
+) {
+    for song in songs {
+        match action {
+            FamilyPlaylistAction::Request(quality) => {
+                match state
+                    .family_request_service
+                    .create(user, song, *quality, None)
+                    .await
+                {
+                    Ok(request) => info!("FAMILY {user} asked for {song} through {name} ({})", request.id),
+                    Err(e) => info!("FAMILY {user} could not ask for {song}: {}", e.message),
+                }
+            }
+            FamilyPlaylistAction::Remove => {
+                if let Err(e) = state.personal_library.remove_from_my_library(user, song).await {
+                    info!("FAMILY {user} could not remove {song}: {}", e.message);
+                }
+            }
+        }
+    }
 }
 
 /// `updatePlaylist` on one of a family member's own action playlists ("Request a copy",
@@ -932,15 +1505,7 @@ async fn family_action_playlist(
     let body: Value = serde_json::from_slice(&read.body).ok()?;
     let playlist = body.pointer("/subsonic-response/playlist")?;
     let name = playlist.get("name").and_then(Value::as_str)?.trim().to_string();
-    let action = if name.eq_ignore_ascii_case(REQUEST_PLAYLIST) {
-        FamilyPlaylistAction::Request(RequestQuality::Best)
-    } else if name.eq_ignore_ascii_case(REQUEST_FLAC_PLAYLIST) {
-        FamilyPlaylistAction::Request(RequestQuality::Flac)
-    } else if name.eq_ignore_ascii_case(REMOVE_PLAYLIST) {
-        FamilyPlaylistAction::Remove
-    } else {
-        return None;
-    };
+    let action = family_action_of(&name)?;
     let already: Vec<String> = playlist
         .get("entry")
         .and_then(Value::as_array)
@@ -959,25 +1524,8 @@ async fn family_action_playlist(
         .filter(|song| !song.is_empty())
         .map(str::to_string)
         .collect();
-    for song in already.iter().chain(added.iter()) {
-        match &action {
-            FamilyPlaylistAction::Request(quality) => {
-                match state
-                    .family_request_service
-                    .create(user, song, *quality, None)
-                    .await
-                {
-                    Ok(request) => info!("FAMILY {user} asked for {song} through {name} ({})", request.id),
-                    Err(e) => info!("FAMILY {user} could not ask for {song}: {}", e.message),
-                }
-            }
-            FamilyPlaylistAction::Remove => {
-                if let Err(e) = state.personal_library.remove_from_my_library(user, song).await {
-                    info!("FAMILY {user} could not remove {song}: {}", e.message);
-                }
-            }
-        }
-    }
+    let songs: Vec<String> = already.iter().chain(added.iter()).cloned().collect();
+    run_family_action(state, user, &name, &action, &songs).await;
     if !already.is_empty() {
         let mut empty = auth.clone();
         empty.push(("playlistId".into(), id.to_string()));
@@ -1034,6 +1582,14 @@ async fn mutate(state: AppState, req: Request, id_key: &str, _fallback: &str, fa
             .create_error(format, 70, "Flakyfy's generated playlists are read-only")
             .into_response();
     }
+    // Playlist changes. Flakyfy's own ids, refused above, are never anyone's upkeep playlist; the
+    // held routes refuse songs found online for the upkeep playlists first, then hold, convert or
+    // relay the change under the playlist's lock.
+    if id_key == "playlistId"
+        && let Some(change) = playlist_change(&call)
+    {
+        return super::held::route(state, call, id, change).await;
+    }
     // The endpoint is the path's last segment, without `.view`.
     let path = call.path();
     let endpoint = path.split('/').next_back().unwrap_or("").replace(".view", "");
@@ -1057,7 +1613,7 @@ fn is_family_playlist_id(state: &AppState, id: &str) -> bool {
 
 /// A playlist call that may name a family playlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaylistChange {
+pub(super) enum PlaylistChange {
     Create,
     Update,
     Delete,
@@ -1091,7 +1647,7 @@ fn playlist_error(state: &AppState, call: &SubsonicCall, error: PlaylistError) -
         PlaylistError::NotFound => 70,
         PlaylistError::NotAllowed(_) => 50,
         PlaylistError::BlankName => 10,
-        PlaylistError::Changed => 0,
+        PlaylistError::Changed | PlaylistError::Refused(_) => 0,
     };
     family_error(state, call, code, error.message())
 }
@@ -1154,7 +1710,14 @@ async fn family_playlist(state: &AppState, call: &SubsonicCall, id: &str) -> Res
         .iter()
         .map(|song| song.get("duration").and_then(Value::as_i64).unwrap_or(0))
         .sum();
-    let fields = family_playlist_fields(&playlist, caller, entries.len(), seconds);
+    let mut fields = family_playlist_fields(&playlist, caller, entries.len(), seconds);
+    let username = listener_name_of(state, &call.parameters, &call.proxy, &call.parts.headers).await;
+    served_changed(
+        state,
+        &username,
+        &mut fields,
+        &family_outside_ids(&playlist, caller),
+    );
     state
         .subsonic_response_builder
         .create_chart_playlist_response(&call.format, fields, &entries)
@@ -1311,7 +1874,7 @@ async fn library_song_json(call: &SubsonicCall, id: &str) -> Option<Value> {
 }
 
 /// An outside song in the shape every outside song has.
-async fn outside_song_json(state: &AppState, id: &str) -> Option<Value> {
+pub(super) async fn outside_song_json(state: &AppState, id: &str) -> Option<Value> {
     let (external, provider, external_id) = state.local_library.parse_song_id(id);
     if !external {
         return None;

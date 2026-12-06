@@ -202,6 +202,7 @@ impl IDownloadService for ShimDownloads {
         _: &str,
         _: &str,
         _: Option<&str>,
+        _: Option<&crate::services::i_download_service::StreamPlay>,
         _: &CancellationToken,
     ) -> anyhow::Result<Option<DirectStreamInfo>> {
         Ok(Some(DirectStreamInfo {
@@ -215,6 +216,7 @@ impl IDownloadService for ShimDownloads {
             content_range: None,
             video_id: None,
             itag: None,
+            seconds: None,
         }))
     }
 }

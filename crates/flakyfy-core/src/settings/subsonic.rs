@@ -78,16 +78,53 @@ pub enum DownloadSource {
     #[default]
     Soulseek,
 
-    /// Lossy MP3 via the yt-dlp shim.
+    /// Lossy, YouTube's own audio in the YouTubeDownloadFormat.
     YouTube,
 
-    /// Try Soulseek FLAC first; fall back to YouTube MP3 if it fails.
+    /// Try Soulseek FLAC first; fall back to YouTube if it fails.
     SoulseekThenYouTube,
 
     /// Submit external track/album hearts to an existing Lidarr instance. Lidarr is
     /// album-oriented, so a track heart acquires the track's full album. Non-heart
     /// permanent downloads continue to use Soulseek.
     Lidarr,
+}
+
+/// The file every YouTube download lands as: imports, requests, hearts and plays alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
+pub enum YouTubeDownloadFormat {
+    /// YouTube's best audio, normally Opus (format 251), kept as it comes in an Ogg file
+    /// (`.opus`): remuxed, never re-encoded. YouTube's AAC as it comes when a video has no Opus.
+    #[default]
+    Opus,
+
+    /// YouTube's AAC (format 140), kept as it comes in an M4A file. YouTube's Opus as it comes
+    /// when a video has no AAC.
+    M4a,
+
+    /// An MP3 encoded from YouTube's best audio: a second lossy encode, so a little worse than
+    /// the other two.
+    Mp3,
+}
+
+impl YouTubeDownloadFormat {
+    /// The name people read ("Opus", "M4A", "MP3").
+    pub fn label(self) -> &'static str {
+        match self {
+            YouTubeDownloadFormat::Opus => "Opus",
+            YouTubeDownloadFormat::M4a => "M4A",
+            YouTubeDownloadFormat::Mp3 => "MP3",
+        }
+    }
+
+    /// The shim's `/download` name for it ("opus", "m4a", "mp3").
+    pub fn shim_name(self) -> &'static str {
+        match self {
+            YouTubeDownloadFormat::Opus => "opus",
+            YouTubeDownloadFormat::M4a => "m4a",
+            YouTubeDownloadFormat::Mp3 => "mp3",
+        }
+    }
 }
 
 /// A source that can participate in the ordered heart-acquisition chain.
@@ -190,24 +227,25 @@ pub struct SubsonicSettings {
     /// stations are unaffected either way.
     pub enable_search_discovery: bool,
 
-    /// Resolve the YouTube durations of the top discovery rows before search3/search2
-    /// answers (default: true).
+    /// Wait for exact song lengths (default: true): search3/search2 wait for the YouTube
+    /// lengths of their top outside rows, and getSong and the Navidrome API's song lookup wait
+    /// for the song's next play to be settled, so the length they answer with is the length of
+    /// the audio that plays.
     /// Environment variable: WAIT_FOR_SEARCH_DURATIONS
     ///
-    /// Off, search answers with Deezer's durations, which saves a few seconds per new query,
-    /// and finds the YouTube ones in the background. Rows already sent keep Deezer's length.
-    /// getSong and the Navidrome API's song lookup report the YouTube length once it is
-    /// known, so apps that look the song up again when it starts show the right length;
-    /// apps that only use the length from the search results show Deezer's.
+    /// Off, search answers with the catalog's lengths, which saves a few seconds per new query,
+    /// and finds the YouTube ones in the background; getSong and the song lookup answer at once
+    /// with what is known and never wait. Rows already sent keep the length they went out with;
+    /// the next answer that lists them carries what was found since.
     pub wait_for_search_durations: bool,
 
-    /// How long a search waits for those YouTube lengths, in milliseconds (default: 1000,
-    /// range 0-10000). 0 never waits.
+    /// How long a search, getSong or the Navidrome API's song lookup waits for those lengths, in
+    /// milliseconds (default: 1000, range 0-10000). 0 never waits.
     /// Environment variable: SEARCH_DURATION_WAIT_MS
     ///
-    /// The rows whose length is found within the wait go out with it; the others go out with
-    /// Deezer's length and get the YouTube one in the background, where getSong and the next
-    /// search for the same words pick it up. WaitForSearchDurations off means 0.
+    /// The rows whose length is found within the wait go out with it; the others go out with the
+    /// catalog's length and get the YouTube one in the background, where the next answer that
+    /// lists them picks it up. WaitForSearchDurations off means 0.
     pub search_duration_wait_ms: i32,
 
     /// How long a search waits for Last.fm's track search, in milliseconds (default: 1000,
@@ -315,12 +353,14 @@ pub struct SubsonicSettings {
     /// catalog lists for the song.
     pub download_album_on_song_star: bool,
 
-    /// Record which Subsonic user asked for each download (default: true)
+    /// Show who asked for each download (default: true)
     /// Environment variable: RECORD_REQUESTED_BY
-    /// The username reaches the fetched-songs log and the download notification, so on a
-    /// shared library you can tell one person's acquisitions from another's. Turning it off
-    /// stops the name being captured at all rather than hiding it afterwards, so nothing
-    /// downstream ever holds it. Entries written while it was on keep their names.
+    /// The username shows in the fetched-songs log, the download notifications and the
+    /// dashboard's In progress list, so on a shared library you can tell one person's
+    /// acquisitions from another's. Turning it off hides who asked wherever it is shown, entries
+    /// written while it was on included; downloads that finish while it is off, and the
+    /// replacements Flakyfy starts after a download while it is off, are written with no name.
+    /// Flakyfy keeps each person's name with what they ask for either way.
     pub record_requested_by: bool,
 
     /// Also favorite a hearted outside song or album in Navidrome once it downloads, for the
@@ -377,6 +417,17 @@ pub struct SubsonicSettings {
     /// again.
     pub download_on_play: bool,
 
+    /// With DownloadOnPlay on, download a played track only once it has played this many seconds
+    /// (default: 0, at once).
+    /// Environment variable: DOWNLOAD_ON_PLAY_AFTER_SECONDS
+    ///
+    /// The download waits on the player that started the play, and is dropped when that player
+    /// starts another song first or scrobbles a skip (a finished scrobble within 30 seconds of
+    /// the start). A finished scrobble later than that starts it at once. A track shorter than
+    /// twice the wait downloads once half of it has played. Bytes streamed never count, since
+    /// players buffer ahead. While it is set, songs fetched ahead are not kept as plays early.
+    pub download_on_play_after_seconds: i32,
+
     /// Hand the album of every played external track to Lidarr (default: false).
     /// Environment variable: LIDARR_ALBUM_ON_PLAY
     ///
@@ -412,9 +463,16 @@ pub struct SubsonicSettings {
 
     /// Download source (default: Soulseek). Lidarr applies to hearts only.
     /// Environment variable: DOWNLOAD_SOURCE
-    /// Values: "Soulseek" (FLAC), "YouTube" (MP3), "SoulseekThenYouTube"
-    /// (FLAC with MP3 fallback), or "Lidarr" (heart-only, full album).
+    /// Values: "Soulseek" (FLAC), "YouTube" (lossy, see YouTubeDownloadFormat),
+    /// "SoulseekThenYouTube" (FLAC with YouTube fallback), or "Lidarr" (heart-only, full album).
     pub download_source: DownloadSource,
+
+    /// The file a YouTube download lands as (default: Opus), for imports, requests, hearts and
+    /// plays alike. Soulseek and Lidarr files are never changed by it.
+    /// Environment variable: YOUTUBE_DOWNLOAD_FORMAT
+    /// Values: "Opus" (YouTube's best audio kept as it comes), "M4A" (YouTube's AAC kept as it
+    /// comes), "MP3" (encoded again, a little worse).
+    pub you_tube_download_format: YouTubeDownloadFormat,
 
     /// Ordered sources for explicit track and album hearts. Empty keeps older
     /// DOWNLOAD_SOURCE configurations working; Lidarr remains last by default.
@@ -463,6 +521,7 @@ impl Default for SubsonicSettings {
             wait_for_lossless_on_play: false,
             lossless_wait_timeout_seconds: 0,
             download_on_play: false,
+            download_on_play_after_seconds: 0,
             lidarr_album_on_play: false,
             folder_structure: FolderStructure::Flat,
             folder_template: crate::common::layout::ORGANIZED.to_string(),
@@ -470,6 +529,7 @@ impl Default for SubsonicSettings {
             folder_template_compilations: String::new(),
             layout_caps: Vec::new(),
             download_source: DownloadSource::Soulseek,
+            you_tube_download_format: YouTubeDownloadFormat::Opus,
             heart_download_sources: Vec::new(),
             use_local_staging: false,
         }
@@ -481,7 +541,20 @@ impl SubsonicSettings {
         self.sync_catalog_max_songs.clamp(50, 5000)
     }
 
-    /// How long a search waits for the YouTube lengths of its top outside rows: none while
+    /// How long a played track must play before DownloadOnPlay downloads it: None while
+    /// DownloadOnPlay is off or downloads at once (DownloadOnPlayAfterSeconds 0 or below).
+    pub fn download_on_play_wait(&self) -> Option<std::time::Duration> {
+        (self.download_on_play && self.download_on_play_after_seconds > 0)
+            .then(|| std::time::Duration::from_secs(self.download_on_play_after_seconds as u64))
+    }
+
+    /// Whether DownloadOnPlay downloads a track as soon as it starts, so a song coming up can be
+    /// started early as the play it will be.
+    pub fn download_on_play_at_start(&self) -> bool {
+        self.download_on_play && self.download_on_play_wait().is_none()
+    }
+
+    /// How long a search, getSong or the song lookup waits for exact lengths: none while
     /// WaitForSearchDurations is off, else SearchDurationWaitMs within 0 to 10 seconds.
     pub fn effective_search_duration_wait(&self) -> std::time::Duration {
         if !self.wait_for_search_durations {
@@ -795,6 +868,26 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(s.effective_sync_catalog_max_songs(), expected, "{configured}");
+        }
+    }
+
+    #[test]
+    fn download_on_play_waits_only_while_on_and_set_above_zero() {
+        use std::time::Duration;
+        for (on, seconds, wait, at_start) in [
+            (false, 0, None, false),
+            (false, 30, None, false),
+            (true, 0, None, true),
+            (true, -5, None, true),
+            (true, 30, Some(Duration::from_secs(30)), false),
+        ] {
+            let s = SubsonicSettings {
+                download_on_play: on,
+                download_on_play_after_seconds: seconds,
+                ..Default::default()
+            };
+            assert_eq!(s.download_on_play_wait(), wait, "{on} {seconds}");
+            assert_eq!(s.download_on_play_at_start(), at_start, "{on} {seconds}");
         }
     }
 }

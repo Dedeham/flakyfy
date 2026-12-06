@@ -51,6 +51,7 @@ use crate::services::fingerprint::preview_check::{
     PreviewSource,
 };
 use crate::services::library::library_walk;
+use crate::services::soulseek::ExternalIdRegistry;
 use crate::services::state_file;
 use crate::services::you_tube::YouTubeResolver;
 use crate::services::you_tube::you_tube_resolver::{Failure, Lookup};
@@ -115,17 +116,31 @@ pub struct AppYoutubeChecker {
     pub fingerprinter: Arc<AudioFingerprinter>,
     pub youtube: Arc<YouTubeResolver>,
     pub settings: Arc<SettingsStore>,
+    /// The registry, whose take store names the videos never compared with a song's file.
+    pub takes: Option<Arc<ExternalIdRegistry>>,
+}
+
+impl AppYoutubeChecker {
+    /// The videos the takes of the track the file's ISRC names mark; none without an ISRC.
+    fn marked(&self, song: &Song) -> Vec<String> {
+        match (&self.takes, song.isrc.as_deref()) {
+            (Some(registry), Some(isrc)) => registry.other_takes().for_isrc(isrc).videos,
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[async_trait]
 impl YoutubeChecker for AppYoutubeChecker {
     async fn check(&self, path: &Path, song: &Song) -> Compared {
         let seconds = file_seconds(path).await;
+        let marked = self.marked(song);
         let request = PreviewRequest {
             artist: &song.artist,
             title: &song.title,
             seconds,
             video_id: None,
+            marked: &marked,
             background: true,
         };
         let preview = match self.youtube.find(&request).await {
@@ -161,11 +176,13 @@ impl YoutubeChecker for AppYoutubeChecker {
 
     async fn another_look(&self, path: &Path, song: &Song, skip: &[String]) -> Vec<HeardVideo> {
         let seconds = file_seconds(path).await;
+        let marked = self.marked(song);
         let request = PreviewRequest {
             artist: &song.artist,
             title: &song.title,
             seconds,
             video_id: None,
+            marked: &marked,
             background: true,
         };
         let timeout = self
@@ -641,15 +658,23 @@ impl LibraryYoutubeCheck {
         .ok()
         .flatten()?;
         let skip: Vec<String> = song.videos.iter().map(|video| video.video_id.clone()).collect();
-        let found = self
-            .checker
-            .another_look(Path::new(&full), &swept.song, &skip)
-            .await;
+        // The ISRC the file is tagged with leaves out the videos a take marks for it.
+        let tagged = Song {
+            isrc: swept.isrc.clone(),
+            ..swept.song.clone()
+        };
+        let found = self.checker.another_look(Path::new(&full), &tagged, &skip).await;
         let count = found.len();
         for video in found {
             self.unsure.add_video(id, video);
         }
         Some(count)
+    }
+
+    /// The checker each song is compared through.
+    #[cfg(test)]
+    pub(crate) fn checker(&self) -> &Arc<dyn YoutubeChecker> {
+        &self.checker
     }
 
     fn shared_view(&self) -> Option<ScopeView> {
@@ -858,7 +883,10 @@ impl LibraryYoutubeCheck {
         else {
             return Self::IDLE_CHECK;
         };
-        let song = swept.song.clone();
+        let song = Song {
+            isrc: swept.isrc.clone(),
+            ..swept.song.clone()
+        };
         // What AcoustID asked about the file, which a replacement carries on with.
         let mut acoustid_question = None;
         // A song with no artist and title tag has no names to look its preview up by.

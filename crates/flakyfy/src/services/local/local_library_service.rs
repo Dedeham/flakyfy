@@ -113,7 +113,7 @@ pub struct KeptHeart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds: Option<i32>,
     /// The heard record is Flakyfy's own imitation of a play, not a listen. Written only when true;
-    /// an older build that drops it keeps the mapping's mark ("as Flakyfy plays it"), which says the
+    /// an older build that drops it keeps the mapping's mark ("as Octo plays it"), which says the
     /// same.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub server_made: bool,

@@ -553,7 +553,7 @@ async fn a_native_install_gets_the_release_files_for_its_cpu_and_the_steps() {
     );
     assert_eq!(
         native["download"],
-        json!("https://github.com/Dedeham/flakyfy/releases/download/2026.10.02.1/")
+        json!("https://github.com/dedeham/flakyfy/releases/download/2026.10.02.1/")
     );
     let command = native["command"].as_str().unwrap();
     let steps: Vec<&str> = command.lines().collect();

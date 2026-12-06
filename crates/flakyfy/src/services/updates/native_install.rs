@@ -109,7 +109,7 @@ impl NativeInstall {
             format!("mv {dir} {previous}"),
             format!("mv {flakyfy} {dir}"),
             format!("cp {shim}/*.py {shim_dir}/"),
-            format!("cp {shim}/requirements.txt {shim_dir}/"),
+            format!("cp {shim}/requirements.txt {shim_dir}"),
             format!("cd {shim_dir}"),
             "venv/bin/pip install -r requirements.txt".to_string(),
         ]);

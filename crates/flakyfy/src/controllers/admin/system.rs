@@ -1274,7 +1274,7 @@ mod tests {
             "named once, in the runtime stage"
         );
 
-        let unit = repo_file("deploy/native/octo.service");
+        let unit = repo_file("deploy/native/flakyfy.service");
         assert_eq!(count_lines(unit.lines(), pinned_unit), 1);
 
         let readme = repo_file("README.md");

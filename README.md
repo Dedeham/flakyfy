@@ -35,7 +35,6 @@ It runs on [Navidrome](https://www.navidrome.org/), the open-source music server
 - **Keep what you love.** Press **+** or heart a song and Flakyfy downloads the best copy it can find from Soulseek or your own Lidarr, FLAC first, catches a "lossless" file that was made from an MP3, tags it, adds the cover and lyrics, and files it in your library. Whole albums work too.
 - **Bring your music.** Import your liked songs and playlists from Spotify or any other service, see what you already have, and let Flakyfy fetch the rest a few songs an hour. See [Importing your music](#importing-your-music).
 - **Apps for every device.** [The Octo apps](#the-octo-apps) for Android, iPhone, Windows and Linux, and [any Subsonic app](#compatible-apps) on Mac and everywhere else.
-
 - **Yours to run.** The files are on your disk, everyone in the house gets their own login and their own stations, and there is nothing to pay each month.
 
 > If you pay for Qobuz, Deezer or Yandex Music and want that catalog in your library, [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) fits better, since it downloads from those services directly. Flakyfy needs no paid streaming account.
@@ -222,7 +221,7 @@ scripts/updater/install-updater.sh --remove
 Without the helper, **About** shows the command for the new release. From the Flakyfy folder:
 
 ```bash
-git fetch --tags && git checkout --detach 2026.11.18
+git fetch --tags && git checkout --detach <release>
 docker compose pull flakyfy yt-dlp-shim flakyfy-sonic || docker compose --profile source build flakyfy-source yt-dlp-shim-source flakyfy-sonic-source
 docker compose up -d
 ```
@@ -239,12 +238,12 @@ To turn the release check off, set `UPDATES_CHECK=false`, or switch off **Look f
 
 ### Which version am I on
 
-Releases are dated, so `2026.07.29` is the release cut on that day. Your running version is shown under **About** in the admin dashboard, and it is the single most useful thing to include in a bug report.
+Releases are dated: a release such as `2026.11.18` is the one cut on that day. Your running version is shown under **About** in the admin dashboard, and it is the single most useful thing to include in a bug report.
 
 To pin to a release instead of tracking `main`:
 
 ```bash
-git checkout 2026.07.29 && ./install.sh
+git checkout <release> && ./install.sh
 ```
 
 ### Published images
@@ -665,23 +664,23 @@ password itself is never held), and a restart drops it.
 
 ### Why is Octo, the project Flakyfy comes from, a refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr)?
 
-The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In April 2026 Tidal hardened their API and broke every TIDAL proxy at once. Rather than patch around it, Flakyfy was rebuilt on two sources that don't depend on a single fragile vendor API: YouTube via yt-dlp, and Soulseek via slskd. The old repo is archived; new development happens here.
+The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In April 2026 Tidal hardened their API and broke every TIDAL proxy at once. Rather than patch around it, Octo was rebuilt on two sources that don't depend on a single fragile vendor API: YouTube via yt-dlp, and Soulseek via slskd. The old repo is archived; development moved to Octo, and Flakyfy carries on from there.
 
 ### How is Flakyfy different from [octo-fiesta](https://github.com/V1ck3s/octo-fiesta)?
 
-Flakyfy's earliest commits descended from [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) (via [bransoned/octo-fiestarr](https://github.com/bransoned/octo-fiestarr)), so the *concept* is the same: a Subsonic proxy that fills in songs you don't own. The implementation has diverged completely:
+Octo's earliest commits descended from [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) (via [bransoned/octo-fiestarr](https://github.com/bransoned/octo-fiestarr)), so the *concept* is the same: a Subsonic proxy that fills in songs you don't own. The implementation has diverged completely:
 
-- **Flakyfy-fiesta's model:** when you play an unowned song, it hits the Qobuz / Deezer / Yandex API with your paid streaming credentials, decrypts the audio, and writes the FLAC to disk permanently. Every play = a downloaded file. Excellent if you have a paid streaming sub and want a unified Subsonic UX over your subscription catalog.
+- **octo-fiesta's model:** when you play an unowned song, it hits the Qobuz / Deezer / Yandex API with your paid streaming credentials, decrypts the audio, and writes the FLAC to disk permanently. Every play = a downloaded file. Excellent if you have a paid streaming sub and want a unified Subsonic UX over your subscription catalog.
 - **Flakyfy's model:** when you play an unowned song, it *streams from YouTube* with zero disk impact. If you decide you want to keep it, you star it and Flakyfy grabs the FLAC from Soulseek peers. Streaming is free, ownership is opt-in.
 
 Different audience. If you pay for streaming and want every play to enrich your library, octo-fiesta is the right tool. If you don't pay for streaming and want discovery + selective FLAC ownership, Flakyfy is the right tool.
 
-Other practical differences in Flakyfy: a real admin UI, multi-peer Soulseek retry, HTTP Range support for iOS clients, Last.fm-driven discovery and radio, an interactive installer.
+Other practical differences in Octo and Flakyfy: a real admin UI, multi-peer Soulseek retry, HTTP Range support for iOS clients, Last.fm-driven discovery and radio, an interactive installer.
 
 
 ### Background
 
-Flakyfy, which Flakyfy is forked from, is a full refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr). That earlier project ran on SquidWTF + Tidal and broke when Tidal hardened their API in April 2026. Flakyfy pivots to **YouTube via yt-dlp** for streaming and **Soulseek via slskd** for downloads, neither of which depends on a single fragile public API.
+Octo, which Flakyfy is forked from, is a full refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr). That earlier project ran on SquidWTF + Tidal and broke when Tidal hardened their API in April 2026. Octo pivoted to **YouTube via yt-dlp** for streaming and **Soulseek via slskd** for downloads, neither of which depends on a single fragile public API.
 
 ### Architecture
 
@@ -1568,4 +1567,4 @@ the image).
 - [**Last.fm**](https://www.last.fm/api): similar-tracks API.
 - [**winters27/octo**](https://github.com/winters27/octo): Octo, the project Flakyfy was forked from. Flakyfy started from Octo release 2026.10.15, is renamed and has its own logo, and now goes its own way.
 - [**V1ck3s/octo-fiesta**](https://github.com/V1ck3s/octo-fiesta): the upstream root of this lineage. The Qobuz/Deezer/Yandex Subsonic-proxy concept that Flakyfy eventually rebuilt around YouTube + Soulseek started here.
-- [**bransoned/octo-fiestarr**](https://github.com/bransoned/octo-fiestarr): the intermediate fork of octo-fiesta whose codebase Flakyfy's earliest commits descended from.
+- [**bransoned/octo-fiestarr**](https://github.com/bransoned/octo-fiestarr): the intermediate fork of octo-fiesta whose codebase Octo's earliest commits descended from.

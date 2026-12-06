@@ -14,6 +14,8 @@ Search any song and play it right away. Keep the ones you love as files on your 
 [![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED)](https://docs.docker.com/compose/)
 [![CI](https://github.com/Dedeham/flakyfy/actions/workflows/ci.yml/badge.svg)](https://github.com/Dedeham/flakyfy/actions/workflows/ci.yml)
 
+**[Get the Octo apps](https://github.com/winters27/octo-player/releases/latest)** for Android, iPhone, Windows and Linux · [Octo Player on GitHub](https://github.com/winters27/octo-player)
+
 </div>
 
 ---
@@ -32,7 +34,7 @@ It runs on [Navidrome](https://www.navidrome.org/), the open-source music server
 - **Radio that learns.** Your Radio, discovery, artist and genre stations grow from what you play, plus optional genre and decade mixes from your own library.
 - **Keep what you love.** Press **+** or heart a song and Flakyfy downloads the best copy it can find from Soulseek or your own Lidarr, FLAC first, catches a "lossless" file that was made from an MP3, tags it, adds the cover and lyrics, and files it in your library. Whole albums work too.
 - **Bring your music.** Import your liked songs and playlists from Spotify or any other service, see what you already have, and let Flakyfy fetch the rest a few songs an hour. See [Importing your music](#importing-your-music).
-- **Apps for every device.** [The Octo apps](#the-octo-apps) for Windows, Linux and Android, and [any Subsonic app](#compatible-apps) on iPhone, Mac and everywhere else.
+- **Apps for every device.** [The Octo apps](#the-octo-apps) for Android, iPhone, Windows and Linux, and [any Subsonic app](#compatible-apps) on Mac and everywhere else.
 - **Yours to run.** The files are on your disk, everyone in the house gets their own login and their own stations, and there is nothing to pay each month.
 
 > If you pay for Qobuz, Deezer or Yandex Music and want that catalog in your library, [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) fits better, since it downloads from those services directly. Flakyfy needs no paid streaming account.
@@ -50,8 +52,9 @@ cd flakyfy
 The installer asks a few questions, starts everything, and prints where to go next:
 
 - **Do you already run Navidrome?** Answer **no** and Flakyfy starts its own Navidrome beside it, with an admin login made for you. Answer **yes** and give its address (a LAN IP, not `localhost`), and Flakyfy sits in front of your server.
-- **A free [Last.fm API key](https://www.last.fm/api/account/create)** powers radio and discovery. It's optional, but without it search only finds your own music.
+- **A [Last.fm API key](https://www.last.fm/api/account/create)** powers Last.fm radio, scrobbling and the best ranked search. It's optional: without it, search finds outside songs through Deezer. From December 1, 2026 Last.fm only lets a key work while the account that owns it has Last.fm Pro.
 - **A free [Soulseek account](https://www.slsknet.org/news/node/1)** lets Flakyfy download the songs you keep. Also optional; an existing [Lidarr](https://github.com/Lidarr/Lidarr) with working indexers can do the downloading instead.
+
 
 When it finishes:
 
@@ -77,9 +80,35 @@ On the starter stack Navidrome runs from the same `docker-compose.yml`, turned o
 
 </details>
 
+## Try it in the cloud
+
+No server at home? Each button below rents you a small server and starts Flakyfy on it, with the starter Navidrome beside it. Flakyfy is free; the host bills you for the server.
+
+[![Deploy on Hostinger](https://assets.hostinger.com/vps/deploy.svg)](https://www.hostinger.com/docker-hosting?compose_url=https://raw.githubusercontent.com/Dedeham/flakyfy/main/deploy/cloud/docker-compose.yml)
+[![Deploy on Elestio](https://docs.elest.io/img/deploy-on-elestio.png)](https://dash.elest.io/deploy?source=cicd&social=dockerCompose&url=https://github.com/Dedeham/flakyfy)
+
+- **Hostinger** runs [`deploy/cloud/docker-compose.yml`](deploy/cloud/docker-compose.yml) on one of its VPS plans.
+- **Elestio** runs the same file on a server of its own, with HTTPS in front, and makes up both passwords for you.
+
+Before you start:
+
+- **Set the two passwords** in the host's environment settings, unless it makes them up for you: `NAVIDROME_ADMIN_PASSWORD` (the `admin` login for Navidrome, the dashboard and your apps) and `SLSKD_PASSWORD` (Flakyfy's own login for slskd). Without them the deploy stops and says which is missing. Add `LASTFM_API_KEY` and your Soulseek login too, or set them later on the dashboard.
+- **The disk fills with music.** Every song you keep is a file on that server, so pick a plan with room to grow.
+- **Put HTTPS in front** before you sign in to the dashboard over the public internet. Flakyfy itself serves plain HTTP on port 5274 (Elestio already adds HTTPS).
+- **You are responsible** for what you download and for your host's terms of service.
+
 ## The Octo apps
 
-Any Subsonic app works with Flakyfy. The Octo apps for desktop and Android are made for it: the music Flakyfy finds sits beside your library, and keeping a song is just **Add to library**.
+Any Subsonic app works with Flakyfy. The Octo apps, [Octo Player](https://github.com/winters27/octo-player) for Android, iPhone, Windows and Linux, are made for it: the music Flakyfy finds sits beside your library, and keeping a song is just **Add to library**.
+
+| Device | Get it from the [latest Octo Player release](https://github.com/winters27/octo-player/releases/latest) |
+| --- | --- |
+| Android 10 and newer | the `.apk`, or add [Octo's F-Droid repository](https://winters27.github.io/octo/fdroid/) so it updates through F-Droid, Droid-ify or Neo Store |
+| iPhone, iOS 26 and newer | the `.ipa`, installed with a sideloading app such as AltStore or SideStore (TestFlight is coming) |
+| Windows | the `.msi` installer or the portable zip |
+| Linux | the AppImage, the Flatpak, the `.deb` or `.rpm`, the Arch Linux package or the portable zip |
+
+Each version is one release with every device's file and what changed, and the apps you have installed update themselves.
 
 ![Home in the Octo desktop app](docs/images/players/desktop-home.webp)
 
@@ -102,20 +131,13 @@ Any Subsonic app works with Flakyfy. The Octo apps for desktop and Android are m
 
 Flakyfy is only the server, and it has no apps of its own. The Octo apps are supported, today and in every future release: Flakyfy keeps the names they talk to the server with, so they find it, sign in and work as they do on Octo. Nothing needs changing in the apps.
 
-| App | Get it |
-|---|---|
-| Octo for Windows and Linux | [Release 1.11.0](https://github.com/winters27/octo/releases/tag/desktop-v1.11.0) |
-| Octo for Android (10 and newer) | [Release 1.11.0](https://github.com/winters27/octo/releases/tag/android-v1.11.0), or [Octo's F-Droid repository](https://winters27.github.io/octo/fdroid/) so it updates through F-Droid, Droid-ify or Neo Store |
-| Every app release | [winters27/octo releases](https://github.com/winters27/octo/releases) |
-| Source of the apps | [winters27/octo-player](https://github.com/winters27/octo-player) |
-
-They work as regular players with Navidrome too.
+The apps work as regular players with Navidrome too. The newest features (playlist folders, songs found online in your playlists, Try another version) need the current Flakyfy release. The source is at [winters27/octo-player](https://github.com/winters27/octo-player).
 
 ## Compatible apps
 
 | Works | App | Platform |
 |---|---|---|
-| ✅ | [The Octo apps](#the-octo-apps) | Windows, Linux, Android |
+| ✅ | [The Octo apps](#the-octo-apps) | Android, iPhone, Windows, Linux |
 | ✅ | [Feishin](https://github.com/jeffvli/feishin) | desktop |
 | ✅ | [Supersonic](https://github.com/dweymouth/supersonic) | desktop |
 | ✅ | [Sublime Music](https://github.com/sublime-music/sublime-music) | Linux |
@@ -199,7 +221,7 @@ scripts/updater/install-updater.sh --remove
 Without the helper, **About** shows the command for the new release. From the Flakyfy folder:
 
 ```bash
-git fetch --tags && git checkout --detach 2026.11.18
+git fetch --tags && git checkout --detach <release>
 docker compose pull flakyfy yt-dlp-shim flakyfy-sonic || docker compose --profile source build flakyfy-source yt-dlp-shim-source flakyfy-sonic-source
 docker compose up -d
 ```
@@ -216,12 +238,12 @@ To turn the release check off, set `UPDATES_CHECK=false`, or switch off **Look f
 
 ### Which version am I on
 
-Releases are dated, so `2026.07.29` is the release cut on that day. Your running version is shown under **About** in the admin dashboard, and it is the single most useful thing to include in a bug report.
+Releases are dated: a release such as `2026.11.18` is the one cut on that day. Your running version is shown under **About** in the admin dashboard, and it is the single most useful thing to include in a bug report.
 
 To pin to a release instead of tracking `main`:
 
 ```bash
-git checkout 2026.07.29 && ./install.sh
+git checkout <release> && ./install.sh
 ```
 
 ### Published images
@@ -245,6 +267,152 @@ docker compose --profile source build flakyfy-source && docker compose up -d
 `flakyfy-source` is Flakyfy itself; `yt-dlp-shim-source` and `flakyfy-sonic-source` are the sidecars. A later `docker compose pull`, or Update now, puts the published image back. The update helper and `install.sh` build an image that will not pull by themselves, and `install.sh` also builds one whose folder changed since its release (on `main`, or with changes of your own), and says so.
 
 An override from 2026.10.05 or earlier that made Flakyfy pulled (`build: !reset null` and `image:` under `flakyfy` in `docker-compose.override.yml`) is no longer needed. It does no harm; delete it when you like.
+
+### Run without Docker
+
+Every release also carries native Linux files beside its images, for a server you run under systemd:
+
+| File | What it is |
+| --- | --- |
+| `flakyfy-<release>-linux-amd64.tar.gz` | Flakyfy for x86-64 |
+| `flakyfy-<release>-linux-arm64.tar.gz` | Flakyfy for ARM64 (a Raspberry Pi 4 or 5 on a 64-bit OS included) |
+| `flakyfy-yt-dlp-shim-<release>.tar.gz` | the yt-dlp shim's Python source, with its pinned `requirements.txt` |
+| `SHA256SUMS` | their checksums: `sha256sum -c --ignore-missing SHA256SUMS` checks the ones you downloaded |
+
+The `flakyfy` binary is copied out of the release's own image, so it is the very file Docker runs. Each Flakyfy file holds `flakyfy` with `wwwroot/`, `Assets/` and `data/places.bin` beside it (Flakyfy finds them there), `native-install.txt` (by which Flakyfy knows it runs from these files, not from Docker; keep it), the licenses and an example `flakyfy.service`. The shim's holds an example `flakyfy-yt-dlp-shim.service`.
+
+**What it needs:**
+
+- **glibc 2.35 or newer:** Debian 12, Ubuntu 22.04 or newer, Fedora 36 or newer. RHEL 9 and its rebuilds (glibc 2.34) cannot start it; use Docker there.
+- **For Flakyfy:** the system's root certificates (`ca-certificates`; without them Flakyfy stops at start, and its log says to install them), ffmpeg and fpcalc (on Debian and Ubuntu `ffmpeg libchromaprint-tools`), and the fonts covers are drawn with (`fonts-dejavu-core fonts-noto-cjk fonts-symbola`).
+- **For the shim:** Python 3 with venv, ffmpeg, [yt-dlp](https://github.com/yt-dlp/yt-dlp) as its own binary (the shim keeps it up to date), and [deno](https://github.com/denoland/deno), which yt-dlp solves YouTube's challenges with.
+- **Navidrome**, installed [its own way](https://www.navidrome.org/docs/installation/), scanning the folder Flakyfy downloads into. slskd stays optional, as with Docker.
+
+**Install** on Debian or Ubuntu, as root (on ARM64, take the arm64 file and deno's `aarch64` zip):
+
+```bash
+apt install ca-certificates ffmpeg libchromaprint-tools fonts-dejavu-core fonts-noto-cjk fonts-symbola python3-venv curl unzip
+useradd --system --home-dir /var/lib/flakyfy --shell /usr/sbin/nologin flakyfy
+mkdir -p /srv/music && chown flakyfy:flakyfy /srv/music
+sha256sum -c --ignore-missing SHA256SUMS
+
+tar -xzf flakyfy-<release>-linux-amd64.tar.gz -C /opt && mv /opt/flakyfy-<release>-linux-amd64 /opt/flakyfy
+tar -xzf flakyfy-yt-dlp-shim-<release>.tar.gz -C /opt && mv /opt/flakyfy-yt-dlp-shim-<release> /opt/flakyfy-yt-dlp-shim
+python3 -m venv /opt/flakyfy-yt-dlp-shim/venv
+/opt/flakyfy-yt-dlp-shim/venv/bin/pip install -r /opt/flakyfy-yt-dlp-shim/requirements.txt
+mkdir -p /opt/flakyfy-yt-dlp-shim/bin
+curl -fsSL -o /opt/flakyfy-yt-dlp-shim/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+chmod +x /opt/flakyfy-yt-dlp-shim/bin/yt-dlp && chown -R flakyfy:flakyfy /opt/flakyfy-yt-dlp-shim/bin
+curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip
+unzip -o /tmp/deno.zip -d /usr/local/bin
+
+cp /opt/flakyfy/flakyfy.service /opt/flakyfy-yt-dlp-shim/flakyfy-yt-dlp-shim.service /etc/systemd/system/
+mkdir -p /etc/systemd/system/flakyfy.service.d
+cd /etc/systemd/system/flakyfy.service.d
+t=glibc.malloc.mmap_threshold=131072
+printf '[Service]\nEnvironment=GLIBC_TUNABLES=%s\n' "$t" > memory.conf
+systemctl daemon-reload && systemctl enable --now flakyfy-yt-dlp-shim flakyfy
+```
+
+Then open `http://<server>:5274/admin`. Without Navidrome at the address in the unit, Flakyfy starts anyway and tells every app it cannot reach Navidrome until it can. With slskd, add its address and login to `/etc/flakyfy/flakyfy.env` (`Soulseek__BaseUrl`, `Soulseek__Username`, `Soulseek__Password`); without it, add `Soulseek__Enabled=false`, so Flakyfy does not look for slskd at start.
+
+**Where things are** (the example units' paths; change them in the units):
+
+| Path | What it is |
+| --- | --- |
+| `/opt/flakyfy` | the release folder, replaced by the next release |
+| `/var/lib/flakyfy/settings.json` | what the dashboard saves (`FLAKYFY_SETTINGS_PATH`). Everything else Flakyfy keeps (caches, stores, held files) goes in the same folder. |
+| `/etc/flakyfy/flakyfy.env` | settings of your own, one `Section__Key=value` per line, with the names `docker-compose.yml` passes (for example `Soulseek__BaseUrl=http://127.0.0.1:5030`). An `.env` name in this README, such as `YOUTUBE_DOWNLOAD_FORMAT`, is the variable `docker-compose.yml` maps to one of them. |
+| `/srv/music` | where downloads land (`Library__DownloadPath`); Navidrome scans it, and it is the shim's `DOWNLOAD_ROOT` too |
+| `/opt/flakyfy-yt-dlp-shim`, `/var/lib/flakyfy-yt-dlp-shim`, `/var/cache/flakyfy-yt-dlp-shim` | the shim, its lookup cache, and yt-dlp's player cache |
+
+Beside `/opt/flakyfy-yt-dlp-shim/bin/yt-dlp` the shim keeps an unpacked copy of it (a `yt-dlp-unpacked-<hash>` folder) and runs that, because it starts faster; the `yt-dlp` file stays what it updates. Leave the folder alone: the shim removes old ones itself.
+
+Flakyfy listens on the port `ASPNETCORE_URLS` names in its unit (5274 there, 8080 when it names none).
+
+**Updating:** when a new release is out, the dashboard's update card (About) shows these steps for this server, with its Flakyfy folder and its CPU's file filled in, and all of them as one command to paste as root:
+
+1. Download the new release's Flakyfy file for your CPU, the shim's file and `SHA256SUMS`.
+2. Check them: `sha256sum -c --ignore-missing SHA256SUMS`.
+3. Replace `/opt/flakyfy` with the new Flakyfy folder (the card's command keeps the old one as `/opt/flakyfy.previous`, to go back to), and the shim's `*.py` and `requirements.txt` with the new ones, then run its `pip install -r` again.
+4. Give Flakyfy its memory setting, a small systemd file (`/etc/systemd/system/flakyfy.service.d/memory.conf`), so memory Flakyfy frees goes back to the system:
+
+   ```bash
+   mkdir -p /etc/systemd/system/flakyfy.service.d
+   cd /etc/systemd/system/flakyfy.service.d
+   t=glibc.malloc.mmap_threshold=131072
+   printf '[Service]\nEnvironment=GLIBC_TUNABLES=%s\n' "$t" > memory.conf
+   systemctl daemon-reload
+   ```
+
+5. Restart both services: `systemctl restart flakyfy-yt-dlp-shim flakyfy`.
+
+`/var/lib/flakyfy` stays as it is. Update now and the helper (`scripts/updater`) are for Docker installs, so a native Flakyfy never offers them.
+
+**Not included:** flakyfy-sonic, which reads songs for Sounds alike radio and the transition profiles, links one FFmpeg version and stays Docker-only for now. Run its image beside a native Flakyfy and point `RadioSources__SonicUrl` at it, or turn Sounds alike off (`RadioSources__SoundsAlike=false`).
+
+<details>
+<summary>The example units</summary>
+
+`flakyfy.service`:
+
+```ini
+[Unit]
+Description=Flakyfy music server
+Wants=network-online.target flakyfy-yt-dlp-shim.service
+After=network-online.target flakyfy-yt-dlp-shim.service
+
+[Service]
+Type=simple
+User=flakyfy
+Group=flakyfy
+WorkingDirectory=/opt/flakyfy
+ExecStart=/opt/flakyfy/flakyfy
+Environment=ASPNETCORE_URLS=http://0.0.0.0:5274
+Environment=FLAKYFY_SETTINGS_PATH=/var/lib/flakyfy/settings.json
+StateDirectory=flakyfy
+Environment=Library__DownloadPath=/srv/music
+Environment=Subsonic__Url=http://127.0.0.1:4533
+Environment=YouTube__ShimUrl=http://127.0.0.1:8080
+Environment=GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+EnvironmentFile=-/etc/flakyfy/flakyfy.env
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`flakyfy-yt-dlp-shim.service`:
+
+```ini
+[Unit]
+Description=Flakyfy's yt-dlp shim
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=flakyfy
+Group=flakyfy
+WorkingDirectory=/opt/flakyfy-yt-dlp-shim
+ExecStart=/opt/flakyfy-yt-dlp-shim/venv/bin/gunicorn -b 127.0.0.1:8080 -w 1 --threads 128 --timeout 120 app:app
+Environment=YTDLP_DIST_PATH=/opt/flakyfy-yt-dlp-shim/bin/yt-dlp
+Environment=YTDLP_PATH=/opt/flakyfy-yt-dlp-shim/bin/yt-dlp
+Environment=DOWNLOAD_ROOT=/srv/music
+Environment=XDG_CACHE_HOME=/var/cache/flakyfy-yt-dlp-shim
+CacheDirectory=flakyfy-yt-dlp-shim
+Environment=META_DB_PATH=/var/lib/flakyfy-yt-dlp-shim/meta.db
+StateDirectory=flakyfy-yt-dlp-shim
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+</details>
 
 ## Admin dashboard
 
@@ -320,6 +488,67 @@ Saved passwords, API keys, tokens and webhook addresses never come back out of t
 they read as "(saved, not shown)", and saving that back keeps what is stored. A saved one is
 also never sent to a new server address unless it is typed again with the address.
 
+## Behind a reverse proxy
+
+Flakyfy works out who is really asking on every request and tells Navidrome, so Navidrome's own
+sign-in limit counts each person on their own (and not everyone as Flakyfy), and its log names the
+real address in `remoteAddr=`. Flakyfy's own sign-in limits, the player keys behind Listen first and
+the Lidarr webhook's limit count each person too.
+
+**On Flakyfy:** if a reverse proxy or tunnel runs beside Flakyfy, list it under **Music server**,
+**Reverse proxy**, **Trusted proxies** (the setting `Family:TrustedProxies`, environment
+variable `FAMILY__TRUSTEDPROXIES`). Only a request from a listed proxy may name the person behind
+it, through `X-Forwarded-For`; any other header is ignored. The dashboard names the address to
+add when it sees a proxy that is not listed. Flakyfy itself and anything else on the same machine
+are listed already.
+
+**On Navidrome:** Navidrome ignores forwarded addresses unless you opt in. Set
+`ND_EXTAUTH_TRUSTEDSOURCES` (named `ReverseProxyWhitelist` before) to Flakyfy's own address as a
+single host (`/32`), and make that address one that never changes and that only Flakyfy can use.
+A private network that only Flakyfy and Navidrome join does that, with Flakyfy's Subsonic URL at
+Navidrome's address on it. Flakyfy stays on the default network too, as the starter does. For the
+starter stack, a `docker-compose.override.yml` next to `docker-compose.yml`:
+
+```yaml
+services:
+  octo:
+    networks:
+      default: {}
+      octo-navidrome:
+        ipv4_address: 172.30.0.2
+  navidrome-starter:
+    environment:
+      ND_EXTAUTH_TRUSTEDSOURCES: 172.30.0.2/32
+    networks:
+      octo-navidrome:
+        ipv4_address: 172.30.0.3
+
+networks:
+  octo-navidrome:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+```
+
+Then set `SUBSONIC_URL=http://172.30.0.3:4533` in `.env` (or the Navidrome URL on the Music server
+page, if you set it there), and run `docker compose config` to see that the file reads as you meant
+before `docker compose up -d`. To check it works, make a wrong sign-in from a phone and read
+Navidrome's log (`docker logs navidrome`): the `API: Invalid login` line ends in `remoteAddr=` and
+the phone's address, not Flakyfy's.
+
+- **That setting lets Flakyfy's address sign in as anyone.** Navidrome then trusts a `Remote-User`
+  header from that address. Flakyfy never passes such a header on from a client, and only Flakyfy can
+  reach Navidrome from that address on the private network. Keep `ND_EXTAUTH_USERHEADER` at its
+  default `Remote-User`: set to `X-Nd-Authorization` or `X-Nd-Client-Unique-Id`, which Flakyfy does
+  pass on, anyone could sign in as anyone through Flakyfy.
+- A proxy in front of Navidrome that sets `X-Real-IP` itself overrides what Flakyfy sends.
+- It needs Navidrome and Flakyfy on networks of their own: with `network_mode: host` there is no
+  address to trust that only Flakyfy has, so leave `ND_EXTAUTH_TRUSTEDSOURCES` unset there. Nothing
+  breaks, Navidrome just sees Flakyfy's address as before.
+- The starter `docker-compose.yml` is unchanged: forwarding stays off until you set Navidrome's
+  side.
+
 ## Family
 
 Flakyfy Family gives the people you share your music with accounts and libraries of their own.
@@ -388,19 +617,36 @@ You can use YouTube, an existing Lidarr server or a Mornye server of your own, f
 
 Use **Streams & hearts → Heart download priority** in the admin UI to order Soulseek, YouTube, and Lidarr and independently choose whether each handles song hearts, album hearts, or both. Flakyfy tries eligible sources from top to bottom and stops at the first success. `DOWNLOAD_SOURCE`, `DOWNLOAD_ON_STAR`, and `DOWNLOAD_ALBUM_ON_STAR` remain migration defaults for existing and env-only installations.
 
+A song from YouTube lands as YouTube's own audio, the same for a heart, a play, an import or a family request. `YOUTUBE_DOWNLOAD_FORMAT` (**YouTube format** under **Streams & hearts, Hearts** in the dashboard) picks the file:
+
+| Value | The file | Re-encoded |
+| --- | --- | --- |
+| `Opus` (default) | YouTube's best audio (Opus, about 160 kbps) as `.opus` | No |
+| `M4A` | YouTube's AAC (about 128 kbps) as `.m4a`, for players that cannot play Opus | No |
+| `MP3` | An MP3 encoded from YouTube's audio, which sounds a little worse | Yes |
+
+A video that lacks the asked stream keeps its other one, still as it comes. Tags, the cover and lyrics are written into every format. Soulseek and Lidarr files are never changed, and songs already in your library stay as they are.
+
 **Heart a song, get its album** (`DOWNLOAD_ALBUM_ON_SONG_STAR`, off by default) makes a heart on an outside song also fetch the rest of its album, through the album-heart sources, as a heart on the album would. The song itself comes first, and the album follows once the song is in your library. Songs you already have are skipped. When Lidarr takes the song, it brings the album itself. A family member's album songs are not starred for them; only the song they hearted is.
 
 Lidarr works at album level, so enabling it for song hearts still fetches the song's full album. It is last and disabled by default; configure its URL, API key, root folder, and profiles on the Lidarr page, then enable the heart types you want in the priority list.
 
 To stop downloading altogether, turn off both heart types for every source. On an env-only installation, set `Subsonic__DownloadOnStar=false` and `Subsonic__DownloadAlbumOnStar=false`. A heart on a song Flakyfy found for you then downloads nothing and is not kept, because Navidrome has no such song to favorite.
 
-`RECORD_REQUESTED_BY` (on by default) names the Subsonic user who asked for each download on
-its entry in **Fetched songs** and on the download notification, so on a shared library you can
-tell one person's acquisitions from another's. A track that two people star while it is still
-downloading lists both, because the second star joins the transfer already running rather than
-starting a second one. Acquisitions Flakyfy starts itself are unattributed, as are all entries
-written before this existed. Turning it off stops the username being captured at all rather
-than hiding it afterwards, so nothing downstream holds it; names already written stay.
+`RECORD_REQUESTED_BY` (on by default; **Show who asked** in Settings) names the Subsonic user who
+asked for each download on its entry in **Fetched songs**, on the download notifications and in
+the dashboard's In progress list, so on a shared library you can tell one person's acquisitions
+from another's. A track that two people star while it is still downloading lists both, because
+the second star joins the transfer already running rather than starting a second one.
+Acquisitions Flakyfy starts itself are unattributed, as are all entries written before this
+existed. Turning it off keeps names out of Fetched songs, the download notifications, the In
+progress list, Better quality and the Questions about downloads, entries written while it was on
+included; Fetched songs and Questions say Hidden where a name is held back. Downloads that finish
+while it is off, and the replacements Flakyfy starts after a download while it is off, stay unnamed
+in Fetched songs, Library actions and the trash, even after it is turned on again. Actions a
+person took themselves keep their name in Library actions and the trash. Flakyfy still keeps each
+person's name with what they ask for, so each heart, hold and follow stays theirs, and the server
+log names them.
 
 A heart on a song you already have is a favorite in Navidrome, straight away, and downloads
 nothing. A heart on a song you do not have only downloads it; heart it again once it is in your
@@ -418,23 +664,23 @@ password itself is never held), and a restart drops it.
 
 ### Why is Octo, the project Flakyfy comes from, a refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr)?
 
-The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In April 2026 Tidal hardened their API and broke every TIDAL proxy at once. Rather than patch around it, Flakyfy was rebuilt on two sources that don't depend on a single fragile vendor API: YouTube via yt-dlp, and Soulseek via slskd. The old repo is archived; new development happens here.
+The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In April 2026 Tidal hardened their API and broke every TIDAL proxy at once. Rather than patch around it, Octo was rebuilt on two sources that don't depend on a single fragile vendor API: YouTube via yt-dlp, and Soulseek via slskd. The old repo is archived; development moved to Octo, and Flakyfy carries on from there.
 
 ### How is Flakyfy different from [octo-fiesta](https://github.com/V1ck3s/octo-fiesta)?
 
-Flakyfy's earliest commits descended from [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) (via [bransoned/octo-fiestarr](https://github.com/bransoned/octo-fiestarr)), so the *concept* is the same: a Subsonic proxy that fills in songs you don't own. The implementation has diverged completely:
+Octo's earliest commits descended from [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) (via [bransoned/octo-fiestarr](https://github.com/bransoned/octo-fiestarr)), so the *concept* is the same: a Subsonic proxy that fills in songs you don't own. The implementation has diverged completely:
 
-- **Flakyfy-fiesta's model:** when you play an unowned song, it hits the Qobuz / Deezer / Yandex API with your paid streaming credentials, decrypts the audio, and writes the FLAC to disk permanently. Every play = a downloaded file. Excellent if you have a paid streaming sub and want a unified Subsonic UX over your subscription catalog.
+- **octo-fiesta's model:** when you play an unowned song, it hits the Qobuz / Deezer / Yandex API with your paid streaming credentials, decrypts the audio, and writes the FLAC to disk permanently. Every play = a downloaded file. Excellent if you have a paid streaming sub and want a unified Subsonic UX over your subscription catalog.
 - **Flakyfy's model:** when you play an unowned song, it *streams from YouTube* with zero disk impact. If you decide you want to keep it, you star it and Flakyfy grabs the FLAC from Soulseek peers. Streaming is free, ownership is opt-in.
 
 Different audience. If you pay for streaming and want every play to enrich your library, octo-fiesta is the right tool. If you don't pay for streaming and want discovery + selective FLAC ownership, Flakyfy is the right tool.
 
-Other practical differences in Flakyfy: a real admin UI, multi-peer Soulseek retry, HTTP Range support for iOS clients, Last.fm-driven discovery and radio, an interactive installer.
+Other practical differences in Octo and Flakyfy: a real admin UI, multi-peer Soulseek retry, HTTP Range support for iOS clients, Last.fm-driven discovery and radio, an interactive installer.
 
 
 ### Background
 
-Flakyfy, which Flakyfy is forked from, is a full refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr). That earlier project ran on SquidWTF + Tidal and broke when Tidal hardened their API in April 2026. Flakyfy pivots to **YouTube via yt-dlp** for streaming and **Soulseek via slskd** for downloads, neither of which depends on a single fragile public API.
+Octo, which Flakyfy is forked from, is a full refactor of [octo-radiostarr](https://github.com/winters27/octo-radiostarr). That earlier project ran on SquidWTF + Tidal and broke when Tidal hardened their API in April 2026. Octo pivoted to **YouTube via yt-dlp** for streaming and **Soulseek via slskd** for downloads, neither of which depends on a single fragile public API.
 
 ### Architecture
 
@@ -652,9 +898,9 @@ before they existed.
 
 `LIBRARY_ACTIONS_REVIEW_SWEEP_PER_HOUR` (0, the default, is off) has Review check music that
 was already in the library too, that many songs an hour, and only while nothing is
-downloading. It needs download verification on (`SLSKD_VERIFY_DOWNLOADS`) and an AcoustID key
-(`ACOUSTID_API_KEY`). It asks one person, the library keeper: the first name on the allowlist. A question for someone
-with no Review playlist, or who left the allowlist, goes to the keeper too. Besides the usual questions it asks when AcoustID
+downloading. It needs download verification on (`SLSKD_VERIFY_DOWNLOADS`) and AcoustID usable
+(from January 1, 2027, your connected AcoustID account). It asks one person, the library keeper: the Navidrome admin when they are
+on the allowlist, otherwise the first allowed user. Besides the usual questions it asks when AcoustID
 is sure a song is something else, or when a song runs much longer or shorter than the
 recording it matched; those are questions too, never acted on by themselves. It stops while 50
 of its questions wait for an answer, and a Keep on one sends nothing to AcoustID, since its
@@ -715,7 +961,7 @@ recording, and a live copy kept beside the studio copy under the same title. Wha
 listed in Library health under "Tags that disagree with the audio", with "Use the audio's tags"
 per song and "Fix all sure ones" for songs whose recording the length or a single match decided.
 Fixes are written in place and can be undone. Stray spaces in titles and albums are taken off by
-the check itself when library actions may change files. Needs the AcoustID key; its place is kept
+the check itself when library actions may change files. Needs AcoustID usable; its place is kept
 in `identity-sweep.json` beside the settings, so a restart carries on where it was.
 
 "Check every song against YouTube" (Library actions, Review) compares each song already in the
@@ -762,11 +1008,18 @@ the copies are on purpose and stops Flakyfy asking about them. The library is wa
 and the dashboard can start a walk at once.
 
 `SLSKD_VERIFY_DOWNLOADS` (on by default) fingerprints each finished download with Chromaprint
-and identifies it through AcoustID before it joins the library. Flakyfy's published images bring
-Flakyfy's own AcoustID key, which a blank `ACOUSTID_API_KEY` uses. Your own free key from
-https://acoustid.org/new-application in `ACOUSTID_API_KEY` (or Settings) always takes its place
-and gets a faster lane of its own; an update never changes a key you set.
-`ACOUSTID_API_KEY=off` turns AcoustID off. A file identified as a different recording is
+and identifies it through AcoustID before it joins the library. From January 1, 2027 AcoustID
+answers only for a person's AcoustID account: connect your free account once on the dashboard
+(Soulseek, Verify downloads, AcoustID account, Connect AcoustID), approve Flakyfy on acoustid.org,
+and Flakyfy keeps the key it is given in `/app/config/acoustid-link.json`, readable only by Flakyfy's
+own user. Disconnecting there forgets it; remove it at acoustid.org/my-keys too. A user key from
+acoustid.org/api-key pasted under Paste a user key instead (`ACOUSTID_USER_KEY`) works in its
+place. Until one is connected after that date, AcoustID is off and the Downloads card says so;
+nothing is refused for it. Flakyfy's published images bring Flakyfy's own AcoustID application key,
+which a blank `ACOUSTID_API_KEY` uses; a server built from source without one has AcoustID off
+until an application key is set (the dashboard's Use your own AcoustID application says which
+yours is). An application key of your own in `ACOUSTID_API_KEY` (or Settings) takes its place,
+and `ACOUSTID_API_KEY=off` turns AcoustID off. A file identified as a different recording is
 deleted and its peer and filename are remembered in `/app/config/rejected-peers.json`, so that
 exact file is never downloaded again; entries lapse after 30 days and the Soulseek admin page
 can forget them all at once. `SLSKD_MIN_MATCH_SCORE` (50-99, default 85) is how sure AcoustID
@@ -798,8 +1051,11 @@ checking imported downloads by their sound. Turn it on" while verification is of
 switch that turns it on (an install whose `.env` was written from an older example may still
 say `SLSKD_VERIFY_DOWNLOADS=false`); "AcoustID is off: Flakyfy checks what played against the
 catalog's own clip of each song, and keeps a copy only when it is the very master you played";
-"AcoustID is not answering; hearts wait for it" while a heart holds for it; and "AcoustID
-refused your submission key" once `ACOUSTID_USER_KEY` is refused, until the settings change. The
+"AcoustID is not answering; hearts wait for it" while a heart holds for it; one line about the
+AcoustID account while none is in use ("Connect your AcoustID account before January 1, 2027,
+so Flakyfy keeps checking downloads by their sound", with a Connect button, or "AcoustID is off
+until you connect your AcoustID account" once lookups need one); and "AcoustID does not accept
+the user key you pasted" once a pasted `ACOUSTID_USER_KEY` is refused, until another is pasted. The
 yt-dlp shim's card says "Update the yt-dlp shim so Flakyfy can check YouTube" for a shim too old to
 answer the fresh lookups hearts check what played with, and Lidarr's card says "Waiting for
 Lidarr's indexers" while hearts hold for them, and "Lidarr has no indexer that can search" when
@@ -817,9 +1073,9 @@ Duplicates playlist never suggests one over a genuine lossless copy.
 
 `ACOUSTID_SUBMIT` sends answers back. When someone Keeps a track from Review that AcoustID had
 never heard or was not sure of, Flakyfy submits its fingerprint with the MusicBrainz recording it
-belongs to, so the next lookup of that recording is a confident one. It needs your own
-AcoustID user key in `ACOUSTID_USER_KEY` (from acoustid.org/api-key once signed in) as well as
-the application key, and sends the fingerprint, its length, the recording id and the file
+belongs to, so the next lookup of that recording is a confident one. It needs your connected
+AcoustID account, or a user key pasted in `ACOUSTID_USER_KEY` (from acoustid.org/api-key once
+signed in), and sends the fingerprint, its length, the recording id and the file
 format, never a file name, a path or a username. Nothing is sent in rehearsal mode, for a
 track AcoustID named as something else, for a fingerprint other than the standard 120 seconds
 (`SLSKD_FINGERPRINT_SECONDS`), or when no single MusicBrainz recording fits the track's title,
@@ -994,9 +1250,9 @@ Set `LIDARR_URL` and `LIDARR_API_KEY`, restart Flakyfy, then open the **Lidarr**
 
 The selected Lidarr root and Flakyfy's effective Navidrome library root must expose the same underlying files. Their container paths may differ: Flakyfy translates the imported path relative to the selected Lidarr root. For example, Lidarr `/data/music/Artist/Album/file.flac` can map to Flakyfy `/music/Artist/Album/file.flac` when both mounts point at the same host directory.
 
-A heart downloads the song you heard. When the artist has no music in your Lidarr yet, Flakyfy asks Lidarr for the album you were listening from; otherwise your other sources look for it. A download is kept only when its sound proves it is the recording you heard: AcoustID must be certain, or it must be the very master you played, moment by moment. A file's own tags can rule it out but never prove it. When nothing can be proven yet, Flakyfy keeps the version you heard and keeps looking for a better copy it can prove. A song you heart without playing waits for one play. Hearting a whole album keeps the tracks Flakyfy can prove and holds the rest until you play them, or until you choose Keep these anyway. Flakyfy's published images bring Flakyfy's own AcoustID key, used while yours is blank; your own key in Settings takes its place. Tick On Grab and On Health Restored in Lidarr's webhook.
+A heart downloads the song you heard. When the artist has no music in your Lidarr yet, Flakyfy asks Lidarr for the album you were listening from; otherwise your other sources look for it. A download is kept only when its sound proves it is the recording you heard: AcoustID must be certain, or it must be the very master you played, moment by moment. A file's own tags can rule it out but never prove it. When nothing can be proven yet, Flakyfy keeps the version you heard and keeps looking for a better copy it can prove. A song you heart without playing waits for one play. Hearting a whole album keeps the tracks Flakyfy can prove and holds the rest until you play them, or until you choose Keep these anyway. Flakyfy's published images bring Flakyfy's own AcoustID application key; from January 1, 2027 AcoustID also needs your free AcoustID account, connected once under Soulseek, Verify downloads (a server built from source without Flakyfy's application key needs one of your own). Tick On Grab and On Health Restored in Lidarr's webhook.
 
-Those two webhook events (beside On Release Import, in Lidarr's Settings, Connect, on the webhook pointed at Flakyfy) let a heart waiting for Lidarr's indexers go on the moment they search again; without them Flakyfy still reads Lidarr's health at the import poll pace. Such a heart needs nothing from you: it goes on by itself once the indexers search again. A kept copy waiting for Lidarr's download needs nothing from you either: it plays from where it waits, and joins your library once Lidarr's download for that artist is over. A song held while AcoustID is off and a hearted album's held tracks are listed under In progress on the dashboard's Fetched songs page, with Keep anyway or Keep these anyway for the person they wait for. While Record who asked is off, the dashboard lists those people as Listener 1, Listener 2 and so on, never by name.
+Those two webhook events (beside On Release Import, in Lidarr's Settings, Connect, on the webhook pointed at Flakyfy) let a heart waiting for Lidarr's indexers go on the moment they search again; without them Flakyfy still reads Lidarr's health at the import poll pace. Such a heart needs nothing from you: it goes on by itself once the indexers search again. A kept copy waiting for Lidarr's download needs nothing from you either: it plays from where it waits, and joins your library once Lidarr's download for that artist is over. A song held while AcoustID is off and a hearted album's held tracks are listed under In progress on the dashboard's Fetched songs page, with Keep anyway or Keep these anyway for the person they wait for. While Show who asked is off, the dashboard lists those people as Listener 1, Listener 2 and so on, never by name.
 
 When a download Flakyfy asked Lidarr for leaves Lidarr's queue while its download client lists nothing else, Lidarr gives no proof that it is gone, so Flakyfy keeps following it, and taking every heart back does not settle it either. The dashboard's Lidarr card then lists it ("Flakyfy is still following a Lidarr download it cannot see: Artist - Album") with **Put Lidarr back**: once you have checked the download client, that counts the download gone, ends the follow and gives Lidarr back what Flakyfy changed for that album.
 
@@ -1050,11 +1306,13 @@ Tracks already in your library play locally through Navidrome. Missing external 
 
 Set `WAIT_FOR_LOSSLESS_ON_PLAY=true` if you would rather the first play wait for the lossless file. It is off by default because a Soulseek fetch routinely takes minutes and most clients time out long before that, which looks like the play failing. The setting also changes what searches advertise for external tracks, so it needs a restart, and clients that cached earlier results should re-search after you change it.
 
-`WAIT_FOR_SEARCH_DURATIONS` (on by default) has a search wait for the YouTube lengths of the top rows from outside your library before it answers, so the length shown is the length of the video that plays. `SEARCH_DURATION_WAIT_MS` (1000 by default, up to 10000) caps that wait: rows whose length arrives in time show it, and the others show Deezer's length while Flakyfy finds the YouTube one in the background. Turned off, a search never waits. Either way, apps that look the song up again when it starts playing, and the next search for the same words within 10 minutes, show the YouTube length. Both changes take effect without a restart. `SEARCH_LASTFM_WAIT_MS` (1000 by default, up to 10000, 0 waits however long it takes) is how long a search waits for Last.fm: past it, the songs from outside your library come from Deezer's own search for the words instead, and Last.fm's answer, once it arrives, is used by the next search for the same words.
+`WAIT_FOR_SEARCH_DURATIONS` (on by default) has a search wait for the YouTube lengths of the top rows from outside your library before it answers, and has getSong and the Navidrome API song lookup (an app looking a song up when it starts) wait for the song's next play to be settled, so the length shown is the length of what plays. `SEARCH_DURATION_WAIT_MS` (1000 by default, up to 10000) caps those waits: rows whose length arrives in time show it, and the others show Deezer's length while Flakyfy finds the YouTube one in the background. Turned off, neither a search nor a song lookup waits. Either way, the next answer that lists the song, and the next search for the same words within 10 minutes, show the length of what plays. Both changes take effect without a restart. `SEARCH_LASTFM_WAIT_MS` (1000 by default, up to 10000, 0 waits however long it takes) is how long a search waits for Last.fm: past it, the songs from outside your library come from Deezer's own search for the words instead, and Last.fm's answer, once it arrives, is used by the next search for the same words.
 
 `SEARCH_LIBRARY_ONLY_UP_TO` (12 by default, 0 to 100) is the song count up to which a search looks only in your library. A search that small is taken for an app searching as you type, where asking Last.fm, Deezer and YouTube on every keystroke would be wasted. Some apps ask for few songs on a finished search too, such as the Music Assistant app, which asks for 10 in its search overview, and never show a song from outside your library there; set it below their count (0 searches outside at any count). For Flakyfy's apps it is also how many places of a small page your library keeps for itself. It takes effect without a restart and is under **Music server** in the dashboard.
 
 Set `DOWNLOAD_ON_PLAY=true` to keep a copy of every song played from outside your library, radio included. The copy comes from the first song source in the heart download priority that Flakyfy fetches itself (Soulseek or YouTube, never Lidarr), and playback still starts from YouTube at once. Only the start of a play counts, not a seek. Hearts always go ahead of these downloads, and at most one played song waits its turn: a song played while another is waiting is skipped, and tried again the next time it is played. Each one shows in the app's download list like a heart, and hearting a song that is already downloading this way makes it a heart. `LIDARR_ALBUM_ON_PLAY=true` hands the album of every played song to Lidarr, once per song until Flakyfy restarts; one Lidarr turns down is tried again on the next play. Every hand-off makes Lidarr search all its indexers, so on radio it pulls in an album per song. Both are off by default and have switches under **Streams & hearts, Playing songs you don't own**.
+
+`DOWNLOAD_ON_PLAY_AFTER_SECONDS` (0 by default, which downloads at once) makes Download on play wait until a song has played that many seconds, so a song you skip in the first half minute leaves nothing behind. The wait runs on the player that started the song: starting another song there first drops it, and so does a skip the app reports (a finished scrobble within 30 seconds of the start). An app that reports the song finished later than that starts the download right away, and a song shorter than twice the wait downloads once half of it has played. Buffered bytes never count as listening, since players read ahead. While it is set, songs coming up are fetched ahead as usual but only kept once they have been listened to. It is the **Listen first** field under **Keep what is played** in the dashboard.
 
 Flakyfy sends plays to Last.fm itself: songs from outside your library, which Navidrome has never heard of, and your library songs too (the dashboard's "Also send library plays", on by default). Flakyfy also sends outside plays to ListenBrainz when a token is set. For Last.fm, paste your API key and its shared secret on the dashboard's Last.fm page (or set `LASTFM_API_KEY` and `LASTFM_API_SECRET`); Save checks both with Last.fm. Then press **Connect** next to a listener and allow access on last.fm while signed in as that person. The dashboard notices by itself when that is done, and for someone else you can copy the link and send it to them. Each listener has their own connection. If Navidrome is also linked to the same Last.fm, or an app scrobbles to Last.fm itself, turn that off (or turn off "Also send library plays") or plays count twice.
 
@@ -1125,9 +1383,12 @@ Flakyfy hijacks these endpoints; everything else proxies to Navidrome unchanged:
 | `getTranscodeDecision` | OpenSubsonic: return direct-play for Flakyfy IDs |
 | `getLyricsBySongId`, `getLyrics` | lyrics for outside songs and for library songs Navidrome has none for; chosen or hidden lyrics for every client; word cues with `enhanced=true` |
 | `getLyricsCandidates`, `setLyricsChoice` | the `octoLyrics` extension: every lyrics entry for a song, and pinning one, hiding lyrics, or going back to automatic |
+| `getStreamVersions`, `setStreamVersion` | the `octoStreamVersions` extension: the YouTube videos a song found online can stream from (title, channel, length and kind, the one playing marked with who picked it), and choosing the one it plays for everyone on the server, on every device and in every app, from each play's next start; `video=auto` goes back to Flakyfy's own pick. A play already under way keeps its video to its end. A family's Listener and Kid accounts cannot choose (error 50); while the chooser's own heart or request of the song is being added to their library, its version waits until that finishes |
+| `getStreamVersionChanges` | the `octoStreamVersionChanges` extension: the songs found online whose chosen version changed after a cursor (`epoch`, `since`), with every id each has, so an app drops its saved copies of them; `complete: false` means drop every saved song found online |
 | `getLibraryActions`, `libraryAction`, `getLibraryTrash` | the `octoLibraryActions` extension: what the caller may do to library files, removing one song the way the Delete playlist does, putting it back, and the tag, album and cover fixes of Library health |
-| `getAcquisitions`, `getAcquisition`, `clearAcquisitions` | the `octoAcquisitions` extension: the caller's downloads; version 2 adds each one's log and clearing finished ones; version 4 adds `keepAnyway: true` on a row the caller may keep anyway (a song held while AcoustID is off, or a hearted album's held tracks; only for someone waiting in its hold, and dropped once they asked), and `heldTracks` (how many tracks a hearted album's row holds: the button reads Keep these anyway at 2 or more, else Keep anyway); each is left out otherwise |
+| `getAcquisitions`, `getAcquisition`, `clearAcquisitions` | the `octoAcquisitions` extension: the caller's downloads; version 2 adds each one's log and clearing finished ones; version 4 adds `keepAnyway: true` on a row the caller may keep anyway (a song held while AcoustID is off, or a hearted album's held tracks; only for someone waiting in its hold, and dropped once they asked), and `heldTracks` (how many tracks a hearted album's row holds: the button reads Keep these anyway at 2 or more, else Keep anyway); each is left out otherwise; version 5: a done row carries `libraryId` whenever Navidrome showed its file while Flakyfy watched for it after the import (looked for by the file's own artist and title, then the request's), and null otherwise, so an app keeps its own match for that; version 6: a row carries `removable: true` while the caller has a heart on it that can be taken back (a song's or a hearted album's row that still waits; never a replacement, a picked copy, a play, a request or a finished row), left out otherwise |
 | `keepAcquisitionAnyway` | `octoAcquisitions` 4, by the row's `key`: keeps a held row for the caller (a song keeps the version they heard, a hearted album lands its held tracks, each marked "kept by you, version not proven", and a copy proven later still replaces it). It acts for the caller alone: a hearted album's held tracks land in the caller's library, and stay held for the others who hearted it. It answers a plain `ok` only once the keep is saved, so a restart in the middle still finishes it. An admin may add `user` to keep for someone. Errors: 10 for a missing `key`, and "Name the person whose copy to keep" for an admin who named nobody on a row others wait in; 50 "Only someone who hearted this can keep it" for someone the row is not theirs; 70 "Nothing is waiting to be kept" when nothing waits for the caller (or, for the admin, nothing waits at all) |
+| `removeAcquisition` | `octoAcquisitions` 6, by the row's `key`: takes the caller's own heart on a row that still waits back, as un-hearting it does (a song's held copy and its file go, a hearted album's held tracks are deleted, songs already in the library stay), for the caller alone: another person who hearted it keeps theirs and the row stays for them. Errors: 10 for a missing `key`; 50 "Sign in with a username to remove a download"; 70 "Nothing to remove" when no heart of the caller's on the row can be taken back or the row is not theirs |
 | `findSongs`, `getFoundSongs`, `pickFoundSong` | `octoAcquisitions` 2: a song's search run again on the caller's download sources, every copy found, and fetching the one picked; version 3 adds `anyway` to `pickFoundSong`, so a pick asked about first can replace the library song anyway |
 | `getImports`, `getImport`, `importAction` | the `octoImports` extension: the caller's imported lists with what the library has of each, and the trickle |
 | `getTopSongs` | the standard top songs of an artist (by name, or by id as Navidrome's `topSongsByArtistId`), for every app: ranked as `getArtistTopSongs` ranks them, songs you have as your library's own and the rest as outside songs (only yours while search discovery is off); Navidrome's answer when Flakyfy has none |
@@ -1135,7 +1396,7 @@ Flakyfy hijacks these endpoints; everything else proxies to Navidrome unchanged:
 | `setChartCountry`, `pinChartCountry` | `octoTopSongs` 3: the caller's own chart country (`country`, or `auto` to follow the server's), and pinning (`pinned=true` or `1`) or unpinning (`pinned=false` or `0`) one more `country`, at most 3; error 10 for a country Apple does not have, error 0 while two other countries are already loading for the caller, which frees as they finish; each answers like `getCharts`, which then says the caller's `setting`, `pinned`, the `serverCountry`, Apple's `countries` and `maxPinned` |
 | `getPlace` | the `octoPlaces` extension, for the apps' Live radio near you: a postal code (`code` and `country`, any case or spacing, `UK` for `GB`; a full UK, Canadian or Dutch code finds the part GeoNames keeps, and a ZIP+4 its five digits), a city (`name`, optional `state` by name or code, and `country`; of the towns with that name, and that state when one is sent, the one with the most postal codes, at the postal code nearest its others) or a coordinate (`latitude` and `longitude` in decimal degrees: the nearest place within 30 km), in that order when several are sent, answered as `place` with `code`, `name`, `state` (when known), `country`, `latitude` and `longitude` (2 decimals). Error 70 for a place Flakyfy does not know, error 10 for missing parameters or coordinates that are not decimal degrees. Answered from GeoNames' postal codes, built into the image; nothing is sent anywhere |
 | `/api/artist/{id}`, `/api/album?artist_id=` | Navidrome's own API, for clients that use it (Feishin): an outside artist's page and its albums |
-| `getOpenSubsonicExtensions` | Navidrome's list plus `octoAcquisitions` 1 to 4, `octoLyrics` (while lyrics lookups are on), `octoLibraryActions` (while library actions are on), `octoTopSongs` 1 to 3 (while search discovery is on), `octoImports`, `octoRadioSources` (while radio can answer: radio songs carry `octoSuggestedBy`), `octoPlaces` (while the place data can be read, so an app without it keeps to its own lookup) and `songLyrics` 1 and 2 |
+| `getOpenSubsonicExtensions` | Navidrome's list plus `octoAcquisitions` 1 to 6, `octoLyrics` (while lyrics lookups are on), `octoLibraryActions` (while library actions are on), `octoTopSongs` 1 to 3 (while search discovery is on), `octoImports`, `octoRadioSources` (while radio can answer: radio songs carry `octoSuggestedBy`), `octoPlaces` (while the place data can be read, so an app without it keeps to its own lookup), `octoStreamVersions` (for every account but a family's Listener and Kid accounts), `octoStreamVersionChanges` and `songLyrics` 1 and 2 |
 
 ### Soulseek download details
 
@@ -1157,7 +1418,7 @@ Each Soulseek download lands in a hidden folder of its own (`.octo-incoming/slsk
 
 Starring an album searches the album once and takes one person's folder of it in a single batch, matched to the tracklist by title, length and track number. Songs that folder lacks, or whose file fails a check, are searched one by one, side by side (`SLSKD_ALBUM_FOLDERS`, on by default).
 
-When slskd is up but not logged in to the Soulseek network (Soulseek's server has maintenance now and then), the dashboard shows it as a warning, and hearts wait up to `SLSKD_OUTAGE_HOLD_HOURS` (default 6) for it before using the next source, so a maintenance window does not turn everything you heart into YouTube MP3s. Waiting hearts survive a restart.
+When slskd is up but not logged in to the Soulseek network (Soulseek's server has maintenance now and then), the dashboard shows it as a warning, and hearts wait up to `SLSKD_OUTAGE_HOLD_HOURS` (default 6) for it before using the next source, so a maintenance window does not turn everything you heart into YouTube copies. Waiting hearts survive a restart.
 
 The dashboard's **Better quality** page lists every song in your library that is not lossless, including the ones Flakyfy got from YouTube, and finds a higher quality copy of the ones you pick, several at a time. Flakyfy's apps offer the same as **Find higher quality** on a song or an album. Both go through the Better quality library action, so they need library actions on, the Better quality action on, you on the allowed list, and rehearsal mode off.
 
@@ -1203,7 +1464,7 @@ Yes. Every download is matched against the fingerprint service, the music databa
 The next source in your heart order is tried. If every one fails and notifications are set up, you get a **Download failed** message; your music app itself hears nothing, because the heart was answered straight away. The heart may clear on the app's next sync, since Navidrome never stored a favorite for a song it doesn't have. Try again later or grab the file by hand.
 
 **Can it run without Soulseek?**
-Yes. Enable YouTube for MP3 downloads, Lidarr for album-level heart acquisition, or disable every song-heart source to keep discovery without automatic acquisition.
+Yes. Enable YouTube for lossy downloads (Opus by default, see `YOUTUBE_DOWNLOAD_FORMAT`), Lidarr for album-level heart acquisition, or disable every song-heart source to keep discovery without automatic acquisition.
 
 **Can it run without Last.fm?**
 Yes. Existing snapshots are served first; Starter and pinned stations can fall back to accessible local seeds/genres, but fresh external discovery is degraded. The Last.fm pane reports that state explicitly.
@@ -1291,6 +1552,11 @@ If you use **Update now**, run `sudo scripts/updater/install-updater.sh` afterwa
 
 Only the names you set yourself change: `OCTO_*` settings are now `FLAKYFY_*`, and the images are `ghcr.io/dedeham/flakyfy`, `-yt-dlp-shim` and `-sonic`. The script handles them. Names the apps use to talk to the server, such as `X-Octo-Admin` and `octoLists`, stay Octo's for good.
 
+Flakyfy ships [Inter](https://github.com/rsms/inter) 4.1 under the SIL Open Font License: the
+dashboard and Family pages load it from Flakyfy itself (`octo/wwwroot/fonts/`, license in
+`octo/wwwroot/fonts/OFL.txt`), and list covers are drawn with it (`licenses/Inter-OFL.txt` in
+the image).
+
 ## Acknowledgments
 
 - [**Navidrome**](https://www.navidrome.org/): the music server Flakyfy proxies.
@@ -1301,4 +1567,4 @@ Only the names you set yourself change: `OCTO_*` settings are now `FLAKYFY_*`, a
 - [**Last.fm**](https://www.last.fm/api): similar-tracks API.
 - [**winters27/octo**](https://github.com/winters27/octo): Octo, the project Flakyfy was forked from. Flakyfy started from Octo release 2026.10.15, is renamed and has its own logo, and now goes its own way.
 - [**V1ck3s/octo-fiesta**](https://github.com/V1ck3s/octo-fiesta): the upstream root of this lineage. The Qobuz/Deezer/Yandex Subsonic-proxy concept that Flakyfy eventually rebuilt around YouTube + Soulseek started here.
-- [**bransoned/octo-fiestarr**](https://github.com/bransoned/octo-fiestarr): the intermediate fork of octo-fiesta whose codebase Flakyfy's earliest commits descended from.
+- [**bransoned/octo-fiestarr**](https://github.com/bransoned/octo-fiestarr): the intermediate fork of octo-fiesta whose codebase Octo's earliest commits descended from.

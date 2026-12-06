@@ -1,0 +1,44 @@
+# Flakyfy without Docker, as a systemd service. An example: copy it to /etc/systemd/system/,
+# change what differs on your machine, then: systemctl daemon-reload && systemctl enable --now flakyfy
+#
+# It expects the release folder at /opt/flakyfy (the flakyfy binary with wwwroot/, Assets/ and data/
+# beside it), a user "flakyfy" that may read and write the music folder, the yt-dlp shim on
+# 127.0.0.1:8080 (flakyfy-yt-dlp-shim.service) and Navidrome on 127.0.0.1:4533. Every setting
+# docker-compose.yml passes can go in /etc/flakyfy/flakyfy.env the same way (Section__Key=value):
+# slskd's Soulseek__BaseUrl, Soulseek__Username and Soulseek__Password, or Soulseek__Enabled=false
+# without slskd.
+
+[Unit]
+Description=Flakyfy music server
+Wants=network-online.target flakyfy-yt-dlp-shim.service
+After=network-online.target flakyfy-yt-dlp-shim.service
+
+[Service]
+Type=simple
+User=flakyfy
+Group=flakyfy
+WorkingDirectory=/opt/flakyfy
+ExecStart=/opt/flakyfy/flakyfy
+# The address and port Flakyfy listens on (the dashboard and the Subsonic API).
+Environment=ASPNETCORE_URLS=http://0.0.0.0:5274
+# settings.json, and everything else Flakyfy keeps (caches, stores, holds), go in this folder.
+Environment=FLAKYFY_SETTINGS_PATH=/var/lib/flakyfy/settings.json
+StateDirectory=flakyfy
+# Where downloads land: the folder Navidrome scans.
+Environment=Library__DownloadPath=/srv/music
+Environment=Subsonic__Url=http://127.0.0.1:4533
+Environment=YouTube__ShimUrl=http://127.0.0.1:8080
+# glibc's large-allocation threshold stays at its 128 KiB default instead of climbing after the
+# first large free, so memory Flakyfy frees (covers, cover cuts) goes back to the system at once.
+Environment=GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+EnvironmentFile=-/etc/flakyfy/flakyfy.env
+# always: Restart on the dashboard, and a setting that needs a restart, end Flakyfy cleanly and
+# count on being started again. systemctl stop still stops it.
+Restart=always
+RestartSec=5
+# 78: this system lacks something only you can install (its log line says what, such as
+# ca-certificates), so starting again would fail the same way.
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target

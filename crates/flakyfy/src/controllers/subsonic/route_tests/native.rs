@@ -582,9 +582,9 @@ fn native_album_objects_keep_their_wire_shape() {
         release_types: vec!["EP".into()],
         ..Default::default()
     };
-    let text = flakyfy_core::json::to_string(&crate::controllers::subsonic::native::native_album_object(
-        &album, 3,
-    ));
+    let text = flakyfy_core::json::to_string(
+        &crate::controllers::subsonic::native::native_album_object_with(&album, 3, 150),
+    );
     assert_eq!(
         text,
         r#"{"id":"al","libraryId":3,"name":"T","albumArtist":"A","albumArtistId":"al-ar","maxYear":0,"minYear":0,"compilation":false,"missing":false,"songCount":2,"duration":150,"size":0,"playCount":0,"createdAt":"2020-01-01T00:00:00Z","updatedAt":"2020-01-01T00:00:00Z","tags":{"releasetype":["ep"]}}"#
@@ -679,6 +679,12 @@ async fn opening_help_natively_and_hearting_yesterday_reads_the_help_context() {
             subsonic: SubsonicSettings {
                 url: Some(server.uri()),
                 auto_detect_download_path: false,
+                ..Default::default()
+            },
+            // An application key, so AcoustID can be used here: a heart judged by its recording
+            // alone waits while it cannot.
+            soulseek: flakyfy_core::settings::SoulseekSettings {
+                acoust_id_api_key: "test-key".into(),
                 ..Default::default()
             },
             ..Default::default()

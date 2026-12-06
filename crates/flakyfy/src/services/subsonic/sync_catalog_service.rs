@@ -178,6 +178,17 @@ struct WalkMemo {
     at_utc: DateTime<Utc>,
 }
 
+/// The songs found online in the playlists a user can see (held playlists' streamed entries and
+/// family playlists' outside entries), each under the id its playlist lists, and what they are
+/// told apart by. A separate list: never matched against the library's titles and never cut by
+/// the cap.
+#[derive(Debug, Clone, Default)]
+pub struct HeldCatalog {
+    pub songs: Vec<Song>,
+    /// A hash of the ids; empty with no songs.
+    pub fingerprint: String,
+}
+
 /// A build in flight: its fingerprint and the shared build. `done` says whether the build has
 /// finished, set by the build itself (a `Shared` future only knows it has finished once someone
 /// polled it).
@@ -423,12 +434,28 @@ impl SyncCatalogService {
         local_total: i32,
         catalog: Arc<SyncCatalog>,
     ) {
+        let now = self.clock.now();
         let memo = WalkMemo {
             local_total,
             catalog,
-            at_utc: self.clock.now(),
+            at_utc: now,
         };
-        self.walks.lock().insert(walk_key(username, kind), memo);
+        // Walks that went stale go first, so the memos never outnumber the walks in progress.
+        let mut walks = self.walks.lock();
+        walks.retain(|_, kept| fresh(kept, now));
+        walks.insert(walk_key(username, kind), memo);
+    }
+
+    /// How many builds are running (tests).
+    #[cfg(test)]
+    pub(crate) fn builds_len(&self) -> usize {
+        self.builds.lock().len()
+    }
+
+    /// How many walk memos are kept (tests).
+    #[cfg(test)]
+    pub(crate) fn walks_len(&self) -> usize {
+        self.walks.lock().len()
     }
 
     pub fn slice(
@@ -475,32 +502,70 @@ impl SyncCatalogService {
         stations: &[LastFmRadioStation],
         authenticated_parameters: &IndexMap<String, String>,
     ) {
-        // The build runs on its own task; dropping the answer does not stop it.
-        drop(self.get(username, stations, authenticated_parameters));
+        self.warm_with(
+            username,
+            stations,
+            &HeldCatalog::default(),
+            authenticated_parameters,
+        );
     }
 
-    /// The user's catalog for these stations: the cached one while the stations are unchanged and
-    /// it is younger than [`CATALOG_TTL`], else a build. One build per user at a time, shared by
-    /// every caller, and never canceled by the request that started it, because the next page of
-    /// the same walk is about to want it.
-    ///
-    /// The decision and the start of a build happen before this returns; only waiting for the
-    /// catalog is left to the returned future.
+    /// [`Self::warm`] with the songs found online in the playlists the user sees.
+    pub fn warm_with(
+        self: &Arc<Self>,
+        username: &str,
+        stations: &[LastFmRadioStation],
+        held: &HeldCatalog,
+        authenticated_parameters: &IndexMap<String, String>,
+    ) {
+        // The build runs on its own task; dropping the answer does not stop it.
+        drop(self.get_with(username, stations, held, authenticated_parameters));
+    }
+
+    /// The user's catalog for these stations, with no playlist songs.
     pub fn get(
         self: &Arc<Self>,
         username: &str,
         stations: &[LastFmRadioStation],
         authenticated_parameters: &IndexMap<String, String>,
     ) -> BoxFuture<'static, Arc<SyncCatalog>> {
-        if username.is_empty() || stations.is_empty() {
+        self.get_with(
+            username,
+            stations,
+            &HeldCatalog::default(),
+            authenticated_parameters,
+        )
+    }
+
+    /// The user's catalog for these stations and playlist songs: the cached one while both are
+    /// unchanged and it is younger than [`CATALOG_TTL`], else a build. One build per user at a
+    /// time, shared by every caller, and never canceled by the request that started it, because
+    /// the next page of the same walk is about to want it. A user with playlist songs and no
+    /// stations still gets a catalog.
+    ///
+    /// The decision and the start of a build happen before this returns; only waiting for the
+    /// catalog is left to the returned future.
+    pub fn get_with(
+        self: &Arc<Self>,
+        username: &str,
+        stations: &[LastFmRadioStation],
+        held: &HeldCatalog,
+        authenticated_parameters: &IndexMap<String, String>,
+    ) -> BoxFuture<'static, Arc<SyncCatalog>> {
+        if username.is_empty() || (stations.is_empty() && held.songs.is_empty()) {
             return futures::future::ready(SyncCatalog::empty()).boxed();
         }
         let settings = self.settings.current();
-        let fingerprint = Self::fingerprint(
+        let stations_fingerprint = Self::fingerprint(
             stations,
             &settings.subsonic,
             settings.soulseek.skip_covers_and_instrumentals,
         );
+        let fingerprint = if held.fingerprint.is_empty() {
+            stations_fingerprint
+        } else {
+            format!("{stations_fingerprint}#held:{}", held.fingerprint)
+        };
         let key = ordinal_ignore_case_key(username);
         let cached = self.catalogs.lock().get(&key).cloned();
         if let Some(cached) = cached
@@ -521,6 +586,7 @@ impl SyncCatalogService {
         let running = self.start_build(
             username,
             stations.to_vec(),
+            held.songs.clone(),
             authenticated_parameters.clone(),
             fingerprint,
         );
@@ -532,6 +598,7 @@ impl SyncCatalogService {
         self: &Arc<Self>,
         username: &str,
         stations: Vec<LastFmRadioStation>,
+        held: Vec<Song>,
         auth: IndexMap<String, String>,
         fingerprint: String,
     ) -> RunningBuild {
@@ -545,13 +612,13 @@ impl SyncCatalogService {
             let key = ordinal_ignore_case_key(&user);
             let previous = service.catalogs.lock().get(&key).cloned();
             let outcome =
-                AssertUnwindSafe(service.build(&user, &stations, &auth, &build_fingerprint, previous))
+                AssertUnwindSafe(service.build(&user, &stations, &held, &auth, &build_fingerprint, previous))
                     .catch_unwind()
                     .await;
             let catalog = match outcome {
                 Ok(built) => {
                     let built = Arc::new(built);
-                    service.catalogs.lock().insert(key, built.clone());
+                    service.catalogs.lock().insert(key.clone(), built.clone());
                     info!(
                         "Sync catalog for {user}: {} songs, {} albums, {} artists from {} stations",
                         built.songs.len(),
@@ -572,6 +639,15 @@ impl SyncCatalogService {
                 }
             };
             finished.store(true, Ordering::Release);
+            // A finished build leaves the running builds; callers holding it keep their answer.
+            let mut builds = service.builds.lock();
+            if builds
+                .get(&key)
+                .is_some_and(|running| Arc::ptr_eq(&running.done, &finished))
+            {
+                builds.remove(&key);
+            }
+            drop(builds);
             catalog
         });
         // Only a runtime shutting down drops the build's task; the waiters then get nothing.
@@ -643,6 +719,7 @@ impl SyncCatalogService {
         &self,
         username: &str,
         stations: &[LastFmRadioStation],
+        held: &[Song],
         auth: &IndexMap<String, String>,
         fingerprint: &str,
         previous: Option<Arc<SyncCatalog>>,
@@ -651,7 +728,7 @@ impl SyncCatalogService {
         let settings = current.subsonic.clone();
         let skip_covers_and_instrumentals = current.soulseek.skip_covers_and_instrumentals;
         let tracks = Self::interleave(stations, settings.effective_sync_catalog_max_songs());
-        if tracks.is_empty() {
+        if tracks.is_empty() && held.is_empty() {
             return SyncCatalog::new(
                 Vec::new(),
                 Vec::new(),
@@ -704,7 +781,13 @@ impl SyncCatalogService {
                 }
                 None => self
                     .metadata
-                    .search_songs_by_artist_title(&track.artist, &track.title, 1, track.duration)
+                    .search_songs_by_artist_title(
+                        &track.artist,
+                        &track.title,
+                        1,
+                        track.duration,
+                        track.catalog_seconds.zip(track.catalog_from),
+                    )
                     .await
                     .into_iter()
                     .next(),
@@ -747,8 +830,8 @@ impl SyncCatalogService {
             if hit.year.is_none() {
                 hit.year = track.year;
             }
-            if hit.duration.is_none() {
-                hit.duration = track.duration;
+            if hit.catalog_seconds.is_none() {
+                hit.catalog_seconds = track.catalog_seconds;
             }
 
             match owned.artist_id.as_deref() {
@@ -785,6 +868,34 @@ impl SyncCatalogService {
             }
 
             songs.push(hit);
+        }
+
+        // The songs found online in the playlists this user sees, under the ids the playlists
+        // list them by: never matched against the library's titles and never cut by the cap.
+        for song in held {
+            if song.id.is_empty() || !seen_ids.insert(song.id.clone()) {
+                continue;
+            }
+            let mut song = song.clone();
+            if is_blank(&song.album) {
+                song.album = song.title.clone();
+            }
+            if song.artist_id.as_deref().is_none_or(str::is_empty) {
+                song.artist_id = Some(self.registry.register(SoulseekRouting {
+                    kind: RoutingKind::Artist,
+                    artist: Some(song.artist.clone()),
+                    ..Default::default()
+                }));
+            }
+            if song.album_id.as_deref().is_none_or(str::is_empty) {
+                song.album_id = Some(self.registry.register(SoulseekRouting {
+                    kind: RoutingKind::Album,
+                    artist: Some(song.artist.clone()),
+                    album: Some(song.album.clone()),
+                    ..Default::default()
+                }));
+            }
+            songs.push(song);
         }
 
         let albums: Vec<Album> = group_by_id(

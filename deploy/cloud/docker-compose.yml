@@ -1,0 +1,161 @@
+# Flakyfy on one cloud server, for a one-click deploy (Hostinger's Docker Manager, Elestio, or
+# any host that runs a compose file). The same images as the root docker-compose.yml, with
+# the starter Navidrome always on and one shared music volume instead of folders on the host.
+#
+# Two passwords are required, and the deploy stops with a message if either is missing:
+#   NAVIDROME_ADMIN_PASSWORD  the "admin" login for Navidrome, the dashboard and your apps
+#   SLSKD_PASSWORD            the login Flakyfy uses for slskd (its web page is never published)
+# Optional: LASTFM_API_KEY (needs Last.fm Pro; Last.fm radio, scrobbling, better ranked search), SLSKD_SOULSEEK_USERNAME and
+# SLSKD_SOULSEEK_PASSWORD (a free Soulseek account, for downloads), TZ.
+#
+# Published ports: 5274 (Flakyfy, for your apps and the dashboard), 4533 (Navidrome's own pages)
+# and 50300 (Soulseek peers). Flakyfy serves plain HTTP: put HTTPS in front of 5274 before signing
+# in to the dashboard over the internet.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  # Flakyfy itself. Its image tag is this release's number (bumped with the VERSION file; CI
+  # checks it). Every other setting has a dashboard control and a sensible default.
+  flakyfy:
+    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "5274:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TZ: ${TZ:-}
+      # The Navidrome below, signed in as its admin for rescans and the dashboard sign-in.
+      Subsonic__Url: http://navidrome:4533
+      Subsonic__AdminUsername: admin
+      Subsonic__AdminPassword: ${NAVIDROME_ADMIN_PASSWORD:?Set NAVIDROME_ADMIN_PASSWORD to a password of your own for the Navidrome admin}
+      Library__DownloadPath: /music
+      YouTube__ShimUrl: http://yt-dlp-shim:8080
+      RadioSources__SonicUrl: http://flakyfy-sonic:8080
+      Soulseek__BaseUrl: http://slskd:5030
+      Soulseek__Username: slskd
+      Soulseek__Password: ${SLSKD_PASSWORD:?Set SLSKD_PASSWORD to a password of your own for slskd}
+      # Sharing your library on Soulseek starts off on a rented server; the dashboard's Share
+      # my library switch turns it on.
+      Soulseek__ShareLibrary: ${SLSKD_SHARE_LIBRARY:-false}
+      LastFm__ApiKey: ${LASTFM_API_KEY:-}
+      LastFm__ApiSecret: ${LASTFM_API_SECRET:-}
+      # No update helper runs here: the dashboard says when a release is out, and redeploying
+      # this file at the new release's tag updates.
+      Updates__Check: "true"
+      Admin__SignIn: required
+    volumes:
+      - music:/music
+      - flakyfy-config:/app/config
+    depends_on:
+      - navidrome
+      - yt-dlp-shim
+      - slskd
+
+  # yt-dlp behind a small HTTP service: songs found online play through it. Internal only.
+  yt-dlp-shim:
+    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      YTDLP_PLAYER_CLIENT: visionos
+      DOWNLOAD_ROOT: /music
+      # yt-dlp runs from a volume, so its self-update outlives a redeploy.
+      YTDLP_PATH: /opt/ytdlp/yt-dlp
+      META_DB_PATH: /var/lib/ytshim/meta.db
+    expose:
+      - "8080"
+    volumes:
+      - ytdlp-cache:/root/.cache/yt-dlp
+      - ytshim-cache:/var/lib/ytshim
+      - ytdlp-bin:/opt/ytdlp
+      - music:/music
+
+  # Reads each song once, read-only, for the apps' blends and Sounds alike radio. Internal only.
+  flakyfy-sonic:
+    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.11.18}
+    restart: unless-stopped
+    logging: *logging
+    init: true
+    expose:
+      - "8080"
+    environment:
+      MUSIC_ROOT: /music
+      ANALYSE_CONCURRENCY: "1"
+      SONIC_ENABLED: "true"
+    cpus: 1
+    mem_limit: 2g
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - music:/music:ro
+
+  # Soulseek client. Only the peer port is published; its web page (5030) stays inside this
+  # network, where Flakyfy signs in to it.
+  slskd:
+    image: slskd/slskd:latest
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "50300:50300"
+    environment:
+      # Lets Flakyfy change slskd's settings through its API (the Share my library switch).
+      SLSKD_REMOTE_CONFIGURATION: "true"
+      # Finished downloads land in the shared music volume, where Flakyfy files them.
+      SLSKD_DOWNLOADS_DIR: /music
+      SLSKD_SLSK_USERNAME: ${SLSKD_SOULSEEK_USERNAME:-}
+      SLSKD_SLSK_PASSWORD: ${SLSKD_SOULSEEK_PASSWORD:-}
+      SLSKD_USERNAME: slskd
+      SLSKD_PASSWORD: ${SLSKD_PASSWORD:?Set SLSKD_PASSWORD to a password of your own for slskd}
+      # Flakyfy's working files are never shared.
+      SLSKD_SHARE_FILTER: '[\\/]\.octo-;\.octo-tmp$$;\.part$$;\.tmp$$'
+      # Uploads at once and their total speed in KiB/s, so sharing never crowds out streaming.
+      SLSKD_UPLOAD_SLOTS: "4"
+      SLSKD_UPLOAD_SPEED_LIMIT: "2048"
+    volumes:
+      - slskd-state:/app
+      - music:/music
+      # The same library again, read-only, for sharing.
+      - music:/share:ro
+
+  # The music server Flakyfy sits in front of. Its first start creates the user "admin" with
+  # NAVIDROME_ADMIN_PASSWORD; add the people who listen on its own pages at port 4533.
+  navidrome:
+    image: deluan/navidrome:latest
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "4533:4533"
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_LOGLEVEL: info
+      # Navidrome answers an error when its song list sorted by id is read past
+      # 50,000 songs, and Flakyfy reads that list to check the library. This raises
+      # that limit (Navidrome's own setting for it), so a library of 51,000
+      # songs or more reads whole.
+      ND_DEVOFFSETOPTIMIZE: "1073741824"
+      ND_DEVAUTOCREATEADMINPASSWORD: ${NAVIDROME_ADMIN_PASSWORD:?Set NAVIDROME_ADMIN_PASSWORD to a password of your own for the Navidrome admin}
+    volumes:
+      - music:/music
+      - navidrome-data:/data
+
+# Everything Flakyfy keeps: the music, its settings, slskd's and Navidrome's state, and caches.
+volumes:
+  music:
+  flakyfy-config:
+  slskd-state:
+  navidrome-data:
+  ytdlp-cache:
+  ytshim-cache:
+  ytdlp-bin:

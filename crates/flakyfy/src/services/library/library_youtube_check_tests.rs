@@ -21,6 +21,8 @@ struct FakeChecker {
     asked: Mutex<Vec<String>>,
     hang: AtomicBool,
     shim_down: AtomicBool,
+    /// The ISRC each song it was asked about carried.
+    isrcs: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeChecker {
@@ -30,6 +32,7 @@ impl FakeChecker {
             asked: Mutex::new(Vec::new()),
             hang: AtomicBool::new(false),
             shim_down: AtomicBool::new(false),
+            isrcs: Mutex::new(Vec::new()),
         })
     }
 
@@ -47,7 +50,8 @@ impl FakeChecker {
 
 #[async_trait]
 impl YoutubeChecker for FakeChecker {
-    async fn check(&self, path: &Path, _: &Song) -> Compared {
+    async fn check(&self, path: &Path, song: &Song) -> Compared {
+        self.isrcs.lock().push(song.isrc.clone());
         self.asked
             .lock()
             .push(path.file_name().unwrap().to_string_lossy().into_owned());
@@ -1186,6 +1190,7 @@ fn request() -> PreviewRequest<'static> {
         title: "Teardrop",
         seconds: Some(40),
         video_id: None,
+        marked: &[],
         background: false,
     }
 }
@@ -1261,6 +1266,7 @@ async fn an_unreachable_shim_is_unavailable_not_no_copy() {
         fingerprinter: Arc::new(AudioFingerprinter::new()),
         youtube: Arc::new(YouTubeResolver::with_base_url(Some(&closed))),
         settings: settings_of(60),
+        takes: None,
     };
     let check = Check::new();
     let path = check.tagged("a.flac");
@@ -1297,6 +1303,7 @@ async fn the_check_asks_youtube_music_in_the_background_lane() {
         fingerprinter: Arc::new(AudioFingerprinter::new()),
         youtube: Arc::new(YouTubeResolver::with_base_url(Some(&shim.uri()))),
         settings: settings_of(60),
+        takes: None,
     };
     let check = Check::new();
     let file = check.tagged("a.flac");
@@ -1477,6 +1484,130 @@ async fn a_rule_that_asks_raises_a_question_for_the_next_song_of_its_kind() {
     assert_eq!(worker.store().read(|s| s.asked), 1);
 }
 
+/// The library check and the review sweep leave out the videos a take marks for the file's
+/// ISRC (any spelling); a file with no ISRC, or no take store, leaves out nothing.
+#[test]
+fn the_library_checks_leave_out_the_videos_a_take_marks_for_the_files_isrc() {
+    use flakyfy_core::soulseek::{RoutingKind, SoulseekRouting};
+
+    use crate::services::library::FingerprintSweepVerifier;
+    use crate::services::soulseek::ExternalIdRegistry;
+
+    let registry = Arc::new(ExternalIdRegistry::in_memory());
+    let id = registry.register(SoulseekRouting {
+        kind: RoutingKind::Song,
+        artist: Some("Massive Attack".into()),
+        title: Some("Teardrop".into()),
+        isrc: Some("GBAAA9800001".into()),
+        ..Default::default()
+    });
+    assert!(registry.mark_take(&id, "markedtake1", &["rec-teardrop".to_string()]));
+
+    let checker = AppYoutubeChecker {
+        fingerprinter: Arc::new(AudioFingerprinter::new()),
+        youtube: Arc::new(YouTubeResolver::with_base_url(None)),
+        settings: Arc::new(SettingsStore::for_tests(AppSettings::default())),
+        takes: Some(registry.clone()),
+    };
+    let tagged = Song {
+        isrc: Some("gb-aaa-98-00001".into()),
+        ..Default::default()
+    };
+    assert_eq!(checker.marked(&tagged), vec!["markedtake1".to_string()]);
+    assert!(checker.marked(&Song::default()).is_empty());
+
+    let sweep = FingerprintSweepVerifier::new();
+    assert!(
+        sweep.marked_for(Some("GBAAA9800001")).is_empty(),
+        "no take store yet"
+    );
+    sweep.set_takes(registry);
+    assert_eq!(
+        sweep.marked_for(Some("GBAAA9800001")),
+        vec!["markedtake1".to_string()]
+    );
+    assert!(sweep.marked_for(None).is_empty());
+}
+
+/// The checker's search, through `check`, is told to skip the videos a take marks for the
+/// song's ISRC. Fails without the take store: the search skips nothing.
+#[tokio::test]
+async fn the_checkers_search_skips_the_videos_a_take_marks_for_the_files_isrc() {
+    use flakyfy_core::soulseek::{RoutingKind, SoulseekRouting};
+    use wiremock::matchers::{method, path as url_path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::services::soulseek::ExternalIdRegistry;
+
+    let shim = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(url_path("/ytm/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tracks":[]}"#))
+        .mount(&shim)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/search"))
+        .respond_with(ResponseTemplate::new(502))
+        .mount(&shim)
+        .await;
+    let registry = Arc::new(ExternalIdRegistry::in_memory());
+    let id = registry.register(SoulseekRouting {
+        kind: RoutingKind::Song,
+        artist: Some("Massive Attack".into()),
+        title: Some("Teardrop".into()),
+        isrc: Some("GBAAA9800001".into()),
+        ..Default::default()
+    });
+    assert!(registry.mark_take(&id, "markedtake1", &["rec-teardrop".to_string()]));
+    let checker = AppYoutubeChecker {
+        fingerprinter: Arc::new(AudioFingerprinter::new()),
+        youtube: Arc::new(YouTubeResolver::with_base_url(Some(&shim.uri()))),
+        settings: settings_of(60),
+        takes: Some(registry),
+    };
+    let check = Check::new();
+    let file = check.tagged("a.flac");
+    let song = Song {
+        artist: "Massive Attack".into(),
+        title: "Teardrop".into(),
+        isrc: Some("GBAAA9800001".into()),
+        ..Default::default()
+    };
+
+    checker.check(Path::new(&file), &song).await;
+
+    let searched: Vec<String> = shim
+        .received_requests()
+        .await
+        .expect("recorded")
+        .iter()
+        .filter(|r| r.url.path() == "/search")
+        .map(|r| r.url.query().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(searched.len(), 1, "{searched:?}");
+    assert!(searched[0].contains("skip=markedtake1"), "{searched:?}");
+}
+
+/// The song the check hands its checker carries the ISRC its file is tagged with, so the
+/// marks of that ISRC are left out. Fails without it: the song read from the tags has no ISRC.
+#[tokio::test]
+async fn the_checker_is_handed_the_isrc_the_file_is_tagged_with() {
+    use flakyfy_media::tags::tag_writer_extras::{self, TagFields};
+
+    let check = Check::new();
+    let path = check.tagged("a.flac");
+    let mut file = TagFile::open(&path).expect("opens");
+    tag_writer_extras::set_text(&mut file, TagFields::ISRC, Some("GBAAA9800001"));
+    file.save().expect("saved");
+    let checker = FakeChecker::answering(vec![Compared::NoCopy]);
+    let (worker, _notices) = check.simple(checker.clone());
+
+    worker.start();
+    run_to_the_end(&worker).await;
+
+    assert_eq!(*checker.isrcs.lock(), vec![Some("GBAAA9800001".to_string())]);
+}
+
 #[tokio::test]
 async fn another_look_tries_other_rows_first_and_keeps_who_they_credit() {
     use wiremock::matchers::{method, path as url_path};
@@ -1517,6 +1648,7 @@ async fn another_look_tries_other_rows_first_and_keeps_who_they_credit() {
         fingerprinter: Arc::new(AudioFingerprinter::new()),
         youtube: Arc::new(YouTubeResolver::with_base_url(Some(&shim.uri()))),
         settings: settings_of(60),
+        takes: None,
     };
     let song = Song {
         artist: "Massive Attack".into(),

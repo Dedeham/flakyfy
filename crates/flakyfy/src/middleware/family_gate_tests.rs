@@ -744,6 +744,133 @@ async fn member_web_sign_in_returns_device_token() {
     assert_eq!(logins, 2);
 }
 
+#[tokio::test]
+async fn the_web_player_sign_in_tells_navidrome_who_signed_in() {
+    let f = family(true).await;
+    let real = navidrome_jwt("real");
+    login_mock(&f, HIDDEN, &real).await;
+    f.navidrome_takes(|hidden| hidden == HIDDEN).await;
+    let r = send_from(
+        &f.app,
+        Method::POST,
+        "/auth/login",
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "1.2.3.4"),
+        ],
+        &json!({ "username": "alex", "password": ACCOUNT_PASSWORD }).to_string(),
+        Some("203.0.113.9"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let logins: Vec<_> = f
+        .server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path() == "/auth/login")
+        .collect();
+    assert_eq!(logins.len(), 1);
+    let sent: Vec<String> = logins[0]
+        .headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .map(|v| v.to_str().expect("text").to_string())
+        .collect();
+    assert_eq!(sent, ["203.0.113.9"]);
+    assert_eq!(
+        logins[0].headers.get("x-real-ip").and_then(|v| v.to_str().ok()),
+        Some("203.0.113.9")
+    );
+}
+
+/// Every ping Flakyfy makes for a person while Family is on carries the client. Revert:
+/// `family_gate/reading.rs` (this one) and `family_gate.rs` (its constructors pass the client).
+#[tokio::test]
+async fn the_gates_sign_in_check_of_an_unchecked_caller_tells_navidrome_who_asked() {
+    let f = family(true).await;
+    Mock::given(path("/rest/ping"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#,
+            "application/json",
+        ))
+        .mount(&f.server)
+        .await;
+    // The owner's device is noted once Navidrome takes the sign-in: that check is the ping.
+    let r = send_from(
+        &f.app,
+        Method::GET,
+        "/rest/testEcho?u=winters&t=a&s=b",
+        &[("X-Octo-Device-Id", "install-9"), ("X-Forwarded-For", "1.2.3.4")],
+        "",
+        Some("203.0.113.9"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let pings: Vec<_> = f
+        .server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path() == "/rest/ping")
+        .collect();
+    assert!(!pings.is_empty(), "the check reached Navidrome");
+    for ping in &pings {
+        let sent: Vec<String> = ping
+            .headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|v| v.to_str().expect("text").to_string())
+            .collect();
+        assert_eq!(sent, ["203.0.113.9"]);
+    }
+}
+
+/// Revert: `family_gate.rs` (the API key owner lookup).
+#[tokio::test]
+async fn an_api_keys_owner_lookup_in_the_gate_tells_navidrome_who_asked() {
+    let f = family(true).await;
+    Mock::given(method("GET"))
+        .and(path("/rest/tokenInfo"))
+        .and(query_param("apiKey", "alex-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","tokenInfo":{"username":"alex"}}}"#,
+            "application/json",
+        ))
+        .mount(&f.server)
+        .await;
+    f.navidrome_takes(|hidden| hidden == HIDDEN).await;
+    send_from(
+        &f.app,
+        Method::GET,
+        "/rest/getThing?apiKey=alex-key&f=json&id=7",
+        &[("X-Forwarded-For", "1.2.3.4")],
+        "",
+        Some("203.0.113.9"),
+    )
+    .await;
+    let asked: Vec<_> = f
+        .server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path() == "/rest/tokenInfo")
+        .collect();
+    assert!(!asked.is_empty());
+    for request in &asked {
+        let sent: Vec<String> = request
+            .headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|v| v.to_str().expect("text").to_string())
+            .collect();
+        assert_eq!(sent, ["203.0.113.9"]);
+    }
+}
+
 /// Every header value and the body of a reply, as text.
 fn everything(reply: &Reply) -> String {
     let mut text = reply.body.clone();
@@ -1074,6 +1201,56 @@ async fn repair_runs_once_then_refuses() {
     .await;
     assert_eq!(r.json()["subsonic-response"]["error"]["code"], 40);
     assert_eq!(puts(&f.server.received_requests().await.unwrap_or_default()), 1);
+}
+
+#[tokio::test]
+async fn a_sign_in_while_a_member_leaves_keeping_their_account_repairs_nothing() {
+    let f = family(true).await;
+    admin_mocks(&f).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/user/u-alex"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "u-alex" })))
+        .mount(&f.server)
+        .await;
+    f.navidrome_refuses_the_rest().await;
+    // The removal holds the repairs while it sets the password they chose.
+    let hold = f.state.family_bridge.hold_repairs("Alex").await;
+    let app = f.app.clone();
+    let mut signing_in = tokio::spawn(async move {
+        send(
+            &app,
+            Method::GET,
+            "/rest/getThing?u=alex&p=app-secret-1&f=json",
+            &[],
+            "",
+        )
+        .await
+    });
+    // Navidrome refused the sign-in, and its repair waits on the hold.
+    for _ in 0..200 {
+        if !f.rest_requests().await.is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(f.rest_requests().await.len(), 1);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut signing_in)
+            .await
+            .is_err(),
+        "the repair waits while the removal holds it"
+    );
+    f.state.family_store.remove_member("alex");
+    drop(hold);
+
+    let r = signing_in.await.expect("answered");
+    assert_eq!(r.json()["subsonic-response"]["error"]["code"], 40);
+    assert_eq!(
+        puts(&f.server.received_requests().await.unwrap_or_default()),
+        0,
+        "no hidden password is set over the one they chose"
+    );
 }
 
 #[tokio::test]

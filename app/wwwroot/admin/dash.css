@@ -1200,7 +1200,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   height: 68px;
   border-top: 1px solid var(--hairline);
 }
-.setup-checklist[open] #setup-checklist { min-height: 340px; }
+.setup-checklist[open] #setup-checklist { min-height: 408px; }
 .setup-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .setup-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .setup-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -2484,7 +2484,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 @media (max-width: 760px) {
   .setup-row { height: 88px; }
   .setup-detail { -webkit-line-clamp: 2; }
-  .setup-checklist[open] #setup-checklist { min-height: 440px; }
+  .setup-checklist[open] #setup-checklist { min-height: 528px; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .sidebar-nav { min-width: 0; }
   .sidebar {

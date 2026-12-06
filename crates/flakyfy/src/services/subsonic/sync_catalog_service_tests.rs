@@ -367,6 +367,54 @@ fn auth() -> IndexMap<String, String> {
         .collect()
 }
 
+/// A playlist's song found online, as the held routes hand it to the catalog.
+fn playlist_song(n: usize, title: &str) -> Song {
+    Song {
+        id: format!("ext-deezer-song-{n}"),
+        title: title.into(),
+        artist: "Owned Artist".into(),
+        artist_id: Some("ext-deezer-artist-1".into()),
+        album: "Elsewhere".into(),
+        album_id: Some("ext-deezer-album-1".into()),
+        duration: Some(200),
+        is_local: false,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn playlist_songs_make_a_catalog_with_no_stations_unmatched_against_the_library_and_uncapped() {
+    let fixture = fixture(&[]).await;
+    // More than the cap's top, all by an artist the library holds.
+    let songs: Vec<Song> = (0..5_001).map(|n| playlist_song(n, "Missing Hit")).collect();
+    let held = HeldCatalog {
+        songs: songs.clone(),
+        fingerprint: "1:a".into(),
+    };
+    let catalog = fixture.service.get_with("alice", &[], &held, &auth()).await;
+    assert_eq!(catalog.songs().len(), 5_001);
+    assert!(catalog.try_get_song("ext-deezer-song-0").is_some());
+    assert!(fixture.navidrome.queries.lock().is_empty(), "no library lookups");
+    assert_eq!(catalog.albums().len(), 1);
+
+    // The same songs and fingerprint: the cached catalog. A new generation builds again.
+    let again = fixture.service.get_with("alice", &[], &held, &auth()).await;
+    assert!(Arc::ptr_eq(&catalog, &again));
+    let fewer = HeldCatalog {
+        songs: songs[..1].to_vec(),
+        fingerprint: "2:b".into(),
+    };
+    let rebuilt = fixture.service.get_with("alice", &[], &fewer, &auth()).await;
+    assert_eq!(rebuilt.songs().len(), 1);
+
+    // No stations and no playlist songs: the empty catalog, as before.
+    let empty = fixture
+        .service
+        .get_with("alice", &[], &HeldCatalog::default(), &auth())
+        .await;
+    assert!(empty.songs().is_empty());
+}
+
 #[tokio::test]
 async fn build_leaves_out_what_the_library_owns_and_files_under_the_librarys_artist_and_album() {
     let stations = [your_mix(2)];
@@ -491,6 +539,35 @@ async fn concurrent_callers_share_one_build() {
     let (a, b) = futures::join!(a, b);
     assert!(Arc::ptr_eq(&a, &b));
     assert_eq!(fixture.navidrome.queries.lock().len(), 2);
+}
+
+#[tokio::test]
+async fn a_finished_build_leaves_the_running_builds() {
+    let stations = [your_mix(2)];
+    let fixture = fixture(&stations).await;
+    fixture.service.get("alice", &stations, &auth()).await;
+    assert_eq!(fixture.service.builds_len(), 0);
+}
+
+#[tokio::test]
+async fn a_stale_walk_memo_goes_when_the_next_walk_is_remembered() {
+    let fixture = fixture(&[]).await;
+    let catalog = Arc::new(SyncCatalog::new(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        HashMap::new(),
+        "fp".into(),
+        *fixture.now.lock(),
+    ));
+    fixture
+        .service
+        .remember("alice", SyncCatalogKind::Song, 10, catalog.clone());
+    *fixture.now.lock() += TimeDelta::minutes(21);
+    fixture
+        .service
+        .remember("bob", SyncCatalogKind::Song, 20, catalog);
+    assert_eq!(fixture.service.walks_len(), 1);
 }
 
 #[tokio::test]

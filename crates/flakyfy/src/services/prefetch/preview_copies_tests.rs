@@ -13,9 +13,13 @@ use futures::StreamExt;
 use parking_lot::Mutex;
 
 use super::preview_copies::{
-    Copying, PreviewCopies, PreviewSource, WholePreview, asks_for_pieces, copy_after, is_video_id,
+    CopyLength, Copying, FillEnd, ImitationCopy, PreviewCopies, PreviewSource, WholePreview, asks_for_pieces,
+    copy_after, is_video_id,
 };
 use crate::services::i_download_service::DirectStreamInfo;
+use crate::services::you_tube::you_tube_resolver::Failure;
+use std::collections::VecDeque;
+use std::time::Instant as StdInstant;
 
 const VIDEO: &str = "osN-dGs2d2A";
 
@@ -48,7 +52,7 @@ impl FakeSource {
 
 #[async_trait]
 impl PreviewSource for FakeSource {
-    async fn open_whole(&self, _video_id: &str) -> Option<WholePreview> {
+    async fn open_whole(&self, _video_id: &str) -> Result<WholePreview, Failure> {
         self.opens.fetch_add(1, Ordering::SeqCst);
         let end = self.break_after.unwrap_or(self.data.len());
         let pieces: Vec<std::io::Result<Bytes>> = self.data[..end]
@@ -66,9 +70,10 @@ impl PreviewSource for FakeSource {
             }
             piece
         });
-        Some(WholePreview {
+        Ok(WholePreview {
             content_type: "audio/mp4".to_string(),
             total: self.total_said.unwrap_or(self.data.len() as u64),
+            length: Default::default(),
             body: Box::pin(body),
         })
     }
@@ -106,6 +111,63 @@ async fn wait_ready(copies: &PreviewCopies, id: &str) {
         tokio::time::sleep(StdDuration::from_millis(10)).await;
     }
     panic!("the copy of {id} was never ready");
+}
+
+#[test]
+fn a_full_disk_is_told_once_when_copies_stop_and_once_when_they_start_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let copies = copies(&dir, Arc::new(FakeSource::new(data(10))), clock, 1 << 20);
+    assert!(
+        !copies.note_disk(false),
+        "a disk with room at the start tells nothing"
+    );
+    assert!(copies.note_disk(true), "the first refusal is told");
+    assert!(!copies.note_disk(true), "later refusals are not told again");
+    assert!(copies.note_disk(false), "room again is told");
+    assert!(!copies.note_disk(false));
+    assert!(copies.note_disk(true), "a second full disk is told again");
+}
+
+#[test]
+fn gigabytes_read_to_one_decimal() {
+    assert_eq!(
+        super::preview_copies::gigabytes(3 * 1024 * 1024 * 1024 + 214_748_365),
+        "3.2 GB"
+    );
+    assert_eq!(
+        super::preview_copies::gigabytes(10 * 1024 * 1024 * 1024),
+        "10.0 GB"
+    );
+}
+
+/// Under the floor no copy starts, and above it one does: the warning's own branch.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_disk_under_the_floor_refuses_a_copy_and_room_again_takes_one() {
+    use std::sync::atomic::AtomicU64;
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let floor = Arc::new(AtomicU64::new(u64::MAX));
+    let read = floor.clone();
+    let copies = PreviewCopies::with_cap(
+        dir.path().join("previews"),
+        Arc::new(FakeSource::new(data(5_000))),
+        clock,
+        move || read.load(Ordering::SeqCst),
+        1 << 20,
+    );
+    assert!(!copies.start(VIDEO, None), "no copy starts under the floor");
+    assert!(
+        !copies.note_disk(true),
+        "the refusal already told of the full disk"
+    );
+    floor.store(0, Ordering::SeqCst);
+    assert!(copies.start(VIDEO, None), "a copy starts once there is room");
+    assert!(
+        !copies.note_disk(false),
+        "the start already told that there is room"
+    );
 }
 
 #[test]
@@ -460,4 +522,539 @@ async fn kept_copies_stop_starting_once_they_fill_their_room() {
     assert_eq!(copies.start_kept("bbbbbbbbbbb", at(60)), Copying::Started);
     wait_ready(&copies, "bbbbbbbbbbb").await;
     assert!(!copies.kept_room(1_500));
+}
+
+fn soon() -> StdInstant {
+    StdInstant::now() + StdDuration::from_secs(5)
+}
+
+#[tokio::test]
+async fn a_complete_copy_is_fed_whole_and_held_while_its_feed_lives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let copies = copies(&dir, Arc::new(FakeSource::new(data(5_000))), clock, u64::MAX);
+    assert!(copies.start(VIDEO, None));
+    wait_ready(&copies, VIDEO).await;
+    let feed = copies.feed_copy(VIDEO, None, soon()).await.expect("the copy");
+    assert_eq!(feed.total, 5_000);
+    assert_eq!(feed.content_type, "audio/mp4");
+    assert!(feed.complete_path.as_ref().is_some_and(|path| path.is_file()));
+    assert!(copies.is_held(VIDEO));
+    let body: Vec<u8> = feed.body.map(|piece| piece.unwrap().to_vec()).concat().await;
+    assert_eq!(body, data(5_000));
+    drop(feed.hold);
+    assert!(!copies.is_held(VIDEO), "the hold goes with the feed");
+}
+
+#[tokio::test]
+async fn the_head_of_a_copy_is_its_first_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let copies = copies(&dir, Arc::new(FakeSource::new(data(5_000))), clock, u64::MAX);
+    assert!(
+        copies.head(VIDEO, 64).await.is_none(),
+        "no copy and no fill: nothing to read"
+    );
+    assert!(copies.start(VIDEO, None));
+    wait_ready(&copies, VIDEO).await;
+    assert_eq!(copies.head(VIDEO, 64).await.unwrap(), data(5_000)[..64]);
+    assert_eq!(
+        copies.head(VIDEO, 10_000).await.unwrap(),
+        data(5_000),
+        "never more than the copy"
+    );
+}
+
+#[tokio::test]
+async fn a_told_head_waits_for_the_fill_to_write_its_first_boxes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    // An `ftyp` then a `moov`: an MP4 that streams from its start, sent 50 ms a piece, so the
+    // feed answers before any byte is in the part file.
+    let mut mp4 = vec![
+        0, 0, 0, 16, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 0, 0, 0, 0, 0, 8, b'm', b'o',
+        b'o', b'v',
+    ];
+    mp4.resize(5_000, 0);
+    let mut source = FakeSource::new(mp4);
+    source.delay = StdDuration::from_millis(50);
+    let copies = copies(&dir, Arc::new(source), clock, u64::MAX);
+    let feed = copies
+        .feed_copy(VIDEO, None, soon())
+        .await
+        .expect("the fill's feed");
+    let until = tokio::time::Instant::now() + StdDuration::from_secs(5);
+    let head = copies.told_head(VIDEO, 64 * 1024, until).await.expect("a head");
+    assert_eq!(
+        crate::services::prefetch::convert_rules::mp4_streams_from_start(&head),
+        Some(true),
+        "the head waited for the boxes instead of reading an empty part"
+    );
+    drop(feed);
+}
+
+#[tokio::test]
+async fn a_filling_copy_is_fed_as_it_grows_and_ends_only_at_its_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let mut source = FakeSource::new(data(10_000));
+    source.delay = StdDuration::from_millis(5);
+    let copies = copies(&dir, Arc::new(source), clock, u64::MAX);
+    let feed = copies
+        .feed_copy(VIDEO, None, soon())
+        .await
+        .expect("the fill's feed");
+    assert!(feed.complete_path.is_none());
+    assert_eq!(feed.total, 10_000);
+    let body: Vec<u8> = feed
+        .body
+        .map(|piece| piece.expect("no error before the total").to_vec())
+        .concat()
+        .await;
+    assert_eq!(body, data(10_000));
+    let path = copies
+        .wait_complete(VIDEO)
+        .await
+        .expect("the copy once its fill ended");
+    assert_eq!(std::fs::read(path).unwrap(), data(10_000));
+}
+
+#[tokio::test]
+async fn a_fill_that_breaks_ends_its_feed_with_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let mut source = FakeSource::new(data(10_000));
+    source.delay = StdDuration::from_millis(5);
+    source.break_after = Some(4_000);
+    let copies = copies(&dir, Arc::new(source), clock, u64::MAX);
+    let feed = copies
+        .feed_copy(VIDEO, None, soon())
+        .await
+        .expect("the fill's feed");
+    let pieces: Vec<std::io::Result<Bytes>> = feed.body.collect().await;
+    assert!(
+        pieces.last().is_some_and(|piece| piece.is_err()),
+        "never a clean end"
+    );
+    assert!(!copies.is_ready(VIDEO), "no copy is kept of a broken fill");
+    assert!(copies.wait_complete(VIDEO).await.is_err());
+}
+
+#[tokio::test]
+async fn a_feed_waits_for_a_free_fill_until_its_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let mut source = FakeSource::new(data(10_000));
+    source.delay = StdDuration::from_millis(30);
+    let copies = copies(&dir, Arc::new(source), clock, u64::MAX);
+    for id in ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3", "aaaaaaaaaa4"] {
+        assert!(copies.start(id, None));
+    }
+    let short = StdInstant::now() + StdDuration::from_millis(20);
+    assert!(
+        copies.feed_copy(VIDEO, None, short).await.is_none(),
+        "every fill is taken"
+    );
+    let feed = copies.feed_copy(VIDEO, None, soon()).await;
+    assert!(feed.is_some(), "a fill came free before the deadline");
+}
+
+#[tokio::test]
+async fn a_fill_with_no_new_bytes_gives_up_after_its_set_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clock, _) = clock();
+    let mut source = FakeSource::new(data(3_000));
+    source.delay = StdDuration::from_millis(200);
+    let copies = PreviewCopies::with_stalls(
+        dir.path().join("previews"),
+        Arc::new(source),
+        clock,
+        || 0,
+        u64::MAX,
+        StdDuration::from_millis(40),
+        // The readers' own wait is long, so only the fill's settable 40 ms ends it in time.
+        StdDuration::from_secs(5),
+    );
+    let began = std::time::Instant::now();
+    // The feed follows the fill it starts; the fill gives up after 40 ms with no bytes, so the
+    // feed either answers None or a body that ends in an error, long before its 5 s deadline
+    // (with the old 30 s wait it would wait the deadline out). It never ends cleanly.
+    let ended_in_error = match copies.feed_copy(VIDEO, None, soon()).await {
+        None => true,
+        Some(feed) => feed
+            .body
+            .collect::<Vec<_>>()
+            .await
+            .last()
+            .is_some_and(|piece| piece.is_err()),
+    };
+    assert!(ended_in_error, "a stalled fill never ends cleanly");
+    assert!(
+        began.elapsed() < StdDuration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!copies.is_ready(VIDEO));
+}
+
+// ---- The imitation's copy -------------------------------------------------------------------
+
+/// What one open of a scripted stream does.
+#[derive(Debug, Clone, Copy)]
+enum Open {
+    /// The whole stream, each piece after the source's delay.
+    Whole,
+    /// The shim's busy answer (HTTP 503).
+    Busy,
+    /// Nothing at all.
+    Hang,
+    /// Any other refusal.
+    Refused,
+}
+
+/// A stream whose opens go as its script says, in turn (`Whole` once it runs out), and whose
+/// fresh resolve answers `fresh`.
+struct Scripted {
+    data: Vec<u8>,
+    delay: StdDuration,
+    script: Mutex<VecDeque<Open>>,
+    fresh: Option<Failure>,
+    opened: AtomicUsize,
+}
+
+impl Scripted {
+    fn new(data: Vec<u8>, delay: StdDuration, script: &[Open], fresh: Option<Failure>) -> Self {
+        Scripted {
+            data,
+            delay,
+            script: Mutex::new(script.iter().copied().collect()),
+            fresh,
+            opened: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl PreviewSource for Scripted {
+    async fn open_whole(&self, _video_id: &str) -> Result<WholePreview, Failure> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        let next = self.script.lock().pop_front().unwrap_or(Open::Whole);
+        match next {
+            Open::Busy => return Err(Failure::Busy),
+            Open::Refused => return Err(Failure::Other),
+            Open::Hang => std::future::pending::<()>().await,
+            Open::Whole => {}
+        }
+        let delay = self.delay;
+        let pieces: Vec<std::io::Result<Bytes>> = self
+            .data
+            .chunks(1000)
+            .map(|c| Ok(Bytes::copy_from_slice(c)))
+            .collect();
+        let body = futures::stream::iter(pieces).then(move |piece| async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            piece
+        });
+        Ok(WholePreview {
+            content_type: "audio/mp4".to_string(),
+            total: self.data.len() as u64,
+            length: scripted_length(),
+            body: Box::pin(body),
+        })
+    }
+
+    async fn fresh_failure(&self, _video_id: &str) -> Option<Failure> {
+        self.fresh
+    }
+}
+
+/// The video length every scripted stream's answer names: its own 465 s, of format 140.
+fn scripted_length() -> CopyLength {
+    CopyLength {
+        seconds: Some(465),
+        from: Some(flakyfy_core::soulseek::SecondsFrom::Stream),
+        itag: Some("140".into()),
+    }
+}
+
+fn scripted_copies(dir: &tempfile::TempDir, folder: &str, source: Arc<Scripted>) -> Arc<PreviewCopies> {
+    let (clock, _) = clock();
+    PreviewCopies::with_cap(dir.path().join(folder), source, clock, || 0, u64::MAX)
+}
+
+#[tokio::test]
+async fn two_imitations_share_one_fill() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Arc::new(Scripted::new(data(5_000), StdDuration::from_millis(5), &[], None));
+    let copies = scripted_copies(&dir, "previews", source.clone());
+    let (first, second) = tokio::join!(
+        copies.imitation_copy(VIDEO, Some(140), "run-a"),
+        copies.imitation_copy(VIDEO, Some(140), "run-b"),
+    );
+    for answer in [&first, &second] {
+        let ImitationCopy::Ready {
+            path,
+            size,
+            content_type,
+            itag,
+            length,
+        } = answer
+        else {
+            panic!("a whole copy: {answer:?}");
+        };
+        assert_eq!(std::fs::read(path).unwrap(), data(5_000));
+        assert_eq!(
+            (*size, content_type.as_str(), *itag),
+            (5_000, "audio/mp4", Some(140))
+        );
+        // The copy keeps the video length its stream's answer named.
+        assert_eq!(length, &scripted_length(), "{answer:?}");
+    }
+    assert_eq!(source.opened.load(Ordering::SeqCst), 1, "one fetch for both");
+    copies.release(VIDEO, "run-a");
+    assert!(copies.is_held(VIDEO), "the other run still holds it");
+    copies.release(VIDEO, "run-b");
+    assert!(!copies.is_held(VIDEO));
+}
+
+#[tokio::test]
+async fn a_joined_fill_reports_no_itag() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Arc::new(Scripted::new(data(3_000), StdDuration::from_millis(5), &[], None));
+    let copies = scripted_copies(&dir, "previews", source.clone());
+    // A play's fill names no format: the imitation that joins it reports none.
+    assert!(copies.start(VIDEO, None));
+    let joined = copies.imitation_copy(VIDEO, Some(140), "run-a").await;
+    assert!(
+        matches!(joined, ImitationCopy::Ready { itag: None, .. }),
+        "{joined:?}"
+    );
+    // Nor does a copy that is already complete.
+    let complete = copies.imitation_copy(VIDEO, Some(140), "run-b").await;
+    assert!(
+        matches!(complete, ImitationCopy::Ready { itag: None, .. }),
+        "{complete:?}"
+    );
+    // A fill the imitation starts is named by it, and so is one joining that fill.
+    const OTHER: &str = "bbbbbbbbbbb";
+    let (own, joining) = tokio::join!(
+        copies.imitation_copy(OTHER, Some(251), "run-c"),
+        copies.imitation_copy(OTHER, None, "run-d"),
+    );
+    assert!(
+        matches!(own, ImitationCopy::Ready { itag: Some(251), .. }),
+        "{own:?}"
+    );
+    assert!(
+        matches!(joining, ImitationCopy::Ready { itag: Some(251), .. }),
+        "the fill it joined was named: {joining:?}"
+    );
+    assert_eq!(source.opened.load(Ordering::SeqCst), 2, "one fetch per video");
+}
+
+#[tokio::test]
+async fn the_imitation_waits_for_octos_own_fills() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Arc::new(Scripted::new(
+        data(3_000),
+        StdDuration::from_millis(20),
+        &[],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "previews", source.clone());
+    let plays = ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3", "aaaaaaaaaa4"];
+    for id in plays {
+        assert!(copies.start(id, None));
+    }
+    for _ in 0..500 {
+        if source.opened.load(Ordering::SeqCst) == 4 {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(1)).await;
+    }
+    assert_eq!(
+        source.opened.load(Ordering::SeqCst),
+        4,
+        "every fill Flakyfy runs at once is taken"
+    );
+    // The shim's lane is full when the imitation's own fill opens: a 503, then the stream.
+    source.script.lock().push_back(Open::Busy);
+    let answer = copies.imitation_copy(VIDEO, None, "run").await;
+    assert!(
+        matches!(answer, ImitationCopy::Ready { size: 3_000, .. }),
+        "{answer:?}"
+    );
+    assert_eq!(
+        source.opened.load(Ordering::SeqCst),
+        6,
+        "it waited for a free fill, then asked again once"
+    );
+    for id in plays {
+        assert!(copies.is_ready(id));
+    }
+}
+
+#[tokio::test]
+async fn the_imitation_releases_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    // Busy, gone and no room hold nothing.
+    let busy = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::ZERO,
+        &[Open::Busy; 4],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "busy", busy);
+    assert_eq!(
+        copies.imitation_copy(VIDEO, None, "run").await,
+        ImitationCopy::Busy
+    );
+    assert!(!copies.is_held(VIDEO));
+    let gone = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::ZERO,
+        &[Open::Refused],
+        Some(Failure::Gone),
+    ));
+    let copies = scripted_copies(&dir, "gone", gone);
+    assert_eq!(
+        copies.imitation_copy(VIDEO, None, "run").await,
+        ImitationCopy::Gone
+    );
+    assert!(!copies.is_held(VIDEO));
+    let roomy = Arc::new(Scripted::new(data(1_000), StdDuration::ZERO, &[], None));
+    let copies = scripted_copies(&dir, "room", roomy.clone());
+    copies.set_disk_for_tests(1, 2);
+    assert_eq!(
+        copies.imitation_copy(VIDEO, None, "run").await,
+        ImitationCopy::NoRoom
+    );
+    assert!(!copies.is_held(VIDEO));
+    assert_eq!(roomy.opened.load(Ordering::SeqCst), 0, "no fill under the floor");
+
+    // A copy is held under the run's id: nothing drops it until the run lets it go.
+    copies.set_disk_for_tests(2, 1);
+    let answer = copies.imitation_copy(VIDEO, None, "run").await;
+    assert!(matches!(answer, ImitationCopy::Ready { .. }), "{answer:?}");
+    assert!(copies.is_held(VIDEO));
+    copies.drop_copy(VIDEO);
+    assert!(copies.is_ready(VIDEO), "a held copy stays");
+    copies.release(VIDEO, "run");
+    assert!(!copies.is_held(VIDEO), "the run's hold is back to zero");
+    copies.drop_copy(VIDEO);
+    assert!(!copies.is_ready(VIDEO));
+}
+
+#[tokio::test]
+async fn fill_ends_are_classified() {
+    let dir = tempfile::tempdir().unwrap();
+    // The shim's busy answer is Flakyfy's own crowding: asked again at once three times, then busy.
+    let source = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::ZERO,
+        &[Open::Busy; 4],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "busy", source.clone());
+    assert_eq!(
+        copies.imitation_copy(VIDEO, None, "run").await,
+        ImitationCopy::Busy
+    );
+    assert_eq!(source.opened.load(Ordering::SeqCst), 4);
+    // Three busy answers, then the stream: a copy.
+    let source = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::ZERO,
+        &[Open::Busy; 3],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "busy-then-whole", source.clone());
+    let answer = copies.imitation_copy(VIDEO, None, "run").await;
+    assert!(matches!(answer, ImitationCopy::Ready { .. }), "{answer:?}");
+    assert_eq!(source.opened.load(Ordering::SeqCst), 4);
+    // An open that sends nothing within the open wait is crowding too.
+    let source = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::ZERO,
+        &[Open::Hang; 4],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "silent", source.clone());
+    copies.set_open_wait(StdDuration::from_millis(20));
+    let began = StdInstant::now();
+    assert_eq!(
+        copies.imitation_copy(VIDEO, None, "run").await,
+        ImitationCopy::Busy
+    );
+    assert_eq!(source.opened.load(Ordering::SeqCst), 4);
+    assert!(
+        began.elapsed() < StdDuration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+    // Any other end (the shim's 410, 403, 404 or 502) is told by one fresh resolve, never retried.
+    for (n, (fresh, told)) in [
+        (Some(Failure::Gone), ImitationCopy::Gone),
+        (Some(Failure::Refused), ImitationCopy::Gone),
+        (Some(Failure::Busy), ImitationCopy::Busy),
+        (None, ImitationCopy::Busy),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = Arc::new(Scripted::new(
+            data(1_000),
+            StdDuration::ZERO,
+            &[Open::Refused],
+            fresh,
+        ));
+        let copies = scripted_copies(&dir, &format!("told-{n}"), source.clone());
+        assert_eq!(copies.imitation_copy(VIDEO, None, "run").await, told, "{fresh:?}");
+        assert_eq!(source.opened.load(Ordering::SeqCst), 1, "{fresh:?}");
+    }
+    // `wait_complete` answers how the fill ended, once it ended.
+    let source = Arc::new(Scripted::new(
+        data(1_000),
+        StdDuration::from_millis(5),
+        &[Open::Refused, Open::Busy],
+        None,
+    ));
+    let copies = scripted_copies(&dir, "ends", source);
+    assert!(copies.start(VIDEO, None));
+    assert_eq!(copies.wait_complete(VIDEO).await, Err(Some(FillEnd::Gone)));
+    assert!(copies.start(VIDEO, None));
+    assert_eq!(copies.wait_complete(VIDEO).await, Err(Some(FillEnd::ShimBusy)));
+    assert!(copies.start(VIDEO, Some(999)));
+    assert_eq!(
+        copies.wait_complete(VIDEO).await,
+        Err(Some(FillEnd::SizeMismatch))
+    );
+    assert!(copies.start(VIDEO, None));
+    let path = copies
+        .wait_complete(VIDEO)
+        .await
+        .expect("the copy once its fill ended");
+    assert_eq!(std::fs::read(path).unwrap(), data(1_000));
+    assert_eq!(
+        copies.wait_complete("bbbbbbbbbbb").await,
+        Err(None),
+        "no fill and no copy"
+    );
+}
+
+#[test]
+fn flac_build_locks_nobody_holds_are_let_go_past_256() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let (clock, _) = clock();
+    let copies = copies(&dir, Arc::new(FakeSource::new(data(10))), clock, 1 << 30);
+    let held = copies.flac_build_lock("held0000000");
+    for i in 0..300 {
+        drop(copies.flac_build_lock(&format!("vid{i:08}")));
+    }
+
+    assert!(copies.flac_builds_len() <= 257, "{}", copies.flac_builds_len());
+    let again = copies.flac_build_lock("held0000000");
+    assert!(Arc::ptr_eq(&held, &again), "a held lock is never let go");
 }

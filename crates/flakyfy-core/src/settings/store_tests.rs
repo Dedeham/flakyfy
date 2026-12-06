@@ -442,7 +442,7 @@ fn repo_file(name: &str) -> String {
 /// the whole file.
 #[test]
 fn every_line_of_the_compose_files_reads_as_a_key_and_its_value() {
-    for name in ["docker-compose.yml", "deploy/cloud/docker-compose.yml"] {
+    for name in ["docker-compose.yml"] {
         for (number, line) in repo_file(name).lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with('-') {

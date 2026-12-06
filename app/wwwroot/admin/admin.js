@@ -13163,7 +13163,7 @@ document.getElementById('art-wall')?.addEventListener('click', async event => {
     note(upload, 'Saving…', 'busy');
     try {
       await answerOf(await api('/api/admin/branding/logo', { method: 'DELETE' }));
-      note(upload, 'The snowflake is back.', 'ok');
+      note(upload, 'The Flakyfy wave is back.', 'ok');
     } catch (error) {
       note(upload, error.message, 'error');
     }

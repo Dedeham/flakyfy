@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/Assets/flakyfy_logo.svg" alt="Flakyfy snowflake logo" width="160" />
+<img src="app/Assets/flakyfy_logo.svg" alt="Flakyfy logo" width="160" />
 
 # Flakyfy
 
@@ -436,7 +436,7 @@ Every setting has a form, every backing service has a live status indicator, and
 
 The pictures use made-up example data.
 
-To use your own logo instead of the snowflake, upload it under **About**, **Logo**. It shows in the dashboard, the family pages, the browser tab and on the covers of songs outside your library.
+To use your own logo instead of the Flakyfy wave, upload it under **About**, **Logo**. It shows in the dashboard, the family pages, the browser tab and on the covers of songs outside your library.
 
 ### Signing in
 
@@ -600,7 +600,7 @@ Yes. Every download is identified before it is filed: the fingerprint service's 
 
 Yes. Every image is published for amd64 and arm64, so a Pi pulls Flakyfy, the yt-dlp shim and flakyfy-sonic instead of compiling them (see [Published images](#published-images)). The yt-dlp sidecar does most of the CPU work; a Pi 4 or Pi 5 handles a single household's listening fine.
 
-### What is the snowflake on some covers?
+### What is the wave mark on some covers?
 
 It marks songs, albums and artists that are not in your library yet, so you can tell them apart in any app: a heart on one downloads it. Your own covers never carry it, it is never written into your files, and the Octo apps mark these songs their own way. To show those covers plain, turn off **Mark outside covers** under Settings, Search and discovery, or set `COVER_BADGE=false` in `.env`. Apps that saved a cover earlier keep their copy until they refresh it.
 
@@ -1375,7 +1375,7 @@ Flakyfy hijacks these endpoints; everything else proxies to Navidrome unchanged:
 | `createInternetRadioStation`, `updateInternetRadioStation`, `deleteInternetRadioStation` | protect Flakyfy stations while relaying ordinary internet-radio mutations |
 | `/radio/stream/{token}` | consume the ready MP3 pool, optionally frame its existing artist/title as client-requested ICY metadata, and replenish it until disconnect |
 | `stream` | YouTube proxy with Range support, mp4/m4a passthrough |
-| `getCoverArt` | Deezer → iTunes → Last.fm aggregator; outside covers carry the Flakyfy snowflake unless `COVER_BADGE=false` |
+| `getCoverArt` | Deezer → iTunes → Last.fm aggregator; outside covers carry the Flakyfy wave unless `COVER_BADGE=false` |
 | `getArtist` | an artist's albums, EPs and singles from Deezer beside the ones you own, each with its OpenSubsonic `releaseTypes` and, when counted, `ownedCount` |
 | `getAlbum` | external album tracklists, with the songs you already have given as your library's copies (and `ownedCount`), and fills in tracks you're missing from an album you own |
 | `star` | try enabled heart sources in priority order and stop after the first successful track/album acquisition |

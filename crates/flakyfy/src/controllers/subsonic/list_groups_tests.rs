@@ -176,6 +176,7 @@ async fn every_flakyfy_list_row_says_its_group_in_json_and_xml() {
             ("Liked Songs", "liked"),
             ("Rediscover", "forYou"),
             ("Deep Cuts", "forYou"),
+            ("Discover Weekly", "forYou"),
             ("Rock Mix", "genre"),
             ("1990s Mix", "decade"),
             ("2019 Mix", "year"),

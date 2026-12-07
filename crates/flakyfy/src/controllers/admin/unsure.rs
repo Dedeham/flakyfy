@@ -222,9 +222,13 @@ async fn decide(State(state): State<AppState>, Path(id): Path<u64>, request: Req
     match label {
         Some(UnsureLabel::Right) => close_question(&state, &user, &full),
         Some(UnsureLabel::Wrong) => {
-            state
-                .notice_queue
-                .add_library_question(&user, &full, &song_of(&song), HEARD_AS_WRONG);
+            state.notice_queue.add_library_question_by(
+                &user,
+                &full,
+                &song_of(&song),
+                HEARD_AS_WRONG,
+                "unsure",
+            );
         }
         Some(UnsureLabel::PreviewWrong) => {
             tokio::spawn(async move {

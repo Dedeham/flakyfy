@@ -2485,7 +2485,12 @@ impl BaseDownloadService {
                     verdict.reason == flakyfy_core::fingerprint::InconclusiveReason::KeylessUnproven
                 });
             if pooled.is_none() && !admission_decides {
-                self.ask_for_review(&song, &local_path, options.requested_by.as_deref());
+                self.ask_for_review(
+                    &song,
+                    &local_path,
+                    options.requested_by.as_deref(),
+                    fetched_from.as_deref(),
+                );
             }
             let shown = pooled.clone().unwrap_or_else(|| local_path.clone());
             self.track(|t| {
@@ -3560,10 +3565,20 @@ impl BaseDownloadService {
 
     /// A download a person can settle by listening goes to their Review playlist (#47): the ones
     /// who asked for it, or, when nobody on the allowlist did, whoever keeps the library.
-    fn ask_for_review(&self, song: &Song, local_path: &str, requested_by: Option<&[String]>) {
+    fn ask_for_review(
+        &self,
+        song: &Song,
+        local_path: &str,
+        requested_by: Option<&[String]>,
+        source: Option<&str>,
+    ) {
         let Some(verdict) = song.verification.as_deref().filter(|v| v.needs_review()) else {
             return;
         };
+        // Where the file came from, for the Review debug section.
+        let mut verdict = verdict.clone();
+        verdict.source = source.map(str::to_string);
+        let verdict = &verdict;
         let actions = self.settings.current().library_actions.clone();
         let policy = LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, &actions);
         if !(policy.on() && actions.review_enabled) {

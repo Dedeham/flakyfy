@@ -201,6 +201,15 @@ pub struct VerificationResult {
     /// The file was confirmed by the song's ISRC: its own tags carry it, or MusicBrainz lists it
     /// on the recording AcoustID named. Set only by those two confirmations.
     pub by_code: bool,
+
+    /// Where the file was fetched from ("Soulseek", "YouTube"...), set when a download asks about
+    /// it so the question can say. Debug facts only: no decision reads these four fields.
+    pub source: Option<String>,
+    /// The YouTube video the file was compared with, how far it was from the file (the share of
+    /// bits that differ, 0..1), and whether the video's names could be believed.
+    pub preview_video: Option<String>,
+    pub preview_bit_error: Option<f64>,
+    pub preview_trusted: Option<bool>,
 }
 
 /// How many of the other recordings AcoustID heard a check line keeps.

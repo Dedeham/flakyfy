@@ -1166,7 +1166,7 @@ impl SoulseekDownloadService {
         routing: &SoulseekRouting,
         track_key: &str,
         path: &str,
-        verdict: VerificationResult,
+        mut verdict: VerificationResult,
         length_known: bool,
         background: bool,
         identity: &AskedIdentity,
@@ -1217,6 +1217,10 @@ impl SoulseekDownloadService {
             return PreviewSays::Keep(verdict);
         };
         let video = &preview.video_id;
+        // For the Review debug section, whatever the check decides.
+        verdict.preview_video = Some(video.clone());
+        verdict.preview_bit_error = Some(comparison.bit_error);
+        verdict.preview_trusted = Some(trusted);
         let measured = format!(
             "bit error {:.2} at {:+.0}s",
             comparison.bit_error, comparison.offset_seconds

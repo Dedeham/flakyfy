@@ -1,0 +1,378 @@
+//! The weekly build: seeds from what the account plays and hearts, candidates from every source
+//! that is on, the fresh list from `flakyfy_core::radio::discover_weekly::pick`, kept per account in
+//! the [`DiscoverStore`]. A failed build changes nothing, so last week's list stays.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use flakyfy_core::charts::top_songs::CatalogTrack;
+use flakyfy_core::json::dom::Node;
+use flakyfy_core::library::for_you_lists::{self, TopArtist};
+use flakyfy_core::library::generated_playlist_service::str_of;
+use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, pick, song_key, week_index};
+use flakyfy_core::settings::SettingsStore;
+use tokio::time::Instant;
+use tracing::{info, warn};
+
+use super::deezer_source::{DeezerSource, Found};
+use super::store::{DiscoverStore, Pick};
+use crate::services::last_fm::LastFmService;
+use crate::services::library::for_you_lists::{CatalogSeed, Entry, mint};
+use crate::services::listen_brainz::ListenBrainzRadioClient;
+use crate::services::soulseek::ExternalIdRegistry;
+use crate::services::you_tube::you_tube_music_client::YouTubeMusicClient;
+
+/// How many of an account's favourite artists seed a build, and how many each extra source asks.
+const SEEDS: usize = 15;
+const EXTRA_SOURCE_SEEDS: usize = 8;
+/// A refresh has a deadline of two minutes at the shortest, so Deezer gets this long and the other
+/// sources a little more; a source that ran out of time gives what it has.
+const DEEZER_BUDGET: std::time::Duration = std::time::Duration::from_secs(40);
+const TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub struct DiscoverWeekly {
+    pub store: Arc<DiscoverStore>,
+    settings: Arc<SettingsStore>,
+    deezer: DeezerSource,
+    ytm: Arc<YouTubeMusicClient>,
+    listen_brainz: Arc<ListenBrainzRadioClient>,
+    last_fm: Arc<LastFmService>,
+    registry: Arc<ExternalIdRegistry>,
+}
+
+/// How much the account likes an artist: hearts count most, plays next (capped).
+pub fn seed_score(artist: &TopArtist) -> f64 {
+    1.0 + 3.0 * f64::from(artist.hearts) + 0.5 * f64::from(artist.plays.clamp(0, 20))
+}
+
+/// The keys of every song the account's library holds.
+pub fn known_keys(library: &[Node]) -> std::collections::HashSet<String> {
+    library
+        .iter()
+        .map(|song| {
+            song_key(
+                str_of(song, "artist").unwrap_or(""),
+                str_of(song, "title").unwrap_or(""),
+            )
+        })
+        .collect()
+}
+
+impl DiscoverWeekly {
+    pub fn new(
+        store: Arc<DiscoverStore>,
+        settings: Arc<SettingsStore>,
+        deezer: DeezerSource,
+        ytm: Arc<YouTubeMusicClient>,
+        listen_brainz: Arc<ListenBrainzRadioClient>,
+        last_fm: Arc<LastFmService>,
+        registry: Arc<ExternalIdRegistry>,
+    ) -> Self {
+        DiscoverWeekly {
+            store,
+            settings,
+            deezer,
+            ytm,
+            listen_brainz,
+            last_fm,
+            registry,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.settings.current().discover_weekly.enabled
+    }
+
+    /// Whether the account's list is due: asked for, never made, or made for an earlier week.
+    pub fn wanted(&self, user: &str, now: DateTime<Utc>) -> bool {
+        let settings = self.settings.current();
+        if !settings.discover_weekly.enabled {
+            return false;
+        }
+        let state = self.store.get(user);
+        state.due || state.week != Some(week_index(now, settings.discover_weekly.day_number()))
+    }
+
+    /// Makes the account's list from its library walk when it is due. A failure is recorded and
+    /// the list stays as it was.
+    pub async fn build_if_due(&self, user: &str, library: &[Node], now: DateTime<Utc>) {
+        if !self.wanted(user, now) {
+            return;
+        }
+        match self.build(user, library, now).await {
+            Ok(count) => info!("Discover Weekly for {user}: {count} songs"),
+            Err(error) => {
+                warn!("Discover Weekly for {user} failed: {error}");
+                self.store.record_failure(user, &error);
+            }
+        }
+    }
+
+    async fn build(&self, user: &str, library: &[Node], now: DateTime<Utc>) -> Result<usize, String> {
+        let settings = self.settings.current();
+        let weekly = &settings.discover_weekly;
+        let sources = &settings.radio_sources;
+        let seeds: Vec<(String, f64)> = for_you_lists::top_artists(library, SEEDS)
+            .iter()
+            .map(|artist| (artist.name.clone(), seed_score(artist)))
+            .collect();
+        if seeds.is_empty() {
+            return Err("There are no artists to start from yet".to_string());
+        }
+        let began = Instant::now();
+        let mut found: Vec<Found> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        if sources.deezer {
+            match self
+                .deezer
+                .suggest(&seeds, sources.deezer_weight, began + DEEZER_BUDGET)
+                .await
+            {
+                Ok(songs) => found.extend(songs),
+                Err(error) => errors.push(error),
+            }
+        }
+        let extra = &seeds[..seeds.len().min(EXTRA_SOURCE_SEEDS)];
+        if sources.you_tube_music {
+            found.extend(
+                self.from_youtube_music(extra, 0.7 * sources.you_tube_music_weight, began + TOTAL_BUDGET)
+                    .await,
+            );
+        }
+        if sources.listen_brainz && self.listen_brainz.has_token() {
+            found.extend(
+                self.from_listen_brainz(extra, 0.5 * sources.listen_brainz_weight, began + TOTAL_BUDGET)
+                    .await,
+            );
+        }
+        if sources.last_fm && self.last_fm.has_api_key() {
+            found.extend(
+                self.from_last_fm(extra, 0.5 * sources.last_fm_weight, began + TOTAL_BUDGET)
+                    .await,
+            );
+        }
+        if found.is_empty() {
+            return Err(errors.join("; ").if_empty("No source answered"));
+        }
+
+        let exclude = Exclude {
+            known: known_keys(library),
+            history: self.store.get(user).history.into_iter().collect(),
+            ..Default::default()
+        };
+        let mut by_key: HashMap<String, Found> = HashMap::new();
+        for song in &found {
+            by_key
+                .entry(song_key(&song.candidate.artist, &song.candidate.title))
+                .or_insert_with(|| song.clone());
+        }
+        let candidates: Vec<Candidate> = found.into_iter().map(|song| song.candidate).collect();
+        let chosen = pick(
+            candidates,
+            &exclude,
+            weekly.effective_size(),
+            weekly.effective_max_per_artist(),
+        );
+        if chosen.is_empty() {
+            return Err("No new songs were found this week".to_string());
+        }
+        let list: Vec<Pick> = chosen
+            .iter()
+            .filter_map(|candidate| {
+                let key = song_key(&candidate.artist, &candidate.title);
+                by_key.get(&key).map(|found| pick_of(&key, found))
+            })
+            .collect();
+        let count = list.len();
+        self.store
+            .record_build(user, week_index(now, weekly.day_number()), list, now);
+        Ok(count)
+    }
+
+    async fn from_youtube_music(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+        let mut out = Vec::new();
+        for (name, liked) in seeds {
+            if Instant::now() >= until {
+                break;
+            }
+            let Ok((_, rows)) = self.ytm.artist_radio(name, 40).await else {
+                continue;
+            };
+            for (place, row) in rows.iter().enumerate() {
+                let Some(artist) = row
+                    .artists
+                    .first()
+                    .filter(|artist| !artist.eq_ignore_ascii_case(name))
+                else {
+                    continue;
+                };
+                out.push(found_of(
+                    "youtubeMusic",
+                    artist,
+                    &row.title,
+                    row.album.clone(),
+                    row.duration_seconds,
+                    weight * liked / (1.0 + place as f64 * 0.05),
+                ));
+            }
+        }
+        out
+    }
+
+    async fn from_listen_brainz(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+        let mut out = Vec::new();
+        for (name, liked) in seeds.iter().take(5) {
+            if Instant::now() >= until {
+                break;
+            }
+            let Ok(tracks) = self.listen_brainz.lb_radio(&format!("artist:({name})"), 30).await else {
+                continue;
+            };
+            for (place, track) in tracks.iter().enumerate() {
+                if track.artist.eq_ignore_ascii_case(name) {
+                    continue;
+                }
+                out.push(found_of(
+                    "listenBrainz",
+                    &track.artist,
+                    &track.title,
+                    None,
+                    track.duration_seconds,
+                    weight * liked / (1.0 + place as f64 * 0.05),
+                ));
+            }
+        }
+        out
+    }
+
+    async fn from_last_fm(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+        let mut out = Vec::new();
+        for (name, liked) in seeds.iter().take(5) {
+            if Instant::now() >= until {
+                break;
+            }
+            for (place, track) in self
+                .last_fm
+                .get_similar_artist_tracks(name, 30)
+                .await
+                .iter()
+                .enumerate()
+            {
+                if track.artist.eq_ignore_ascii_case(name) {
+                    continue;
+                }
+                out.push(found_of(
+                    "lastFm",
+                    &track.artist,
+                    &track.title,
+                    None,
+                    track.duration,
+                    weight * liked / (1.0 + place as f64 * 0.05),
+                ));
+            }
+        }
+        out
+    }
+
+    /// The account's list as entries a Made for you list stores: each song an outside song,
+    /// registered so it plays, made again from its seed with the same id.
+    pub fn entries(&self, user: &str) -> Vec<Entry> {
+        self.store
+            .get(user)
+            .list
+            .into_iter()
+            .map(|pick| {
+                let seed = CatalogSeed {
+                    title: pick.title.clone(),
+                    artist: pick.artist.clone(),
+                    artist_id: pick.artist_id.clone(),
+                    album: pick.album.clone(),
+                    album_id: pick.album_id.clone(),
+                    cover_url: pick.cover_url.clone(),
+                    duration: pick.duration,
+                    ..Default::default()
+                };
+                // The seed makes the same song again whenever the list is served.
+                let song = mint(&self.registry, &seed);
+                Entry {
+                    library: None,
+                    outside: Some(song),
+                    cover_url: seed.cover_url.clone(),
+                    seed: Some(seed),
+                }
+            })
+            .collect()
+    }
+}
+
+fn found_of(
+    source: &'static str,
+    artist: &str,
+    title: &str,
+    album: Option<String>,
+    duration: Option<i32>,
+    score: f64,
+) -> Found {
+    Found {
+        candidate: Candidate {
+            artist: artist.to_string(),
+            title: title.to_string(),
+            score,
+        },
+        source,
+        track: CatalogTrack {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album,
+            duration,
+            ..Default::default()
+        },
+    }
+}
+
+fn pick_of(key: &str, found: &Found) -> Pick {
+    Pick {
+        key: key.to_string(),
+        artist: found.candidate.artist.clone(),
+        title: found.candidate.title.clone(),
+        source: found.source.to_string(),
+        album: found.track.album.clone(),
+        album_id: found.track.album_id.clone(),
+        artist_id: found.track.artist_id.clone(),
+        cover_url: found.track.cover_url.clone(),
+        duration: found.track.duration,
+    }
+}
+
+trait IfEmpty {
+    fn if_empty(self, otherwise: &str) -> String;
+}
+
+impl IfEmpty for String {
+    fn if_empty(self, otherwise: &str) -> String {
+        if self.is_empty() {
+            otherwise.to_string()
+        } else {
+            self
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hearts_weigh_more_than_plays_and_plays_are_capped() {
+        let artist = |plays, hearts| TopArtist::new("k", "n", plays, hearts, 3);
+        assert!(seed_score(&artist(0, 1)) > seed_score(&artist(5, 0)));
+        assert_eq!(seed_score(&artist(500, 0)), seed_score(&artist(20, 0)));
+    }
+
+    #[test]
+    fn known_songs_are_the_librarys_artist_and_title() {
+        let song = Node::parse(r#"{"artist":"A","title":"T (Live)"}"#).unwrap();
+        assert!(known_keys(&[song]).contains(&song_key("A", "T")));
+    }
+}

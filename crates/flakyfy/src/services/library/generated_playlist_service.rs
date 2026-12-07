@@ -53,6 +53,7 @@ pub use flakyfy_core::library::generated_playlist_service::GeneratedPlaylist;
 
 use super::artist_country::CountryLibrary;
 use super::for_you_lists::{CatalogSeed, Entry, NewReleasesBuilder, mint};
+use crate::services::discover::DiscoverWeekly;
 use crate::services::family::{FamilyStore, kid_filter};
 use crate::services::framework::{DotnetDictionary, MemoryCache};
 use crate::services::last_fm::{LastFmService, OperationCanceled};
@@ -284,6 +285,8 @@ pub struct GeneratedPlaylistService {
     /// Last.fm, for the artists like each artist mix's own. None: artist mixes are the artist's
     /// own songs.
     last_fm: Option<Arc<LastFmService>>,
+    /// Discover Weekly, made from the same library walk. None: no Discover Weekly.
+    discover: Option<Arc<DiscoverWeekly>>,
 }
 
 /// The services New Releases is made with: the catalog walk, and the outside song's JSON.
@@ -329,6 +332,7 @@ impl GeneratedPlaylistService {
             listener_songs: Mutex::new(HashMap::new()),
             family: None,
             last_fm: None,
+            discover: None,
         };
         service.load();
         service.load_draws();
@@ -339,6 +343,21 @@ impl GeneratedPlaylistService {
     pub fn with_last_fm(mut self, last_fm: Arc<LastFmService>) -> Self {
         self.last_fm = Some(last_fm);
         self
+    }
+
+    /// The service with Discover Weekly, which rides this service's library walk.
+    pub fn with_discover(mut self, discover: Arc<DiscoverWeekly>) -> Self {
+        self.discover = Some(discover);
+        self
+    }
+
+    fn discover_on(&self) -> bool {
+        self.discover.as_ref().is_some_and(|discover| discover.enabled())
+    }
+
+    /// Whether a Made for you list is shown: switched on, or Discover Weekly with its own switch.
+    fn for_you_shown(&self, settings: &GeneratedPlaylistSettings, kind: &str) -> bool {
+        for_you_on(settings, kind) || (kind == for_you_lists::DISCOVER_KIND && self.discover_on())
     }
 
     /// The service with what New Releases needs.
@@ -512,7 +531,9 @@ impl GeneratedPlaylistService {
         auth: &IndexMap<String, String>,
     ) -> Vec<GeneratedPlaylist> {
         let settings = self.settings.current().generated_playlists.clone();
-        if dotnet::is_blank(username) || !(mixes_on(&settings) || settings.any_for_you()) {
+        if dotnet::is_blank(username)
+            || !(mixes_on(&settings) || settings.any_for_you() || self.discover_on())
+        {
             return Vec::new();
         }
         self.start_country_pass(&settings);
@@ -521,22 +542,28 @@ impl GeneratedPlaylistService {
         let now = Utc::now();
         let explicit_filter = self.explicit_filter_now(username);
         let skip_covers_and_instrumentals = self.skips_covers_and_instrumentals();
+        let weekly_due = self
+            .discover
+            .as_ref()
+            .is_some_and(|discover| discover.wanted(username, now));
         let (known, due) = {
             let mut state = self.state.lock();
             let current = state.users.get(&user);
             let known = current.is_some();
-            let due = current.is_none_or(|current| {
-                is_stale(
-                    current,
-                    &settings,
-                    explicit_filter,
-                    skip_covers_and_instrumentals,
-                    now,
-                )
-            }) && state
-                .last_attempt
-                .get(&user)
-                .is_none_or(|attempted| now - *attempted >= RETRY_AFTER_FAILURE);
+            let due = (weekly_due
+                || current.is_none_or(|current| {
+                    is_stale(
+                        current,
+                        &settings,
+                        explicit_filter,
+                        skip_covers_and_instrumentals,
+                        now,
+                    )
+                }))
+                && state
+                    .last_attempt
+                    .get(&user)
+                    .is_none_or(|attempted| now - *attempted >= RETRY_AFTER_FAILURE);
             if due {
                 state.last_attempt.insert(user.clone(), now);
             }
@@ -661,7 +688,8 @@ impl GeneratedPlaylistService {
         let for_you = for_you_lists::KINDS
             .iter()
             .filter(|kind| {
-                for_you_on(settings, kind) && mixes.for_you.get(**kind).is_some_and(|songs| !songs.is_empty())
+                self.for_you_shown(settings, kind)
+                    && mixes.for_you.get(**kind).is_some_and(|songs| !songs.is_empty())
             })
             .map(|kind| {
                 let key = format!("{FOR_YOU_PREFIX}{kind}");
@@ -782,11 +810,12 @@ impl GeneratedPlaylistService {
         let countries_on = country_mixes_on(&settings) && self.countries.is_some();
         let years_on = year_mixes_on(&settings);
         let artists_on = artist_mixes_on(&settings);
-        let library = if settings.any_for_you() || countries_on || years_on || artists_on {
-            self.walk_library(auth, cancellation_token).await?
-        } else {
-            None
-        };
+        let library =
+            if settings.any_for_you() || countries_on || years_on || artists_on || self.discover_on() {
+                self.walk_library(auth, cancellation_token).await?
+            } else {
+                None
+            };
         // Years from the same walk. A walk that failed keeps the year counts they had.
         if years_on {
             match library.as_deref() {
@@ -851,7 +880,11 @@ impl GeneratedPlaylistService {
         } else {
             None
         };
-        let (for_you, covers) = if settings.any_for_you() {
+        // Discover Weekly is made from this same walk, when it is due; a failure leaves its list.
+        if let (Some(discover), Some(songs)) = (&self.discover, library.as_deref()) {
+            discover.build_if_due(username, songs, Utc::now()).await;
+        }
+        let (mut for_you, covers) = if settings.any_for_you() {
             self.build_for_you(
                 username,
                 library,
@@ -865,6 +898,21 @@ impl GeneratedPlaylistService {
         } else {
             (IndexMap::new(), Vec::new())
         };
+
+        if let (Some(discover), Some(services)) =
+            (self.discover.as_ref().filter(|d| d.enabled()), &self.for_you)
+        {
+            let entries = discover.entries(username);
+            if !entries.is_empty() {
+                for_you.insert(
+                    for_you_lists::DISCOVER_KIND.to_string(),
+                    entries
+                        .iter()
+                        .map(|entry| stored_entry(entry, &services.responses))
+                        .collect(),
+                );
+            }
+        }
 
         {
             let mut state = self.state.lock();

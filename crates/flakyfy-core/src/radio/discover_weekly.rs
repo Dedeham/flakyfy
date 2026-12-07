@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 
 /// One song a source suggests, with its score (source weight times how close its seed is).
@@ -155,7 +155,7 @@ pub fn weekday_number(name: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{Datelike, TimeZone};
 
     fn c(a: &str, t: &str, s: f64) -> Candidate {
         Candidate {

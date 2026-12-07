@@ -14,6 +14,7 @@ use tracing::{error, info};
 
 use super::library_action_executor::{LibraryActionExecutor, LibraryActionRequest};
 use super::library_action_journal::action_name;
+use super::library_action_policy::{LibraryActionPolicy, RunCaller};
 use crate::services::family::MemberCredentials;
 use crate::services::subsonic::SubsonicProxyService;
 
@@ -162,16 +163,22 @@ impl LibraryActionRatingWorker {
     pub fn check(&self, username: Option<&str>) -> Result<(), RatingIgnored> {
         let settings = self.settings.current();
         let settings = &settings.library_actions;
-        if !settings.enabled {
+        let policy = LibraryActionPolicy::for_run(
+            &RunCaller::App {
+                user: username.map(str::to_string),
+            },
+            settings,
+        );
+        if !policy.on() {
             return Err(RatingIgnored::LibraryActionsOff);
         }
         if !settings.ratings_enabled {
             return Err(RatingIgnored::RatingsOff);
         }
-        let Some(username) = username.filter(|u| !u.trim().is_empty()) else {
+        let Some(_username) = username.filter(|u| !u.trim().is_empty()) else {
             return Err(RatingIgnored::UnknownUser);
         };
-        if !settings.is_allowed(Some(username)) {
+        if !policy.listed() {
             return Err(RatingIgnored::NotAllowed);
         }
         Ok(())
@@ -187,7 +194,8 @@ impl LibraryActionRatingWorker {
         // rating's replacement, which can spend minutes finding and downloading its file.
         if request.action == LibraryAction::Keep {
             let executor = self.executor.clone();
-            tokio::spawn(async move { Self::act(&executor, &request).await });
+            let policy = self.policy_for(&request);
+            tokio::spawn(async move { Self::act(&executor, &request, policy).await });
             return Ok(());
         }
         match self.sender.try_send(request) {
@@ -259,48 +267,88 @@ impl LibraryActionRatingWorker {
                 _ = stopping.cancelled() => break,
             };
             let request = self.refreshed(request);
-            // Only clear a rating the action actually consumed. Leaving it set on a failure
-            // means the user can see it did not take, rather than the rating vanishing and
-            // nothing having happened. Keep never clears it: five stars is also what someone
-            // who loves a track gives it, and Keep changed nothing that needs undoing.
-            if Self::act(&self.executor, &request).await && request.action != LibraryAction::Keep {
-                self.clear_rating(&request).await;
+            // Per-item handling is mandatory: one failed action must not stop the worker.
+            let policy = LibraryActionPolicy::for_run(
+                &RunCaller::App {
+                    user: Some(request.username.clone()),
+                },
+                &self.settings.current().library_actions,
+            );
+            match self
+                .executor
+                .apply(Self::to_action_request(&request, policy))
+                .await
+            {
+                Ok(outcome) => {
+                    info!(
+                        "Library action {} from a rating by {}: {} - {}",
+                        action_name(request.action),
+                        request.username,
+                        outcome.state.name(),
+                        outcome.detail.as_deref().unwrap_or("")
+                    );
+
+                    // Only clear a rating the action actually consumed. Leaving it set on a
+                    // failure means the user can see it did not take, rather than the rating
+                    // vanishing and nothing having happened. Keep never clears it: five stars is
+                    // also what someone who loves a track gives it, and Keep changed nothing that
+                    // needs undoing.
+                    if outcome.consumed() && request.action != LibraryAction::Keep {
+                        self.clear_rating(&request).await;
+                    }
+                }
+                Err(e) => error!(
+                    "Library action from a rating failed for {}: {e:#}",
+                    request.navidrome_id
+                ),
             }
         }
         Ok(())
     }
 
-    /// Applies one rating's action and logs how it went. True when the action consumed the
-    /// rating. A failed action is logged and answers false: it must never stop the worker.
-    async fn act(executor: &Arc<LibraryActionExecutor>, request: &RatingActionRequest) -> bool {
-        match executor.apply(Self::to_action_request(request)).await {
-            Ok(outcome) => {
-                info!(
-                    "Library action {} from a rating by {}: {} - {}",
-                    action_name(request.action),
-                    request.username,
-                    outcome.state.name(),
-                    outcome.detail.as_deref().unwrap_or("")
-                );
-                outcome.consumed()
-            }
-            Err(e) => {
-                error!(
-                    "Library action from a rating failed for {}: {e:#}",
-                    request.navidrome_id
-                );
-                false
-            }
+    /// The policy of the run one rating starts: the rater, under the settings saved now.
+    fn policy_for(&self, request: &RatingActionRequest) -> LibraryActionPolicy {
+        LibraryActionPolicy::for_run(
+            &RunCaller::App {
+                user: Some(request.username.clone()),
+            },
+            &self.settings.current().library_actions,
+        )
+    }
+
+    /// Applies one rating's action and logs how it went. A failed action is logged: it must never
+    /// stop the worker.
+    async fn act(
+        executor: &Arc<LibraryActionExecutor>,
+        request: &RatingActionRequest,
+        policy: LibraryActionPolicy,
+    ) {
+        match executor.apply(Self::to_action_request(request, policy)).await {
+            Ok(outcome) => info!(
+                "Library action {} from a rating by {}: {} - {}",
+                action_name(request.action),
+                request.username,
+                outcome.state.name(),
+                outcome.detail.as_deref().unwrap_or("")
+            ),
+            Err(e) => error!(
+                "Library action from a rating failed for {}: {e:#}",
+                request.navidrome_id
+            ),
         }
     }
 
     /// The executor's request, with the rater's own sign-in, so a replaced song keeps the
     /// favorite they gave it.
-    pub fn to_action_request(request: &RatingActionRequest) -> LibraryActionRequest {
+    pub fn to_action_request(
+        request: &RatingActionRequest,
+        policy: LibraryActionPolicy,
+    ) -> LibraryActionRequest {
         LibraryActionRequest::new(
             request.action,
             request.navidrome_id.clone(),
             request.username.clone(),
+            policy,
         )
         .with_credential(Some(request.credential.clone()))
     }
@@ -598,12 +646,20 @@ mod tests {
     /// The action a rating asks for carries the rater's own sign-in.
     #[test]
     fn rating_carries_the_raters_sign_in() {
-        let request = LibraryActionRatingWorker::to_action_request(&RatingActionRequest {
-            action: LibraryAction::BetterQuality,
-            navidrome_id: "nd-1".into(),
-            username: "alice".into(),
-            credential: sign_in(&[("u", "alice"), ("t", "token"), ("s", "salt")]),
-        });
+        let request = LibraryActionRatingWorker::to_action_request(
+            &RatingActionRequest {
+                action: LibraryAction::BetterQuality,
+                navidrome_id: "nd-1".into(),
+                username: "alice".into(),
+                credential: sign_in(&[("u", "alice"), ("t", "token"), ("s", "salt")]),
+            },
+            LibraryActionPolicy::for_run(
+                &RunCaller::App {
+                    user: Some("alice".into()),
+                },
+                &LibraryActionSettings::default(),
+            ),
+        );
 
         assert_eq!(request.action, LibraryAction::BetterQuality);
         assert_eq!(request.navidrome_id, "nd-1");

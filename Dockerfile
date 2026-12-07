@@ -180,6 +180,8 @@ LABEL org.opencontainers.image.title="flakyfy" \
 
 EXPOSE 8080
 ENV ASPNETCORE_URLS=http://+:8080
+# Flakyfy reads this to know it runs from this image, so the dashboard names a Docker install.
+ENV FLAKYFY_INSTALL=docker
 # glibc's large-allocation threshold stays at its 128 KiB default instead of climbing after the
 # first large free, so memory Flakyfy frees (covers, cover cuts) goes back to the system at once.
 ENV GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072

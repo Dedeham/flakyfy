@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../admin.js', import.meta.url), 'utf8');
-const start = source.indexOf('async function loadTrash()');
+const start = source.indexOf('async function loadTrash(');
 const end = source.indexOf('\n}\n', start) + 3;
 assert.ok(start > 0 && end > start, 'loadTrash is in admin.js');
 

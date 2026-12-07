@@ -798,7 +798,7 @@ async fn everything_else_is_relayed_and_without_a_url_says_so() {
         r.text(),
         "<subsonic-response status=\"failed\" version=\"1.16.1\" xmlns=\"http://subsonic.org/restapi\">\n  \
          <error code=\"0\" message=\"Error connecting to Subsonic server: Flakyfy has no valid Navidrome URL. \
-         Set SUBSONIC_URL (Subsonic__Url) to your Navidrome server, e.g. http://192.168.1.10:4533. It must be an absolute \
+         Set SUBSONIC_URL (Subsonic__Url) to your Navidrome server, e.g. http://10.0.0.10:4533. It must be an absolute \
          URL the Flakyfy container can reach, not localhost.\" />\n</subsonic-response>"
     );
     let r = get_("/rest/getArtists.view?u=a&f=json", &[]).await;

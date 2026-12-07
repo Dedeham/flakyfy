@@ -22,6 +22,7 @@ use super::request_binding::{bind_body, browse_user, error, ok, query, sign_in, 
 use crate::app::AppState;
 use crate::controllers::subsonic::media::serve_path;
 use crate::http::routes::RouteSet;
+use crate::services::library::library_action_policy::{LibraryActionPolicy, RunCaller};
 use crate::services::library::notice_queue::{NoticeOrigin, NoticeQueue, NoticeState};
 use crate::services::library::unsure_songs::{UnsureLabel, UnsureSong, UnsureState, report, suggestions};
 
@@ -154,7 +155,13 @@ fn answering_user(state: &AppState, parts: &axum::http::request::Parts) -> Resul
     let Some(user) = navidrome_user_of(state, parts) else {
         return Err(Box::new(not_signed_in()));
     };
-    if !state.settings.current().library_actions.is_allowed(Some(&user)) {
+    let policy = LibraryActionPolicy::for_run(
+        &RunCaller::App {
+            user: Some(user.clone()),
+        },
+        &state.settings.current().library_actions,
+    );
+    if !policy.listed() {
         return Err(Box::new(error(
             StatusCode::FORBIDDEN,
             format!("{user} is not on the library actions allowlist."),

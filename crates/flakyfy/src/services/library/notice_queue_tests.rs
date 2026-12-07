@@ -883,7 +883,7 @@ fn a_keyless_unproven_review_has_its_own_words_and_cause() {
 fn an_old_queue_file_loads_and_the_debug_fields_are_saved_only_when_set() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("notice-queue.json");
-    let old = r#"{"review|alice|/music/a.flac":{"Key":"review|alice|/music/a.flac","Username":"alice","LocalPath":"/music/a.flac","Artist":"A","Title":"T","Reason":"r"}}"#;
+    let old = r#"[{"Key":"review|alice|/music/a.flac","Username":"alice","LocalPath":"/music/a.flac","Artist":"A","Title":"T","Reason":"r"}]"#;
     std::fs::write(&path, old).expect("written");
     let queue = NoticeQueue::with_path(Some(path.clone()));
     let entry = only(&queue, "alice");

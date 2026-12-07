@@ -1382,18 +1382,18 @@ async fn config_sources_masks_secrets_and_shows_lists() {
         at("Metadata:FetchLyrics").map(|i| i + 1)
     );
     assert_eq!(row("Metadata:LyricsBesideDownloads")["IsSecret"], false);
-    assert_eq!(rows[201]["Key"], "GeneratedPlaylists:Years");
-    assert_eq!(rows[204]["Key"], "GeneratedPlaylists:ArtistCount");
-    assert_eq!(rows[205]["Key"], "LibraryActions:ReviewSweepAutoReplace");
-    assert_eq!(rows[206]["Key"], "LibraryActions:ReviewSweepAutoReplacePerDay");
-    assert_eq!(rows[207]["Key"], "LibraryActions:KeepRatedCopies");
-    assert_eq!(rows[208]["Key"], "Subsonic:DownloadAlbumOnSongStar");
-    assert_eq!(rows[209]["Key"], "Metadata:AnimatedArt");
-    assert_eq!(rows[210]["Key"], "Subsonic:CoverBadge");
-    assert_eq!(rows[211]["Key"], "LibraryActions:YoutubeCheckPerHour");
+    assert_eq!(rows[204]["Key"], "GeneratedPlaylists:Years");
+    assert_eq!(rows[207]["Key"], "GeneratedPlaylists:ArtistCount");
+    assert_eq!(rows[208]["Key"], "LibraryActions:ReviewSweepAutoReplace");
+    assert_eq!(rows[209]["Key"], "LibraryActions:ReviewSweepAutoReplacePerDay");
+    assert_eq!(rows[210]["Key"], "LibraryActions:KeepRatedCopies");
+    assert_eq!(rows[211]["Key"], "Subsonic:DownloadAlbumOnSongStar");
+    assert_eq!(rows[212]["Key"], "Metadata:AnimatedArt");
+    assert_eq!(rows[213]["Key"], "Subsonic:CoverBadge");
+    assert_eq!(rows[214]["Key"], "LibraryActions:YoutubeCheckPerHour");
     assert_eq!(row("LibraryActions:YoutubeCheckPerHour")["IsSecret"], false);
-    assert_eq!(rows[212]["Key"], "LibraryActions:ReviewSweepAutoReplacePreview");
-    assert_eq!(rows[213]["Key"], "Notifications:NotifyMornyeCheck");
+    assert_eq!(rows[215]["Key"], "LibraryActions:ReviewSweepAutoReplacePreview");
+    assert_eq!(rows[216]["Key"], "Notifications:NotifyMornyeCheck");
     assert_eq!(row("Notifications:NotifyMornyeCheck")["IsSecret"], false);
     assert_eq!(row("Subsonic:FolderTemplate")["IsSecret"], false);
     assert_eq!(row("Subsonic:FolderTemplateSingles")["IsSecret"], false);
@@ -1402,9 +1402,9 @@ async fn config_sources_masks_secrets_and_shows_lists() {
         row("LibraryActions:ReviewSweepAutoReplacePreview")["IsSecret"],
         false
     );
-    assert_eq!(rows[214]["Key"], "LibraryActions:YoutubeCheckAutoReplace");
+    assert_eq!(rows[217]["Key"], "LibraryActions:YoutubeCheckAutoReplace");
     assert_eq!(row("LibraryActions:YoutubeCheckAutoReplace")["IsSecret"], false);
-    assert_eq!(rows[215]["Key"], "LibraryActions:YoutubeUnsureAutoReplace");
+    assert_eq!(rows[218]["Key"], "LibraryActions:YoutubeUnsureAutoReplace");
     assert_eq!(row("LibraryActions:YoutubeUnsureAutoReplace")["IsSecret"], false);
     assert_eq!(row("Subsonic:CoverBadge")["IsSecret"], false);
     assert_eq!(row("Subsonic:DownloadAlbumOnSongStar")["IsSecret"], false);

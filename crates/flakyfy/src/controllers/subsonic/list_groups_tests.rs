@@ -192,6 +192,7 @@ async fn every_flakyfy_list_row_says_its_group_in_json_and_xml() {
             Some("liked"),
             Some("rediscover"),
             Some("deepCuts"),
+            Some("discover"),
             None,
             None,
             None,

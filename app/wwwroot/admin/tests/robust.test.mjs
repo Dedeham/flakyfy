@@ -68,30 +68,33 @@ test('lfmRow: a last play without a date has no stray comma or Invalid Date', ()
 });
 
 test('radio stations: a missing track count is left out, not "undefined tracks"', async () => {
-  const { sandbox, els } = run(['loadRadioStatus'], {}, {
+  const { sandbox, els } = run(['loadRadioStatus', 'keyStateFrom', 'peopleText'], { failure: async () => new Error('x'), failureWords: (_, fallback) => fallback, RADIO_READ_WORDS: 'x', ENGINE_TEXT: /$^/, lastFmKeyState: null, radioNotes: {}, drawKeyLines() {}, drawRadioNotes() {} }, {
     '/api/admin/lastfm/radio': { enabled: true, hasApiKey: true, users: [], learning: { plays: 5, needed: 0 }, stations: [{ name: 'Mix', kind: 'artist' }, { name: 'B', kind: 'x', trackCount: 12 }] },
   });
   await sandbox.loadRadioStatus();
   const html = els['radio-status'].innerHTML;
   assert.match(html, /<span>artist<\/span>/);
-  assert.match(html, /x · 12 tracks/);
+  assert.match(html, /x · 12 songs/);
   assert.doesNotMatch(html, /undefined|NaN/);
 });
 
+// What loadFamily reads besides the page: the words for a failed read and the switch on the nav.
+const familyStubs = { failure: async () => new Error('x'), failureWords: (_, fallback) => fallback, FAMILY_READ_FAILED: 'Flakyfy could not read the family. Try again.', setFamilyEnabled() {} };
+
 test('Family: members null still draws the card', async () => {
-  const { sandbox, els } = run(['loadFamily'], { familyRoles: {}, familyEl: (tag, props, ...kids) => ({ tag, kids: kids.flat() }), refreshStatus() {}, confirm: () => true },
+  const { sandbox, els } = run(['loadFamily'], { ...familyStubs, familyRoles: {}, familyEl: (tag, props, ...kids) => ({ tag, kids: kids.flat() }), refreshStatus() {}, confirm: () => true },
     { '/api/admin/family': { enabled: true, members: null, devices: 0, pendingRequests: 0, liveStreams: 0 } });
-  els['family-card'] = { replaceChildren(...c) { this.children = c; } };
+  els['family-sections'] = { replaceChildren(...c) { this.children = c; } };
   await sandbox.loadFamily();
-  assert.ok(els['family-card'].children.length > 0);
-  assert.doesNotMatch(JSON.stringify(els['family-card'].children), /could not read/);
+  assert.ok(els['family-sections'].children.length > 0);
+  assert.doesNotMatch(JSON.stringify(els['family-sections'].children), /could not read/);
 });
 
 test('Family: a non-object answer shows the error line', async () => {
-  const { sandbox, els } = run(['loadFamily'], { familyEl: (tag, props, ...kids) => ({ tag, kids: kids.flat() }) }, { '/api/admin/family': null });
-  els['family-card'] = { replaceChildren(...c) { this.children = c; } };
+  const { sandbox, els } = run(['loadFamily'], { ...familyStubs, familyEl: (tag, props, ...kids) => ({ tag, kids: kids.flat() }) }, { '/api/admin/family': null });
+  els['family-sections'] = { replaceChildren(...c) { this.children = c; } };
   await sandbox.loadFamily();
-  assert.match(JSON.stringify(els['family-card'].children), /could not read the family/);
+  assert.match(JSON.stringify(els['family-sections'].children), /could not read the family/i);
 });
 
 test('animated art wall: an answer without albums changes nothing and does not throw', async () => {

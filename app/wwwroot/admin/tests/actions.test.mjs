@@ -66,6 +66,8 @@ function load({ replies = {}, confirmed = true } = {}) {
     },
     browseAuthenticate: async () => false,
     askConfirm: async () => confirmed,
+    failure: async (reply, fallback) => Object.assign(new Error((await reply.json()).error || fallback), { people: true, status: reply.status }),
+    failureWords: (error, fallback) => (error?.people ? error.message : fallback),
     note: (anchor, message, kind) => notes.push({ message, kind }),
     openTab: page => calls.push({ opened: page }),
     activityTick: () => {},

@@ -4,7 +4,7 @@
 // The words, row details, notes and steps are the apps' own, from their
 // fixtures/stream-versions-words.json.
 //
-//   node --test octo/wwwroot/admin/tests/song_versions.test.mjs
+//   node --test app/wwwroot/admin/tests/song_versions.test.mjs
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,6 +22,7 @@ function slice(from, to) {
 
 const rulesBlock = slice('const VERSION_WORDS = {', '// Choose the version on the page');
 const pageBlock = slice('const VERSION_WORDS = {', '// ── Recently removed');
+const errorsBlock = slice('// ── Errors', '// ── end Errors');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -335,6 +336,7 @@ function page(replies) {
     window: { matchMedia: () => ({ matches: true }) },
     document: { activeElement: null, addEventListener() {} },
     encodeURIComponent,
+    console: { warn() {} },
     parityJson: body => ({ method: 'POST', body: JSON.stringify(body) }),
     parityFetch: async (url, options = {}) => {
       calls.push({ url, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
@@ -344,6 +346,7 @@ function page(replies) {
     },
   };
   vm.createContext(context);
+  vm.runInContext(errorsBlock, context);
   const api = vm.runInContext(`${pageBlock}
     ({ openVersions, chooseVersion, closeVersions, get state() { return versions.state; } })`, context);
   return { api, calls, holder: elements['find-versions'], look: elements['find-look'] };

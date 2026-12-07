@@ -833,3 +833,66 @@ async fn a_review_question_shows_acoust_id_numbers_and_the_page_reads_them() {
         assert!(js.contains(read), "admin.js reads {read}");
     }
 }
+
+#[tokio::test]
+async fn why_songs_are_in_review_counts_causes_and_keeps_the_checks_facts() {
+    use flakyfy_core::fingerprint::{InconclusiveReason, VerificationResult};
+    use flakyfy_core::models::domain::Song;
+
+    let dash = Dashboard::new();
+    let song = Song {
+        artist: "Massive Attack".into(),
+        title: "Teardrop".into(),
+        ..Default::default()
+    };
+    let heard = VerificationResult {
+        reason: InconclusiveReason::NoEntry,
+        source: Some("Soulseek".into()),
+        preview_video: Some("abc123".into()),
+        preview_bit_error: Some(0.31),
+        preview_trusted: Some(true),
+        ..Default::default()
+    };
+    assert!(
+        dash.state
+            .notice_queue
+            .add_review("alice", "/music/a.flac", &song, &heard)
+    );
+    let plain = VerificationResult {
+        reason: InconclusiveReason::BelowThreshold,
+        ..Default::default()
+    };
+    assert!(
+        dash.state
+            .notice_queue
+            .add_review("alice", "/music/b.flac", &song, &plain)
+    );
+
+    // Signed out: no answer. Signed in: counts by cause, origin, source and who raised it.
+    let signed_out = dash.get(None, "/api/admin/notices/why").await;
+    assert_ne!(signed_out.status, StatusCode::OK);
+    let token = dash.token(Some("admin"));
+    let body = dash
+        .get(token.as_deref(), "/api/admin/notices/why?limit=1")
+        .await
+        .json();
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["byCause"]["NoEntry"]["open"], 1);
+    assert_eq!(body["byCause"]["BelowThreshold"]["open"], 1);
+    assert_eq!(body["bySource"]["Soulseek"]["open"], 1);
+    assert_eq!(body["bySource"]["unknown"]["open"], 1);
+    assert_eq!(body["byRaisedBy"]["download"]["open"], 2);
+    assert_eq!(body["byOrigin"]["Download"]["open"], 2);
+    let entries = body["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1, "limit applies");
+    let all = dash.get(token.as_deref(), "/api/admin/notices/why").await.json();
+    let with_video = all["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|e| e["previewVideo"] == "abc123")
+        .expect("the compared one");
+    assert_eq!(with_video["previewBitError"], 0.31);
+    assert_eq!(with_video["previewTrusted"], true);
+    assert!(with_video.get("username").is_none(), "names no one");
+}

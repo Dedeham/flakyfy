@@ -1047,7 +1047,13 @@ impl LibraryYoutubeCheck {
                     // An open question AcoustID could not settle about this file hears it first.
                     asked = !replaced
                         && (self.notices.add_finding(&full, Self::FINDING)
-                            || self.notices.add_library_question(keeper, &full, &song, question));
+                            || self.notices.add_library_question_by(
+                                keeper,
+                                &full,
+                                &song,
+                                question,
+                                "youtube_check",
+                            ));
                     if asked {
                         info!(
                             "Asking {keeper} about '{} - {}' from the library: it sounds nothing like the song on YouTube ({bit_error:.3} of its bits differ)",
@@ -1111,8 +1117,13 @@ impl LibraryYoutubeCheck {
             .record(target, &file.song, &stamp, video, self.clock.now());
         self.unsure.flush();
         let ask = || {
-            self.notices
-                .add_library_question(keeper, full, &file.song, Self::UNSURE_QUESTION)
+            self.notices.add_library_question_by(
+                keeper,
+                full,
+                &file.song,
+                Self::UNSURE_QUESTION,
+                "youtube_check",
+            )
         };
         match action {
             RuleAction::Wait | RuleAction::Settled => (false, false),

@@ -32,7 +32,7 @@ use crate::services::library::library_action_executor::LibraryActionRequest;
 use crate::services::library::library_action_journal::action_name;
 use crate::services::library::library_action_policy::{LibraryActionPolicy, PolicyWhy, RunCaller};
 use crate::services::library::navidrome_song_path_resolver::PathSource;
-use crate::services::library::notice_queue::NamedEnum;
+use crate::services::library::notice_queue::{NamedEnum, NoticeEntry, NoticeKind};
 
 pub fn routes() -> RouteSet {
     RouteSet::new()
@@ -43,6 +43,7 @@ pub fn routes() -> RouteSet {
             get(get_ignored_ratings),
         )
         .route("/api/admin/notices", get(get_notices))
+        .route("/api/admin/notices/why", get(get_notices_why))
         .route("/api/admin/library-actions/replace-now", post(replace_now))
         .route("/api/admin/duplicates/scan", post(scan_duplicates))
         .route("/api/admin/review-sweep", get(get_review_sweep))
@@ -388,6 +389,68 @@ async fn get_notices(State(state): State<AppState>, request: Request) -> Respons
     browse.finish(ok(&json!({
         "entries": entries,
         "duplicateScan": duplicate_scan,
+    })))
+}
+
+/// Why songs are in Review: Review questions counted by cause, origin, source and what raised
+/// them, open and settled apart, plus the last `limit` (default 100, at most 500) with the
+/// checks' facts. Names no person and no path. Gated like [`get_notices`].
+async fn get_notices_why(State(state): State<AppState>, request: Request) -> Response {
+    let (parts, _) = request.into_parts();
+    let browse = browse_user(&state, &parts);
+    if !browse.signed_in() {
+        return browse.finish(sign_in());
+    }
+    let limit = query(&parts.uri, "limit")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let reviews: Vec<_> = state
+        .notice_queue
+        .recent(usize::MAX)
+        .into_iter()
+        .filter(|entry| entry.kind == NoticeKind::Review)
+        .collect();
+    let count_by = |name: &dyn Fn(&NoticeEntry) -> String| {
+        let mut counts = serde_json::Map::new();
+        for entry in &reviews {
+            let group = counts
+                .entry(name(entry))
+                .or_insert_with(|| json!({ "open": 0, "settled": 0 }));
+            let side = if entry.is_open() { "open" } else { "settled" };
+            group[side] = json!(group[side].as_i64().unwrap_or(0) + 1);
+        }
+        Value::Object(counts)
+    };
+    let or_unknown = |value: &Option<String>| value.clone().unwrap_or_else(|| "unknown".to_string());
+    let last: Vec<Value> = reviews
+        .iter()
+        .take(limit)
+        .map(|entry| {
+            json!({
+                "artist": entry.artist,
+                "title": entry.title,
+                "open": entry.is_open(),
+                "state": entry.state.name(),
+                "cause": entry.cause.name(),
+                "origin": entry.origin.name(),
+                "source": or_unknown(&entry.source),
+                "raisedBy": or_unknown(&entry.raised_by),
+                "reason": entry.reason,
+                "previewVideo": entry.preview_video,
+                "previewBitError": entry.preview_bit_error,
+                "previewTrusted": entry.preview_trusted,
+                "createdUtc": utc(&entry.created_utc),
+            })
+        })
+        .collect();
+    browse.finish(ok(&json!({
+        "total": reviews.len(),
+        "byCause": count_by(&|e| e.cause.name().to_string()),
+        "byOrigin": count_by(&|e| e.origin.name().to_string()),
+        "bySource": count_by(&|e| or_unknown(&e.source)),
+        "byRaisedBy": count_by(&|e| or_unknown(&e.raised_by)),
+        "entries": last,
     })))
 }
 

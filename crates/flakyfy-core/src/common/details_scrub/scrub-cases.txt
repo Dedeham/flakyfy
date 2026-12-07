@@ -83,7 +83,7 @@ out: server <server> refused
 in: name@example.com
 out: <email>
 
-in: 10.0.0.20
+in: 192.168.1.20
 out: <ip>
 
 in: [fe80::1]
@@ -166,7 +166,7 @@ out-lines: \u{9}at kotlinx.coroutines.DispatchedTask.run(Unknown Source)
 in:     at _COROUTINE._BOUNDARY._(CoroutineDebugging.kt:46)
 out:     at _COROUTINE._BOUNDARY._(CoroutineDebugging.kt:46)
 
-in: at com.example.Client.connect(10.0.0.20)
+in: at com.example.Client.connect(192.168.1.20)
 out: at com.example.Client.connect(<ip>)
 
 in:    at ./src/audio/mix.rs:12:5
@@ -452,7 +452,7 @@ out-lines: back\\slash \\n stays and A
 filter-server: music.example.com
 filter-server: Den Server
 filter-server: nas
-filter-server: 10.0.0.20
+filter-server: 192.168.1.20
 filter-server: ab
 filter-user: brandon_w
 filter-user: bw
@@ -473,7 +473,7 @@ keep-server: music.example.com
 keep-server: example.com
 keep-server: Den Server
 keep-server: nas
-keep-server: 10.0.0.20
+keep-server: 192.168.1.20
 keep-user: brandon_w
 keep-user: Brandon's Pixel
 keep-user: DESKTOP-4F2K

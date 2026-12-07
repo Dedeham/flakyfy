@@ -184,7 +184,7 @@ async fn a_forged_first_line_never_names_the_client() {
         Method::GET,
         "/test/who",
         &[
-            ("X-Forwarded-For", "10.1.2.5"),
+            ("X-Forwarded-For", "192.168.1.5"),
             ("X-Forwarded-For", "198.51.100.7"),
         ],
         "",
@@ -553,10 +553,10 @@ async fn settings_show_the_parts_of_the_field_octo_cannot_read() {
     let state = AppState::for_tests(AppSettings::default());
     let app = app(state.clone());
     let mut settings = (*state.settings.current()).clone();
-    settings.family.trusted_proxies = "10.0.0.0/8, nonsense 10.1.2.0/33".to_string();
+    settings.family.trusted_proxies = "10.0.0.0/8, nonsense 192.168.1.0/33".to_string();
     state.settings.set(settings);
     let meta = trusted_proxies_meta(&app).await;
-    assert_eq!(meta["Rejected"], json!(["nonsense", "10.1.2.0/33"]));
+    assert_eq!(meta["Rejected"], json!(["nonsense", "192.168.1.0/33"]));
 }
 
 // ---- the Lidarr webhook's throttle -----------------------------------------------------------

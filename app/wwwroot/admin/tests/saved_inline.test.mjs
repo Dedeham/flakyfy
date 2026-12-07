@@ -74,7 +74,7 @@ function world({ markup, doc = parseHtml(`<body>${markup}</body>`), server = {},
     setTimeout: (fn, ms = 0) => {
       const id = nextId++;
       if (ms > 1000) held.set(id, fn);
-      else setTimeout(fn, Math.min(ms, 5)).unref?.();
+      else setTimeout(fn, Math.min(ms, 5));
       return id;
     },
     clearTimeout: id => { held.delete(id); },

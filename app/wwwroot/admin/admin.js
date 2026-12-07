@@ -1174,23 +1174,58 @@ async function refreshStatus() {
   let data = null;
   let words = null;
   try {
-    const r = await api('/api/admin/status');
+    const r = await api('/api/admin/status', { cache: 'no-store' });
     if (!r.ok) throw await failure(r, fallback);
     data = await r.json();
   } catch (error) {
     words = failureWords(error, fallback);
-    if (words === '') return;
+    if (words === '') return '';
   }
-  if (mine <= statusDrawnSeq) return;
+  // A read a newer one already drew over has nothing to add: it counts as done.
+  if (mine <= statusDrawnSeq) return true;
   statusDrawnSeq = mine;
   if (words !== null) {
     drawStatusFailure(words);
-    return;
+    return words;
   }
   try {
     drawStatus(data);
   } catch (error) {
-    drawStatusFailure(failureWords(error, fallback));
+    words = failureWords(error, fallback);
+    drawStatusFailure(words);
+    return words;
+  }
+  return true;
+}
+
+// The button: looks at everything on Status again, not only the status read. It shows that it is
+// working, and says in words, beside "Last refreshed", when it could not.
+let rechecking = false;
+async function recheckStatus() {
+  const button = document.getElementById('status-refresh');
+  if (rechecking) return;
+  rechecking = true;
+  const hadFocus = document.activeElement === button;
+  if (button) {
+    button.classList.add('busy');
+    button.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-label', 'Checking status');
+    button.disabled = true;
+  }
+  note(statusLastChecked, '');
+  try {
+    const [result] = await Promise.all([refreshStatus(), loadAmbient()]);
+    // '' is a cancelled read: nothing to report. Any other string is the words for a failure.
+    if (typeof result === 'string' && result) note(statusLastChecked, result, 'error');
+  } finally {
+    rechecking = false;
+    if (button) {
+      button.classList.remove('busy');
+      button.removeAttribute('aria-busy');
+      button.setAttribute('aria-label', 'Refresh status');
+      button.disabled = false;
+      if (hadFocus) button.focus();
+    }
   }
 }
 
@@ -1436,7 +1471,7 @@ document.getElementById('download-checks-list')?.addEventListener('change', even
   if (input?.checked) turnOnDownloadCheck(input);
 });
 
-document.getElementById('status-refresh')?.addEventListener('click', refreshStatus);
+document.getElementById('status-refresh')?.addEventListener('click', recheckStatus);
 ready.then(refreshStatus);
 // No point probing every service while nobody is looking; catch up when the tab returns.
 setInterval(() => { if (!document.hidden) refreshStatus(); }, 30_000);

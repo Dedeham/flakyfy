@@ -305,19 +305,19 @@ impl DiscoverWeekly {
         let extra = &seeds[..seeds.len().min(EXTRA_SOURCE_SEEDS)];
         if sources.you_tube_music && !self.health.rested("youTubeMusic") {
             found.extend(
-                self.from_youtube_music(extra, 0.7 * sources.you_tube_music_weight, began + TOTAL_BUDGET)
+                self.via_youtube_music(extra, 0.7 * sources.you_tube_music_weight, began + TOTAL_BUDGET)
                     .await,
             );
         }
         if sources.listen_brainz && self.listen_brainz.has_token() && !self.health.rested("listenBrainz") {
             found.extend(
-                self.from_listen_brainz(extra, 0.5 * sources.listen_brainz_weight, began + TOTAL_BUDGET)
+                self.via_listen_brainz(extra, 0.5 * sources.listen_brainz_weight, began + TOTAL_BUDGET)
                     .await,
             );
         }
         if sources.last_fm && self.last_fm.has_api_key() && !self.health.rested("lastFm") {
             found.extend(
-                self.from_last_fm(extra, 0.5 * sources.last_fm_weight, began + TOTAL_BUDGET)
+                self.via_last_fm(extra, 0.5 * sources.last_fm_weight, began + TOTAL_BUDGET)
                     .await,
             );
         }
@@ -359,7 +359,7 @@ impl DiscoverWeekly {
         Ok(count)
     }
 
-    async fn from_youtube_music(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+    async fn via_youtube_music(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
         let mut out = Vec::new();
         for (name, liked) in seeds {
             if Instant::now() >= until {
@@ -389,7 +389,7 @@ impl DiscoverWeekly {
         out
     }
 
-    async fn from_listen_brainz(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+    async fn via_listen_brainz(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
         let mut out = Vec::new();
         for (name, liked) in seeds.iter().take(5) {
             if Instant::now() >= until {
@@ -415,7 +415,7 @@ impl DiscoverWeekly {
         out
     }
 
-    async fn from_last_fm(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
+    async fn via_last_fm(&self, seeds: &[(String, f64)], weight: f64, until: Instant) -> Vec<Found> {
         let mut out = Vec::new();
         for (name, liked) in seeds.iter().take(5) {
             if Instant::now() >= until {

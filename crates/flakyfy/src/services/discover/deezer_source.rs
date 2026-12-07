@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use flakyfy_core::charts::top_songs::CatalogTrack;
 use flakyfy_core::radio::discover_weekly::Candidate;
+use tokio::time::Instant;
 
 use crate::services::metadata::DeezerMetadataService;
 
@@ -35,10 +36,19 @@ impl DeezerSource {
     /// Songs of artists related to the seeds (artist name, how much the account likes them),
     /// scored by the seed's score, the source `weight`, and how close the related artist and the
     /// song rank. Err when Deezer gave nothing for any seed.
-    pub async fn suggest(&self, seeds: &[(String, f64)], weight: f64) -> Result<Vec<Found>, String> {
+    pub async fn suggest(
+        &self,
+        seeds: &[(String, f64)],
+        weight: f64,
+        until: Instant,
+    ) -> Result<Vec<Found>, String> {
         let mut found = Vec::new();
         let mut taken = HashSet::new();
         for (name, liked) in seeds {
+            // A refresh has a deadline: what is found by then is the list.
+            if Instant::now() >= until && !found.is_empty() {
+                break;
+            }
             let Some(seed) = self
                 .deezer
                 .search_artists_on(name, 1, true)
@@ -114,6 +124,10 @@ mod tests {
         (DeezerSource::new(Arc::new(deezer)), server)
     }
 
+    fn far() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(60)
+    }
+
     const SEARCH: &str = r#"{"data":[{"id":5,"name":"Seed","nb_album":3,"nb_fan":9}]}"#;
     const RELATED: &str =
         r#"{"data":[{"id":7,"name":"Seed"},{"id":8,"name":"Neighbour","nb_album":2,"nb_fan":4}]}"#;
@@ -130,7 +144,10 @@ mod tests {
             ("/artist/8/top", vec![TOP]),
         ])
         .await;
-        let found = source.suggest(&[("Seed".to_string(), 2.0)], 1.0).await.unwrap();
+        let found = source
+            .suggest(&[("Seed".to_string(), 2.0)], 1.0, far())
+            .await
+            .unwrap();
         // The seed itself (listed as related) is skipped; the neighbour's two songs are taken.
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].candidate.artist, "Neighbour");
@@ -143,6 +160,11 @@ mod tests {
     async fn an_error_body_is_no_answer() {
         let error = r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#;
         let (source, _server) = source(vec![("/search/artist", vec![error])]).await;
-        assert!(source.suggest(&[("Seed".to_string(), 1.0)], 1.0).await.is_err());
+        assert!(
+            source
+                .suggest(&[("Seed".to_string(), 1.0)], 1.0, far())
+                .await
+                .is_err()
+        );
     }
 }

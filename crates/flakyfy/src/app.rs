@@ -62,6 +62,8 @@ use crate::services::common::IAcquisitionActivity;
 use crate::services::common::TopSongsService;
 use crate::services::common::album_gates::AlbumGates;
 use crate::services::cover_art::{AnimatedArt, ArtworkHints, HintedArtwork};
+use crate::services::discover::deezer_source::DeezerSource;
+use crate::services::discover::{DiscoverStore, DiscoverWeekly};
 use crate::services::family::LibraryWriteGate as FamilyWriteGate;
 use crate::services::family::family_playlist_store::FamilyKept;
 use crate::services::family::request_service::{
@@ -3029,7 +3031,10 @@ impl Radio {
                 Arc::new(YouTubeMusicClient::new(settings)),
                 settings.clone(),
             )),
-            Arc::new(ListenBrainzRadioSource::new(listen_brainz, settings.clone())),
+            Arc::new(ListenBrainzRadioSource::new(
+                listen_brainz.clone(),
+                settings.clone(),
+            )),
             Arc::new(SoundsAlikeRadioSource::new(sonic_store.clone(), settings.clone())),
         ];
         let sources = Arc::new(RadioSourceSet::new(
@@ -3129,6 +3134,16 @@ impl Radio {
                 })
             }),
         ));
+        // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
+        let discover = Arc::new(DiscoverWeekly::new(
+            Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+            settings.clone(),
+            DeezerSource::new(Arc::clone(deezer)),
+            Arc::new(YouTubeMusicClient::new(settings)),
+            listen_brainz.clone(),
+            integrations.last_fm.clone(),
+            stores.external_id_registry.clone(),
+        ));
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),
@@ -3141,7 +3156,8 @@ impl Radio {
             })
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
-            .with_last_fm(integrations.last_fm.clone()),
+            .with_last_fm(integrations.last_fm.clone())
+            .with_discover(discover),
         );
         Radio {
             state,

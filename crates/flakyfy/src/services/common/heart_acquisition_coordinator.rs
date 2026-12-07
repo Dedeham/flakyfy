@@ -713,6 +713,22 @@ struct ChainDropped {
     ended: bool,
 }
 
+/// An import asks Mornye (Spotify's catalog, with the ISRC) before Soulseek and YouTube, whatever
+/// the global placement says. Mornye is in `steps` only when it is on and has a song step; with
+/// no hit its step fails and the walk goes on in the usual order.
+pub(crate) fn mornye_first_for_imports(
+    mut steps: Vec<HeartDownloadSource>,
+    origin: AcquisitionOrigin,
+) -> Vec<HeartDownloadSource> {
+    if origin == AcquisitionOrigin::Import
+        && let Some(at) = steps.iter().position(|s| *s == HeartDownloadSource::Mornye)
+    {
+        let mornye = steps.remove(at);
+        steps.insert(0, mornye);
+    }
+    steps
+}
+
 impl Drop for ChainDropped {
     fn drop(&mut self) {
         if self.ended {
@@ -6744,6 +6760,7 @@ impl HeartAcquisitionCoordinator {
                 *step != HeartDownloadSource::Lidarr || (lidarr && *target == AcquisitionTarget::Shared)
             })
             .collect();
+        let steps = mornye_first_for_imports(steps, origin);
         let members = self.lossless_members(&steps);
         // A file one of these gates could not tell apart from another version was passed over.
         let mut undecided = false;

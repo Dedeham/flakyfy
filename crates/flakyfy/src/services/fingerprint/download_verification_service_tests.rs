@@ -1525,10 +1525,6 @@ fn confirmed_by_preview_turns_a_lone_link_into_a_confirmation_and_leaves_the_res
     // Every other verdict is left as it was.
     for other in [
         VerificationResult {
-            reason: InconclusiveReason::NoEntry,
-            ..Default::default()
-        },
-        VerificationResult {
             verdict: VerificationVerdict::Mismatch,
             recording_id: Some("rec".into()),
             ..Default::default()
@@ -1544,6 +1540,22 @@ fn confirmed_by_preview_turns_a_lone_link_into_a_confirmation_and_leaves_the_res
             other
         );
     }
+}
+
+#[test]
+fn confirmed_by_preview_confirms_a_file_acoustid_has_no_entry_for() {
+    let no_entry = VerificationResult {
+        reason: InconclusiveReason::NoEntry,
+        ..Default::default()
+    };
+    let confirmed = DownloadVerificationService::confirmed_by_preview(no_entry);
+    assert_eq!(confirmed.verdict, VerificationVerdict::Confirmed);
+    assert_eq!(confirmed.reason, InconclusiveReason::None);
+    assert_eq!(
+        confirmed.evidence.as_deref(),
+        Some("the song's YouTube stream agrees")
+    );
+    assert!(!confirmed.needs_review());
 }
 
 #[test]

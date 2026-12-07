@@ -2536,6 +2536,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   }
   .sidebar.nav-open .sidebar-footer .btn-block { width: auto; }
   .sidebar.nav-open:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 320px; }
+  .sidebar.nav-open:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 320px; }
   .sidebar.nav-open ~ .content .banner-dock { display: none; }
   .nav-group-item { height: 48px; }
   .content { --content-pad: 16px; }
@@ -2589,8 +2590,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   .nav-group-item .icon { width: 20px; height: 20px; }
   .group-flag { position: absolute; top: 6px; right: 8px; margin: 0; }
   .sidebar-footer { padding: var(--s-m); }
-  .sidebar .update-card { left: var(--s-m); right: var(--s-m); margin: 0 0 var(--s-m); padding: 0; background: none; }
-  .sidebar:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 60px; }
+  .sidebar .update-card { margin: 0 0 var(--s-m); padding: 0; background: none; }
   .sidebar .update-card-head, .sidebar .update-card-text, .sidebar .update-card-actions .link-btn { display: none; }
   .sidebar .update-card-actions { justify-content: center; }
   #update-banner-go { width: var(--hit); height: var(--hit); padding: 0; font-size: 0; border-radius: 50%; }
@@ -2651,10 +2651,10 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 
 /* -- Updates: the banner, the About card, and the release notes -- */
 .notice-update::before { background: var(--info); }
-/* Out of flow above the footer: its late arrival moves nothing. */
-.sidebar-footer { position: relative; }
-.update-card { position: absolute; left: var(--s-l); right: var(--s-l); bottom: 100%; margin: 0 0 var(--s-l); padding: 15px; border-radius: var(--r-card-in); background: var(--surface-2); }
-.sidebar:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 150px; }
+/* In the footer's own flow: the menu above it scrolls and shrinks, so the card never covers it. */
+.sidebar-footer { flex: none; }
+.sidebar-nav { min-height: 0; }
+.update-card { margin: 0 0 var(--s-l); padding: 15px; border-radius: var(--r-card-in); background: var(--surface-2); }
 .update-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-m); font-size: var(--t-table); }
 .update-card-x { width: 28px; height: 28px; min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--mute); }
 .update-card-x:hover { background: var(--surface-3); color: var(--ink); }

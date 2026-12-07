@@ -3,6 +3,7 @@
 
 pub mod deezer_source;
 pub mod store;
+pub mod trash;
 pub mod weekly;
 
 pub use store::{AccountState, DiscoverStore, Pick};

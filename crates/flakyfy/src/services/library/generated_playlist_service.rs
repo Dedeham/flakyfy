@@ -882,6 +882,7 @@ impl GeneratedPlaylistService {
         };
         // Discover Weekly is made from this same walk, when it is due; a failure leaves its list.
         if let (Some(discover), Some(songs)) = (&self.discover, library.as_deref()) {
+            discover.note_walk(username, songs);
             discover.build_if_due(username, songs, Utc::now()).await;
         }
         let (mut for_you, covers) = if settings.any_for_you() {

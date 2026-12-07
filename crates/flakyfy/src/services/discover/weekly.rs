@@ -3,20 +3,23 @@
 //! the [`DiscoverStore`]. A failed build changes nothing, so last week's list stays.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
 use flakyfy_core::charts::top_songs::CatalogTrack;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists::{self, TopArtist};
-use flakyfy_core::library::generated_playlist_service::str_of;
+use flakyfy_core::library::generated_playlist_service::{int_of, str_of};
 use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, pick, song_key, week_index};
 use flakyfy_core::settings::SettingsStore;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::deezer_source::{DeezerSource, Found};
 use super::store::{DiscoverStore, Pick};
+use super::trash::{TrashLibrary, sweep};
 use crate::services::last_fm::LastFmService;
 use crate::services::library::for_you_lists::{CatalogSeed, Entry, mint};
 use crate::services::listen_brainz::ListenBrainzRadioClient;
@@ -39,6 +42,8 @@ pub struct DiscoverWeekly {
     listen_brainz: Arc<ListenBrainzRadioClient>,
     last_fm: Arc<LastFmService>,
     registry: Arc<ExternalIdRegistry>,
+    /// Where last week's unkept songs go; set once the library actions exist.
+    trash: OnceLock<Arc<dyn TrashLibrary>>,
 }
 
 /// How much the account likes an artist: hearts count most, plays next (capped).
@@ -77,7 +82,56 @@ impl DiscoverWeekly {
             listen_brainz,
             last_fm,
             registry,
+            trash: OnceLock::new(),
         }
+    }
+
+    pub fn use_trash(&self, library: Arc<dyn TrashLibrary>) {
+        let _ = self.trash.set(library);
+    }
+
+    /// Notes which listed songs the account hearted (or gave five stars), as its walk shows.
+    pub fn note_walk(&self, user: &str, library: &[Node]) {
+        let state = self.store.get(user);
+        let listed: HashSet<&str> = state
+            .list
+            .iter()
+            .chain(state.previous.iter())
+            .map(|pick| pick.key.as_str())
+            .collect();
+        if listed.is_empty() {
+            return;
+        }
+        let mut hearted: Vec<String> = library
+            .iter()
+            .filter(|song| {
+                str_of(song, "starred").is_some_and(|at| !at.is_empty()) || int_of(song, "userRating") >= 5
+            })
+            .map(|song| {
+                song_key(
+                    str_of(song, "artist").unwrap_or(""),
+                    str_of(song, "title").unwrap_or(""),
+                )
+            })
+            .filter(|key| listed.contains(key.as_str()))
+            .collect();
+        hearted.sort();
+        hearted.dedup();
+        self.store.note_hearted(user, hearted);
+    }
+
+    /// The worker: the trash step every hour.
+    pub async fn run(self: Arc<Self>, stopping: CancellationToken) -> anyhow::Result<()> {
+        while !stopping.is_cancelled() {
+            if let Some(library) = self.trash.get() {
+                sweep(&self.store, library.as_ref(), Utc::now()).await;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(std::time::Duration::from_secs(3600)) => {}
+                () = stopping.cancelled() => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn enabled(&self) -> bool {

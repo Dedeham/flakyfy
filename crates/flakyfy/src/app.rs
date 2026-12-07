@@ -63,6 +63,7 @@ use crate::services::common::TopSongsService;
 use crate::services::common::album_gates::AlbumGates;
 use crate::services::cover_art::{AnimatedArt, ArtworkHints, HintedArtwork};
 use crate::services::discover::deezer_source::DeezerSource;
+use crate::services::discover::trash::LiveTrash;
 use crate::services::discover::{DiscoverStore, DiscoverWeekly};
 use crate::services::family::LibraryWriteGate as FamilyWriteGate;
 use crate::services::family::family_playlist_store::FamilyKept;
@@ -2954,6 +2955,7 @@ struct Radio {
     warmup: Arc<LastFmRadioWarmupService>,
     refresh_worker: Arc<LastFmRadioRefreshWorker>,
     generated_playlists: Arc<GeneratedPlaylistService>,
+    discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
     song_radio: Arc<SongRadioService>,
     outcomes: Arc<RadioOutcomeStore>,
@@ -3157,9 +3159,10 @@ impl Radio {
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
-            .with_discover(discover),
+            .with_discover(discover.clone()),
         );
         Radio {
+            discover,
             state,
             refresh_queue,
             sessions,
@@ -3188,6 +3191,8 @@ impl Radio {
         workers.register("LastFmRadioRefreshWorker", move |stopping| {
             refresh.clone().run(stopping)
         });
+        let discover = self.discover.clone();
+        workers.register("DiscoverWeekly", move |stopping| discover.clone().run(stopping));
         let sonic = self.sonic_worker.clone();
         workers.register("SonicAnalysisWorker", move |stopping| sonic.clone().run(stopping));
         // The tempo of the profiles saved before tempos were kept, read once a start, while
@@ -4260,6 +4265,11 @@ impl AppState {
             &acquisition,
             &clients.music_brainz,
         );
+        radio.discover.use_trash(Arc::new(LiveTrash::new(
+            navidrome.navidrome_playlist_api.clone(),
+            library_actions.executor.clone(),
+            settings.clone(),
+        )));
         radio.register_workers(&workers);
         let prefetch = prefetch_service(
             &settings,

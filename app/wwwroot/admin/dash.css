@@ -3199,3 +3199,14 @@ section:is([data-pane="imports"], [data-pane="health"], [data-pane="lossy"], [da
 /* Listening draws its charts from --accent-rgb, which listening.js sets from the playing cover on
    <html>. The dashboard has one accent (blue, for links and focus), so the charts stay white here. */
 section[data-pane="listening"] { --accent-rgb: 255 255 255; }
+
+/* Why songs are in Review: filled only when asked for, and it holds its height from the first paint of
+   the loading line, so the table arriving moves nothing below it. */
+#review-why { padding: 0 var(--s-xl); }
+#review-why:empty { display: none; }
+#review-why:not(:empty) { min-height: 260px; padding-bottom: var(--s-xl); }
+.review-why-chips { display: flex; flex-wrap: wrap; gap: var(--s-sm, 6px); margin-bottom: var(--s-md, 12px); }
+.review-why-chips .chip { cursor: pointer; }
+.review-why-chips .chip[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+#review-why .config-table { max-height: 380px; overflow-y: auto; }
+.review-why-row { grid-template-columns: 2fr 1.2fr 1fr 1fr 1.4fr 1.2fr; }

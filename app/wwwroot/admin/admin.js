@@ -5197,6 +5197,84 @@ function showNotices() {
 
 document.getElementById('notices-refresh')?.addEventListener('click', showNotices);
 
+// Why songs are in Review: pure logic
+// Count chips for the groups of a /api/admin/notices/why answer: [{ group, name, count }], biggest
+// first inside each group. Open and settled questions count together.
+const whyGroups = [['byCause', 'Cause'], ['bySource', 'Source'], ['byRaisedBy', 'Raised by']];
+function whyChips(body) {
+  const chips = [];
+  for (const [group] of whyGroups) {
+    const counts = Object.entries((body && body[group]) || {})
+      .map(([name, c]) => ({ group, name, count: (c.open || 0) + (c.settled || 0) }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    chips.push(...counts);
+  }
+  return chips;
+}
+// The table rows a chip leaves: none chosen shows all. A chip is { group, name } as whyChips makes it.
+function whyRows(entries, chip) {
+  const field = { byCause: 'cause', bySource: 'source', byRaisedBy: 'raisedBy' };
+  const list = Array.isArray(entries) ? entries : [];
+  return chip ? list.filter(entry => entry[field[chip.group]] === chip.name) : list;
+}
+// "31% of bits differ", or a dash where the file was never compared.
+function whyBitError(entry) {
+  return typeof entry.previewBitError === 'number' ? `${Math.round(entry.previewBitError * 100)}% of bits differ` : 'none';
+}
+// End of the why pure logic.
+
+let reviewWhyBody = null;
+let reviewWhyChip = null;
+function drawReviewWhy() {
+  const holder = document.getElementById('review-why');
+  if (!holder || !reviewWhyBody) return;
+  const body = reviewWhyBody;
+  const chips = whyChips(body);
+  const rows = whyRows(body.entries, reviewWhyChip);
+  const same = chip => reviewWhyChip && reviewWhyChip.group === chip.group && reviewWhyChip.name === chip.name;
+  holder.innerHTML = `
+    <div class="review-why-chips" role="group" aria-label="Filter by">
+      ${chips.map((chip, i) => `<button type="button" class="chip" data-why-chip="${i}" aria-pressed="${same(chip) ? 'true' : 'false'}">${esc(whyGroups.find(g => g[0] === chip.group)[1])}: ${esc(chip.name)} <b>${chip.count}</b></button>`).join('')}
+    </div>
+    <div class="config-table">
+      <div class="config-row config-row-head review-why-row"><span>Song</span><span>Cause</span><span>Source</span><span>Check</span><span>Video link</span><span>Bit error</span></div>
+      ${rows.map(entry => `
+      <div class="config-row review-why-row">
+        <span class="key">${esc(entry.artist)} - ${esc(entry.title)}</span>
+        <span class="value">${esc(entry.cause)}</span>
+        <span class="value">${esc(entry.source)}</span>
+        <span class="value">${esc(entry.raisedBy)}</span>
+        <span class="value">${entry.previewVideo ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(entry.previewVideo)}" target="_blank" rel="noopener noreferrer">${esc(entry.previewVideo)}</a>${entry.previewTrusted === false ? ' (unconfirmed)' : ''}` : 'none'}</span>
+        <span class="value">${esc(whyBitError(entry))}</span>
+      </div>`).join('') || stateBlock('empty', 'No question matches.')}
+    </div>`;
+  holder.querySelectorAll('[data-why-chip]').forEach(button => button.addEventListener('click', () => {
+    const chip = chips[Number(button.dataset.whyChip)];
+    reviewWhyChip = same(chip) ? null : { group: chip.group, name: chip.name };
+    drawReviewWhy();
+  }));
+}
+
+async function showReviewWhy() {
+  const holder = document.getElementById('review-why');
+  if (!holder) return;
+  holder.innerHTML = stateBlock('loading', 'Loading…');
+  try {
+    let response = await api('/api/admin/notices/why?limit=100', { credentials: 'same-origin' });
+    if (response.status === 401 && await browseAuthenticate(holder)) {
+      response = await api('/api/admin/notices/why?limit=100', { credentials: 'same-origin' });
+    }
+    if (!response.ok) throw await failure(response, 'Flakyfy could not load why songs are in Review. Try again.');
+    reviewWhyBody = await response.json();
+    reviewWhyChip = null;
+    if (!reviewWhyBody.total) { holder.innerHTML = stateBlock('empty', 'Nothing is in Review.'); return; }
+    drawReviewWhy();
+  } catch (error) {
+    holder.innerHTML = stateBlock('error', failureWords(error, 'Flakyfy could not load why songs are in Review. Try again.'));
+  }
+}
+document.getElementById('review-why-refresh')?.addEventListener('click', showReviewWhy);
+
 // Replace now: Wrong song for a song Review asks about, as you, instead of adding it to the playlist.
 document.getElementById('notices-list')?.addEventListener('click', async event => {
   const button = event.target.closest('[data-replace-now]');

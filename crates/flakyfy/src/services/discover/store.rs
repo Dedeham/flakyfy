@@ -47,6 +47,11 @@ pub struct AccountState {
     pub due: bool,
     /// Songs per source in the last list.
     pub counts: BTreeMap<String, usize>,
+    /// Last week's list, waiting for the trash step that follows the next build.
+    pub previous: Vec<Pick>,
+    pub previous_utc: Option<DateTime<Utc>>,
+    /// Keys of listed songs this account hearted or gave five stars, from its latest library walk.
+    pub hearted: Vec<String>,
 }
 
 pub struct DiscoverStore {
@@ -112,6 +117,11 @@ impl DiscoverStore {
             }
             let over = state.history.len().saturating_sub(HISTORY_LIMIT);
             state.history.drain(..over);
+            // A rebuild within the same week keeps the earlier week's list as the previous one.
+            if state.week != Some(week) && !state.list.is_empty() {
+                state.previous = std::mem::take(&mut state.list);
+                state.previous_utc = Some(now);
+            }
             state.week = Some(week);
             state.built_utc = Some(now);
             state.last_error = None;
@@ -119,6 +129,13 @@ impl DiscoverStore {
             state.counts = counts;
             state.list = list;
         });
+    }
+
+    /// Notes which of the account's listed songs it hearted, as its library walk shows.
+    pub fn note_hearted(&self, user: &str, hearted: Vec<String>) {
+        if self.get(user).hearted != hearted {
+            self.update(user, |state| state.hearted = hearted);
+        }
     }
 
     /// Records a failed build: the last list stays, so the account never loses its list.
@@ -165,6 +182,18 @@ mod tests {
         let state = store.get("a");
         assert_eq!(state.list.len(), 1);
         assert_eq!(state.last_error.as_deref(), Some("deezer: down"));
+    }
+
+    #[test]
+    fn a_new_week_keeps_the_old_list_as_previous_and_a_rebuild_in_the_same_week_does_not() {
+        let store = DiscoverStore::new(None);
+        store.record_build("a", 1, vec![pick("one|1", "deezer")], Utc::now());
+        store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
+        assert_eq!(store.get("a").previous[0].key, "one|1");
+        store.record_build("a", 2, vec![pick("three|3", "deezer")], Utc::now());
+        let state = store.get("a");
+        assert_eq!(state.previous[0].key, "one|1");
+        assert_eq!(state.list[0].key, "three|3");
     }
 
     #[test]

@@ -45,7 +45,10 @@ impl NoticeReconcile {
             return;
         }
         let policy = LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, settings);
-        let Some(keeper) = policy.roster().and_then(|roster| roster.keeper(None)) else {
+        let Some(roster) = policy.roster() else {
+            return;
+        };
+        let Some(keeper) = roster.keeper(None) else {
             return;
         };
         let title = settings.notice_title(NoticeKind::Review);
@@ -61,9 +64,7 @@ impl NoticeReconcile {
             return;
         }
         queue.note_keeper_without_playlist(false);
-        let moved = queue.hand_over(&keeper, |user| {
-            settings.is_allowed(Some(user)) && has_review(user)
-        });
+        let moved = queue.hand_over(&keeper, |user| roster.lists(Some(user)) && has_review(user));
         if moved > 0 {
             info!("{moved} question(s) nobody could see went to {keeper}");
         }

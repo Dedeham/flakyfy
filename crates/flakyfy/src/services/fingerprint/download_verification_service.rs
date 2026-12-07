@@ -1492,15 +1492,14 @@ impl DownloadVerificationService {
         }
     }
 
-    /// A lone link to the recording asked for, backed by a believed YouTube preview: two words
-    /// that agree, so the file is confirmed as that recording. Every other verdict, a lone link to
-    /// another song among them (there is no recording to confirm it as), is returned unchanged.
+    /// A lone link to the recording asked for, or a file AcoustID has no entry for, backed by a
+    /// believed YouTube preview that the file sounds like: confirmed. Every other verdict, a lone
+    /// link to another song among them (there is no recording to confirm it as), is unchanged.
     pub(crate) fn confirmed_by_preview(verdict: VerificationResult) -> VerificationResult {
         let names_recording = verdict.recording_id.as_deref().is_some_and(|id| !id.is_empty());
-        if verdict.verdict != VerificationVerdict::Inconclusive
-            || verdict.reason != InconclusiveReason::LoneLink
-            || !names_recording
-        {
+        let lone_link = verdict.reason == InconclusiveReason::LoneLink && names_recording;
+        let no_entry = verdict.reason == InconclusiveReason::NoEntry;
+        if verdict.verdict != VerificationVerdict::Inconclusive || !(lone_link || no_entry) {
             return verdict;
         }
         VerificationResult {

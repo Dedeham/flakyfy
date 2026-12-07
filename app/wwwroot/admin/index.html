@@ -10,6 +10,7 @@
        /admin, /admin/, or /admin/index.html. -->
   <link rel="preload" href="/admin/fonts/inter-latin-features.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/admin/listening.css" />
+  <link rel="stylesheet" href="/admin/radio-page.css" />
   <link rel="stylesheet" href="/admin/dash.css" />
   <link rel="stylesheet" href="/admin/octo-2026-12-05.css" />
   <link rel="stylesheet" href="/admin/crashes.css" />
@@ -3035,6 +3036,77 @@
           </form>
         </div>
 
+        <div class="set-section" data-spot="discover-weekly">
+          <div class="set-head">
+            <h3 class="set-title">Discover Weekly</h3>
+            <p class="set-desc">A fresh list of new songs for every account, made again every week as a Made for you list. It never repeats a song from an earlier week or one the account already has. Songs that nobody hearts or puts in a playlist go to Recently removed after the next list, where they can be put back.</p>
+          </div>
+          <form data-section="discover-weekly" class="set-card" id="discover-weekly-form">
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Discover Weekly</div><div class="set-info-d">Off removes the list from every account.</div></div>
+              <label class="switch"><input type="checkbox" id="f-dw-enabled" name="DiscoverWeekly.Enabled" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Songs <span class="set-opt">10 to 100</span></div></div>
+              <input class="set-input" name="DiscoverWeekly.Size" type="number" min="10" max="100" value="50" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">New list on</div><div class="set-info-d">The day a new list starts.</div></div>
+              <select class="set-input" name="DiscoverWeekly.Day">
+                <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+              </select>
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Most songs of one artist <span class="set-opt">1 to 20</span></div></div>
+              <input class="set-input" name="DiscoverWeekly.MaxPerArtist" type="number" min="1" max="20" value="5" />
+            </div>
+          </form>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Accounts</div><div class="set-info-d" id="dw-summary" aria-live="polite">Loading.</div></div>
+              <div class="dw-accounts-wrap">
+                <table class="radio-outcomes"><thead><tr><th>Account</th><th>Songs</th><th>Last build</th><th>Status</th><th>From</th></tr></thead><tbody id="dw-accounts"></tbody></table>
+              </div>
+              <div class="dw-picker">
+                <label for="dw-user" class="set-info-d">Show or rebuild</label>
+                <select class="set-input" id="dw-user"><option value="">Loading</option></select>
+                <button class="btn btn-ghost" type="button" id="dw-preview-btn"><span>Preview list</span></button>
+                <button class="btn btn-ghost" type="button" id="dw-rebuild-btn"><span>Rebuild now</span></button>
+              </div>
+              <ol class="dw-preview" id="dw-preview" aria-live="polite" aria-label="Preview of the list"></ol>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-section" data-spot="source-health">
+          <div class="set-head">
+            <h3 class="set-title">Source health</h3>
+            <p class="set-desc">Once a day Flakyfy asks each source that is on for a few songs. Three misses in a row rest a source until it answers again. Test now asks it at once, for Drake.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row src-row" data-source="deezer">
+              <div class="set-info"><div class="set-info-t">Deezer</div><div class="set-info-d src-err" data-role="err">&nbsp;</div><div class="set-info-d src-samples" data-role="samples" aria-live="polite">&nbsp;</div></div>
+              <span class="src-pill" data-role="pill" data-state="unknown">not checked</span>
+              <button class="btn btn-ghost" type="button" data-test="deezer"><span>Test now</span></button>
+            </div>
+            <div class="set-row src-row" data-source="youTubeMusic">
+              <div class="set-info"><div class="set-info-t">YouTube Music</div><div class="set-info-d src-err" data-role="err">&nbsp;</div><div class="set-info-d src-samples" data-role="samples" aria-live="polite">&nbsp;</div></div>
+              <span class="src-pill" data-role="pill" data-state="unknown">not checked</span>
+              <button class="btn btn-ghost" type="button" data-test="youTubeMusic"><span>Test now</span></button>
+            </div>
+            <div class="set-row src-row" data-source="listenBrainz">
+              <div class="set-info"><div class="set-info-t">ListenBrainz</div><div class="set-info-d src-err" data-role="err">&nbsp;</div><div class="set-info-d src-samples" data-role="samples" aria-live="polite">&nbsp;</div></div>
+              <span class="src-pill" data-role="pill" data-state="unknown">not checked</span>
+              <button class="btn btn-ghost" type="button" data-test="listenBrainz"><span>Test now</span></button>
+            </div>
+            <div class="set-row src-row" data-source="lastFm">
+              <div class="set-info"><div class="set-info-t">Last.fm</div><div class="set-info-d src-err" data-role="err">&nbsp;</div><div class="set-info-d src-samples" data-role="samples" aria-live="polite">&nbsp;</div></div>
+              <span class="src-pill" data-role="pill" data-state="unknown">not checked</span>
+              <button class="btn btn-ghost" type="button" data-test="lastFm"><span>Test now</span></button>
+            </div>
+          </div>
+        </div>
+
         <div class="set-section">
           <div class="set-head">
             <h3 class="set-title">Radio sources</h3>
@@ -3043,6 +3115,11 @@
           <form data-section="radio-sources" class="set-card" id="radio-sources-form">
             <div class="set-row">
               <div class="set-info"><div class="set-info-t">Last.fm</div><div class="set-info-d" id="radio-lastfm-line">Used while a Last.fm key works.</div></div>
+              <label class="switch"><input type="checkbox" name="RadioSources.LastFm" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Deezer</div><div class="set-info-d">Artists related to the ones you play, and their top songs. No key needed. The first source of Discover Weekly.</div></div>
+              <label class="switch"><input type="checkbox" name="RadioSources.Deezer" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row">
               <div class="set-info"><div class="set-info-t">YouTube Music</div><div class="set-info-d">YouTube Music's radio for the song. It knows uploads Last.fm has never heard of.</div></div>
@@ -3071,6 +3148,7 @@
             </div>
             <details class="set-more">
               <summary>How much each source counts</summary>
+              <div class="set-row stack"><div class="set-info"><div class="set-info-t">Deezer</div><div class="set-info-d">Default: 1.0.</div></div><input class="set-input" name="RadioSources.DeezerWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">YouTube Music</div><div class="set-info-d">0 to 3. 0 leaves the source out. Default: 1.0.</div></div><input class="set-input" name="RadioSources.YouTubeMusicWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">Last.fm</div><div class="set-info-d">Default: 0.9.</div></div><input class="set-input" name="RadioSources.LastFmWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">ListenBrainz</div><div class="set-info-d">Default: 0.7.</div></div><input class="set-input" name="RadioSources.ListenBrainzWeight" type="number" min="0" max="3" step="0.1" /></div>
@@ -4127,6 +4205,7 @@
   </div>
 
   <script src="/admin/listening.js"></script>
+  <script src="/admin/radio-page.js"></script>
   <script src="/admin/crashes.js"></script>
   <script src="/admin/admin.js"></script>
 </body>

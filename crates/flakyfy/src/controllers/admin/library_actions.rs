@@ -30,7 +30,7 @@ use crate::http::routes::RouteSet;
 use crate::services::common::shown_names::shown_one;
 use crate::services::library::library_action_executor::LibraryActionRequest;
 use crate::services::library::library_action_journal::action_name;
-use crate::services::library::library_action_policy::{LibraryActionPolicy, RunCaller};
+use crate::services::library::library_action_policy::{LibraryActionPolicy, PolicyWhy, RunCaller};
 use crate::services::library::navidrome_song_path_resolver::PathSource;
 use crate::services::library::notice_queue::NamedEnum;
 
@@ -228,21 +228,20 @@ async fn replace_now(State(state): State<AppState>, request: Request) -> Respons
     let Some(user) = navidrome_user_of(&state, &parts) else {
         return not_signed_in();
     };
-    let actions = state.settings.current().library_actions.clone();
-    let refusal = if !actions.enabled {
-        Some("Library actions are off. Turn them on to replace songs.".to_string())
-    } else if !actions.is_allowed(Some(&user)) {
-        Some(format!("{user} is not on the library actions allowlist."))
-    } else if !actions
-        .effective_actions()
-        .into_iter()
-        .any(|entry| entry.action == LibraryAction::WrongSong && entry.enabled)
-    {
-        Some("The Wrong song action is off under Library actions. Turn it on to replace songs.".to_string())
-    } else if actions.dry_run {
-        Some("Dry run is on, so nothing is replaced.".to_string())
-    } else {
-        None
+    let policy = LibraryActionPolicy::for_run(
+        &RunCaller::App {
+            user: Some(user.clone()),
+        },
+        &state.settings.current().library_actions,
+    );
+    let refusal = match policy.may(LibraryAction::WrongSong) {
+        Err(PolicyWhy::Off) => Some("Library actions are off. Turn them on to replace songs.".to_string()),
+        Err(PolicyWhy::NotListed) => Some(format!("{user} is not on the library actions allowlist.")),
+        Err(PolicyWhy::ActionOff(_)) => Some(
+            "The Wrong song action is off under Library actions. Turn it on to replace songs.".to_string(),
+        ),
+        Ok(()) if policy.rehearse() => Some("Rehearsal is on, so nothing is replaced.".to_string()),
+        Ok(()) => None,
     };
     if let Some(refusal) = refusal {
         return error(StatusCode::BAD_REQUEST, &refusal);
@@ -288,12 +287,6 @@ async fn replace_now(State(state): State<AppState>, request: Request) -> Respons
     let executor = state.library_action_executor.clone();
     let (artist, title) = (entry.artist.clone(), entry.title.clone());
     let asker = user;
-    let policy = LibraryActionPolicy::for_run(
-        &RunCaller::App {
-            user: Some(asker.clone()),
-        },
-        &state.settings.current().library_actions,
-    );
     tokio::spawn(async move {
         match executor
             .apply(LibraryActionRequest::new(

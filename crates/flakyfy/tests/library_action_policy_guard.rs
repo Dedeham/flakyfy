@@ -17,13 +17,14 @@ const UPGRADE_QUEUE: &str = "services/library/upgrade_queue.rs";
 const VIEW_FILE: &str = "subsonic_response_builder/library_actions.rs";
 
 /// The files that resolve a run's policy (`for_run(`).
-const RESOLVERS: [&str; 24] = [
+const RESOLVERS: [&str; 25] = [
     "controllers/admin/health.rs",
     "controllers/admin/health_versions.rs",
     "controllers/admin/trash.rs",
     "controllers/admin/downloads.rs",
     "controllers/admin/upgrades.rs",
     "controllers/admin/library_actions.rs",
+    "controllers/admin/unsure.rs",
     "controllers/admin/settings.rs",
     "controllers/subsonic/stars.rs",
     "controllers/subsonic/extensions.rs",
@@ -54,10 +55,10 @@ const RAW_KEY_FILES: [&str; 4] = [
 
 /// Files that only a test-only `mod` declaration makes test-only.
 const DECLARED_TEST_ONLY: [&str; 4] = [
-    "octo/src/controllers/admin/test_app.rs",
+    "flakyfy/src/controllers/admin/test_app.rs",
     "flakyfy-subsonic/src/subsonic_response_builder/tests.rs",
-    "octo/src/controllers/family/tests.rs",
-    "octo/src/controllers/subsonic/route_tests/mod.rs",
+    "flakyfy/src/controllers/family/tests.rs",
+    "flakyfy/src/controllers/subsonic/route_tests/mod.rs",
 ];
 
 /// Half the files scanned at the base, so a scan that stops seeing most of the tree fails.

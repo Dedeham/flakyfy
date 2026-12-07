@@ -63,6 +63,7 @@ use crate::services::common::TopSongsService;
 use crate::services::common::album_gates::AlbumGates;
 use crate::services::cover_art::{AnimatedArt, ArtworkHints, HintedArtwork};
 use crate::services::discover::deezer_source::DeezerSource;
+use crate::services::discover::health::HealthStore;
 use crate::services::discover::trash::LiveTrash;
 use crate::services::discover::{DiscoverStore, DiscoverWeekly};
 use crate::services::family::LibraryWriteGate as FamilyWriteGate;
@@ -514,6 +515,8 @@ pub struct AppInner {
     pub last_fm_radio_refresh_worker: Arc<LastFmRadioRefreshWorker>,
     /// `RadioSourceSet`: every radio source (`IRadioSource`), asked together.
     pub radio_sources: Arc<RadioSourceSet>,
+    /// Discover Weekly: per-account lists and builds, and the source canary.
+    pub discover: Arc<DiscoverWeekly>,
     /// `SongRadioService`: getSimilarSongs over the sources; each request hands it its own
     /// resolver.
     pub song_radio: Arc<SongRadioService>,
@@ -3139,6 +3142,9 @@ impl Radio {
         // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
         let discover = Arc::new(DiscoverWeekly::new(
             Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+            Arc::new(HealthStore::new(Some(
+                config_dir.join("radio-source-health.json"),
+            ))),
             settings.clone(),
             DeezerSource::new(Arc::clone(deezer)),
             Arc::new(YouTubeMusicClient::new(settings)),
@@ -4666,6 +4672,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
@@ -5246,6 +5253,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,

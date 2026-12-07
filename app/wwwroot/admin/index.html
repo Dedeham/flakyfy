@@ -182,6 +182,22 @@
           </button>
         </header>
 
+        <section class="now-card" id="latest-fetched" aria-labelledby="latest-title">
+          <img class="now-art" id="latest-art" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" />
+          <div class="now-text">
+            <span class="now-kicker" id="latest-kicker">Latest fetched</span>
+            <h2 class="now-title" id="latest-title">&nbsp;</h2>
+            <span class="now-sub" id="latest-sub">&nbsp;</span>
+            <div class="now-chips" id="latest-chips"></div>
+          </div>
+          <div class="now-recent">
+            <span class="now-kicker quiet" id="latest-covers-label">Recently added</span>
+            <span class="now-caption" id="latest-covers-caption">Pick a cover to color the dashboard.</span>
+            <div class="now-covers" id="latest-covers" role="group" aria-labelledby="latest-covers-label" aria-describedby="latest-covers-caption"></div>
+            <a class="now-all" href="#fetched">All fetched songs</a>
+          </div>
+        </section>
+
         <details class="set-card setup-checklist" id="setup-checklist-wrap" open>
           <summary id="setup-summary"><span class="setup-summary-text">Checking setup…</span><span class="setup-meter" role="img" aria-label="Checking"><span style="width:0%"></span></span></summary>
           <div id="setup-checklist"><div class="skel setup-skel" role="status" aria-label="Checking setup"><div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div></div></div>
@@ -329,22 +345,6 @@
           </div>
           <div class="set-card" id="download-checks-list" aria-live="polite"></div>
         </div>
-
-        <section class="now-card" id="latest-fetched" aria-labelledby="latest-title" hidden>
-          <img class="now-art" id="latest-art" alt="" hidden />
-          <div class="now-text">
-            <span class="now-kicker" id="latest-kicker">Latest fetched</span>
-            <h2 class="now-title" id="latest-title"></h2>
-            <span class="now-sub" id="latest-sub"></span>
-            <div class="now-chips" id="latest-chips"></div>
-          </div>
-          <div class="now-recent">
-            <span class="now-kicker quiet" id="latest-covers-label">Recently added</span>
-            <span class="now-caption" id="latest-covers-caption">Pick a cover to color the dashboard.</span>
-            <div class="now-covers" id="latest-covers" role="group" aria-labelledby="latest-covers-label" aria-describedby="latest-covers-caption"></div>
-            <a class="now-all" href="#fetched">All fetched songs</a>
-          </div>
-        </section>
 
       </section>
 

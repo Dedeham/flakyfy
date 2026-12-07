@@ -9301,18 +9301,29 @@ function renderLatestFetched(lights = false) {
   } else {
     ambientStoreSet(AMBIENT_LAST_KEY, null);
   }
-  card.hidden = !song;
-  if (!song) return;
+  // The card sits at the top of Status and keeps its place: with nothing fetched yet it says so
+  // rather than going away, so nothing below it moves.
+  const art = document.getElementById('latest-art');
+  card.classList.toggle('has-song', !!song);
+  if (!song) {
+    art.onerror = null;
+    art.src = NO_ART;
+    document.getElementById('latest-kicker').textContent = 'Latest fetched';
+    document.getElementById('latest-title').textContent = 'Nothing fetched yet';
+    document.getElementById('latest-sub').textContent = 'Songs Flakyfy downloads show up here.';
+    document.getElementById('latest-chips').innerHTML = '';
+    return;
+  }
 
   // A song with no picture keeps the tile, filled with the page's own light, so the card's text
   // stays where it is from song to song.
-  const art = document.getElementById('latest-art');
-  art.hidden = false;
   art.onerror = () => { art.onerror = null; art.src = NO_ART; };
   art.src = song.cover ? `${song.cover}&size=504` : NO_ART;
   document.getElementById('latest-kicker').textContent = song === ambientSongs[0] ? 'Latest fetched' : 'Coloring the dashboard';
-  document.getElementById('latest-title').textContent = song.title;
-  document.getElementById('latest-sub').textContent = [song.artist, song.album].filter(Boolean).join(' · ');
+  const sub = [song.artist, song.album].filter(Boolean).join(' · ');
+  // Both are clipped to their lines, so the full text stays one hover away.
+  document.getElementById('latest-title').textContent = document.getElementById('latest-title').title = song.title;
+  document.getElementById('latest-sub').textContent = document.getElementById('latest-sub').title = sub;
   const chips = [
     `<span class="now-chip format">${escapeHtml((song.format || '?').toUpperCase())}</span>`,
     song.source ? `<span class="now-chip">${escapeHtml(song.source)}</span>` : '',
@@ -9328,7 +9339,7 @@ function renderLatestFetched(lights = false) {
     const img = s.cover
       ? `<img src="${escapeHtml(s.cover)}" alt="" loading="lazy" onerror="this.remove()">`
       : '';
-    return `<button type="button" class="now-cover" data-ambient="${i}" aria-pressed="${on}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${img}</button>`;
+    return `<button type="button" class="now-cover" data-ambient="${i}" aria-pressed="${on}" aria-label="${escapeHtml(label)}">${img}</button>`;
   }).join('');
 }
 

@@ -437,7 +437,10 @@ mod tests {
                                    {"name": "Morgenshtern", "artist": {"id": "a1"}}]}"#,
         )
         .unwrap();
-        assert_eq!(credits(&value), (Some("MORGENSHTERN".to_string()), vec!["a1".to_string()]));
+        assert_eq!(
+            credits(&value),
+            (Some("MORGENSHTERN".to_string()), vec!["a1".to_string()])
+        );
         let variant: Value = serde_json::from_str(
             r#"{"artist-credit": [{"name": "Beyoncé", "joinphrase": " & ", "artist": {"id": "b1"}},
                                    {"name": "Jay-Z", "joinphrase": " feat. ", "artist": {"id": "b2"}},

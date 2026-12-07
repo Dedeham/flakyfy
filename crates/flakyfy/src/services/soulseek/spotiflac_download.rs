@@ -434,7 +434,7 @@ impl SoulseekDownloadService {
             quality.as_deref(),
         );
         match self
-            .check_spotiflac_file(base, routing, download, &path, started_utc)
+            .check_spotiflac_file(base, routing, download, &path, started_utc, &track.isrc)
             .await
         {
             Ok(path) => Ok(path),
@@ -542,6 +542,7 @@ impl SoulseekDownloadService {
         download: &mut TrackDownload,
         path: &str,
         started_utc: DateTime<Utc>,
+        catalog_isrc: &str,
     ) -> anyhow::Result<String> {
         let (artist, title) = names(routing);
         let provider = base.provider_name().to_string();
@@ -608,7 +609,14 @@ impl SoulseekDownloadService {
             .judge_file(base, routing, download, path, None, length_known)
             .await
         {
-            FileJudged::Keep(verdict) => verdict,
+            FileJudged::Keep(verdict) => {
+                crate::services::fingerprint::DownloadVerificationService::with_catalog_isrc(
+                    verdict,
+                    download.song.isrc.clone().or(routing.isrc.clone()).as_deref(),
+                    catalog_isrc,
+                    length_known,
+                )
+            }
             FileJudged::Hold(held) => {
                 info!("Mornye's file for '{artist} - {title}' waits: {}", held.line);
                 return Err(held.into());

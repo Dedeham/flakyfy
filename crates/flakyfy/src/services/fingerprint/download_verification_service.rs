@@ -709,6 +709,32 @@ impl DownloadVerificationService {
         }
     }
 
+    /// A Mornye file whose catalog hit carries the ISRC that was asked for, at a length that fits
+    /// (the caller has checked it), is that recording when AcoustID could not settle it: the catalog
+    /// named it, not the file's own tags. Anything else is returned as it was, the same cases as
+    /// [`Self::with_tagged_isrc`].
+    pub fn with_catalog_isrc(
+        verdict: VerificationResult,
+        asked: Option<&str>,
+        catalog: &str,
+        length_known: bool,
+    ) -> VerificationResult {
+        let asked = asked.and_then(SongIdentity::normalize_isrc);
+        let catalog = SongIdentity::normalize_isrc(catalog);
+        let same = length_known && asked.is_some() && asked == catalog;
+        let settled = Self::with_tagged_isrc(verdict.clone(), asked.as_deref(), same);
+        if settled.verdict == VerificationVerdict::Confirmed && verdict.verdict != settled.verdict {
+            return VerificationResult {
+                evidence: Some(format!(
+                    "Mornye's catalog names the requested ISRC {}",
+                    asked.as_deref().unwrap_or("")
+                )),
+                ..settled
+            };
+        }
+        settled
+    }
+
     /// A download AcoustID could not settle whose own tags name a MusicBrainz recording of the
     /// same song in another version ("Let's Get Lost (Teklife remix)" in a file asked for as the
     /// Bear//Face remix) is that other version: a peer's tagger read the audio once, and nothing

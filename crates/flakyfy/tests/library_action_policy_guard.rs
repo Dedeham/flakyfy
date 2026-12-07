@@ -17,7 +17,7 @@ const UPGRADE_QUEUE: &str = "services/library/upgrade_queue.rs";
 const VIEW_FILE: &str = "subsonic_response_builder/library_actions.rs";
 
 /// The files that resolve a run's policy (`for_run(`).
-const RESOLVERS: [&str; 25] = [
+const RESOLVERS: [&str; 26] = [
     "controllers/admin/health.rs",
     "controllers/admin/health_versions.rs",
     "controllers/admin/trash.rs",
@@ -43,6 +43,7 @@ const RESOLVERS: [&str; 25] = [
     "services/common/base_download_service/mod.rs",
     "services/lidarr/lidarr_heart_acquisition_service.rs",
     "services/health/keep_marks.rs",
+    "services/discover/trash.rs",
 ];
 
 /// The files that may name a Library actions settings key as a string.

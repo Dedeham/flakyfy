@@ -110,6 +110,18 @@ jobs:
       - name: Test
         run: cargo test --workspace -j 2
 
+      # The server binary of this commit, for the dashboard's UI gate (`lab ui`), so nobody has to
+      # build it on a desktop: the build reuses the test build's dependencies.
+      - name: Build the server binary
+        run: cargo build --locked -p flakyfy --bin flakyfy -j 2
+
+      - name: Keep the server binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: flakyfy-bin
+          path: target/debug/flakyfy
+          retention-days: 3
+
   # The required check. always() matters: without it a failed lint or test job would leave this
   # one skipped, and branch protection counts a skipped check as passed.
   rust:

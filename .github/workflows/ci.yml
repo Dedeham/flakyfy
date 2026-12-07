@@ -185,8 +185,16 @@ jobs:
         with:
           name: nextest-archive
 
+      # An integration test starts the server binary at the path it was built at (CARGO_BIN_EXE).
+      - name: Fetch the server binary
+        uses: actions/download-artifact@v7
+        with:
+          name: flakyfy-bin
+          path: target/debug
+
       - name: Test (shard ${{ matrix.shard }} of 3)
         run: |
+          chmod +x target/debug/flakyfy
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . \
             --partition count:${{ matrix.shard }}/3 --no-fail-fast
 

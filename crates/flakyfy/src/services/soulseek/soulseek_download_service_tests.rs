@@ -3404,10 +3404,10 @@ async fn a_video_that_is_another_recording_is_refused_and_the_next_one_is_kept()
     assert!(searches[1].contains("skip=bad"), "{searches:?}");
 }
 
-/// A YouTube Music row that names the song, artist and length is a second word beside one
-/// person's AcoustID link: the MP3 is confirmed and nobody is asked about it.
+/// A file from YouTube is never confirmed by its own video, even one that names the song,
+/// artist and length: that proves nothing, so the lone link stays a question.
 #[tokio::test]
-async fn a_lone_link_through_a_row_that_names_the_song_is_confirmed() {
+async fn a_lone_link_through_a_row_that_names_the_song_is_not_confirmed_by_its_own_video() {
     let root = Root::new("flakyfy-attempts-");
     let Some(walk) = recording_walk(&root, &["vid"]).await else {
         eprintln!("skipped: ffmpeg or fpcalc is not on the PATH");
@@ -3428,7 +3428,9 @@ async fn a_lone_link_through_a_row_that_names_the_song_is_confirmed() {
 
     let routing = walk.registry.lookup(&id).expect("known").snapshot();
     assert_eq!(routing.you_tube_id.as_deref(), Some("ytm-row"));
-    assert!(walk.reviews.0.lock().is_empty());
+    let asked = walk.reviews.0.lock().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].reason, InconclusiveReason::LoneLink);
 }
 
 /// A video whose own facts do not name the song backs nothing: the lone link stays a question.

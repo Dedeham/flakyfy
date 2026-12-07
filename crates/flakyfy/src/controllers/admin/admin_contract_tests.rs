@@ -1360,7 +1360,7 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     // YouTube check's, LibraryActions:YoutubeCheckAutoReplace, and the replacing of unsure songs,
     // LibraryActions:YoutubeUnsureAutoReplace, listed last,
     // then Metadata:LyricsBesideDownloads beside Metadata:FetchLyrics.
-    assert_eq!(rows.len(), 216);
+    assert_eq!(rows.len(), 219);
     assert!(!rows.iter().any(|r| {
         r["Key"]
             .as_str()

@@ -847,7 +847,14 @@ async fn only_the_keeper_is_asked() {
 
 #[test]
 fn keeper_is_the_allowed_admin_else_the_first_allowed_user() {
-    for (admin, expected) in [(Some("bob"), "bob"), (Some("root"), "alice"), (None, "alice")] {
+    // Flakyfy's settings_of lists bob before alice (#43), so the first allowed user is read from it.
+    let first = settings_of(60).allowed_users[0].clone();
+    assert_eq!(first, "bob");
+    for (admin, expected) in [
+        (Some("alice"), "alice"),
+        (Some("root"), first.as_str()),
+        (None, first.as_str()),
+    ] {
         assert_eq!(
             LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, &settings_of(60))
                 .roster()

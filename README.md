@@ -751,7 +751,13 @@ counts for its source and one skipped counts against it, per listener, and each 
 weights lean on the sources they keep (never below 0.3 or above 1.5). The dashboard's Radio page
 has the switches, the base weights (YouTube Music 1.0, Last.fm 0.9, ListenBrainz 0.7, Sounds
 alike 0.4), what radio has learned, and "Forget what radio learned". `RADIO_YOUTUBE_MUSIC`,
-`RADIO_LISTENBRAINZ`, `RADIO_SOUNDS_ALIKE` and `RADIO_LEARN_FROM_LISTENING` switch them in `.env`.
+`RADIO_LISTENBRAINZ`, `RADIO_SOUNDS_ALIKE`, `RADIO_DEEZER`, `RADIO_LAST_FM` and `RADIO_LEARN_FROM_LISTENING` switch them in `.env`.
+
+**Discover Weekly** is a Made for you list per account: new songs from Deezer, YouTube Music and
+ListenBrainz (Last.fm too when a key is set), made again every week, never a song from an earlier week or one
+the account has. `DISCOVER_WEEKLY_ENABLED` (true), `DISCOVER_WEEKLY_SIZE` (50), `DISCOVER_WEEKLY_DAY` (Monday) and
+`DISCOVER_WEEKLY_MAX_PER_ARTIST` (5). Last week's downloads that no one hearted or put in a playlist go to the
+library trash, where they can be put back.
 YouTube Music and ListenBrainz receive the artist and title of the song a radio starts from.
 
 Sounds alike runs in the `flakyfy-sonic` service (bliss-rs). The same reading makes each song's

@@ -96,6 +96,10 @@ fn missing_from(document: &Value) -> Vec<String> {
         if section == "Listening" && document.get("Listening").is_none() {
             continue;
         }
+        // And Discover Weekly, once changed from its defaults or saved.
+        if section == "DiscoverWeekly" && document.get("DiscoverWeekly").is_none() {
+            continue;
+        }
         for name in names {
             // Mornye's row is stored apart from the heart download sources and reaches the page
             // as a row of that list, never as a setting of its own.

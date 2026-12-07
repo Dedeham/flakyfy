@@ -1,0 +1,184 @@
+//! `discover-weekly.json` in the config folder: per account the current list, every song key ever
+//! suggested (so a week never repeats an earlier one), when and how the last build went, and
+//! whether a rebuild was asked for.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+use crate::services::state_file;
+
+/// The most song keys one account remembers: the oldest are forgotten past it.
+pub const HISTORY_LIMIT: usize = 5000;
+
+/// One song of a list, with what an outside song is made from.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pick {
+    pub key: String,
+    pub artist: String,
+    pub title: String,
+    /// Which source suggested it: deezer, youtubeMusic, listenBrainz, lastFm.
+    pub source: String,
+    pub album: Option<String>,
+    pub album_id: Option<String>,
+    pub artist_id: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration: Option<i32>,
+}
+
+/// One account's Discover Weekly.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountState {
+    /// The week the list was made for (`week_index`), none before the first build.
+    pub week: Option<i64>,
+    pub built_utc: Option<DateTime<Utc>>,
+    /// Why the last build failed; cleared by a good one. The list stays as it was.
+    pub last_error: Option<String>,
+    pub list: Vec<Pick>,
+    /// Every key ever suggested, oldest first.
+    pub history: Vec<String>,
+    /// A rebuild was asked for: made at the account's next refresh.
+    pub due: bool,
+    /// Songs per source in the last list.
+    pub counts: BTreeMap<String, usize>,
+}
+
+pub struct DiscoverStore {
+    path: Option<PathBuf>,
+    users: Mutex<BTreeMap<String, AccountState>>,
+}
+
+fn key(user: &str) -> String {
+    user.trim().to_lowercase()
+}
+
+impl DiscoverStore {
+    /// `path`: the file, or none to keep everything in memory only.
+    pub fn new(path: Option<PathBuf>) -> Self {
+        let users = path
+            .as_ref()
+            .and_then(|path| state_file::read_text(path).ok().flatten())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        DiscoverStore {
+            path,
+            users: Mutex::new(users),
+        }
+    }
+
+    pub fn get(&self, user: &str) -> AccountState {
+        self.users.lock().get(&key(user)).cloned().unwrap_or_default()
+    }
+
+    pub fn users(&self) -> Vec<String> {
+        self.users.lock().keys().cloned().collect()
+    }
+
+    /// Changes one account's state and saves, under the lock so a save never overwrites a newer one.
+    pub fn update(&self, user: &str, change: impl FnOnce(&mut AccountState)) {
+        let mut users = self.users.lock();
+        change(users.entry(key(user)).or_default());
+        let Some(path) = &self.path else { return };
+        match serde_json::to_string_pretty(&*users) {
+            Ok(json) => {
+                if let Err(e) = state_file::save_atomic(path, &json) {
+                    warn!("Discover Weekly could not be saved: {e}");
+                }
+            }
+            Err(e) => warn!("Discover Weekly could not be saved: {e}"),
+        }
+    }
+
+    /// Asks for a rebuild: made at the account's next refresh.
+    pub fn mark_due(&self, user: &str) {
+        self.update(user, |state| state.due = true);
+    }
+
+    /// Records a good build: the new list, its week and counts; its keys join the history.
+    pub fn record_build(&self, user: &str, week: i64, list: Vec<Pick>, now: DateTime<Utc>) {
+        self.update(user, |state| {
+            let mut counts = BTreeMap::new();
+            for pick in &list {
+                *counts.entry(pick.source.clone()).or_insert(0) += 1;
+                if !state.history.contains(&pick.key) {
+                    state.history.push(pick.key.clone());
+                }
+            }
+            let over = state.history.len().saturating_sub(HISTORY_LIMIT);
+            state.history.drain(..over);
+            state.week = Some(week);
+            state.built_utc = Some(now);
+            state.last_error = None;
+            state.due = false;
+            state.counts = counts;
+            state.list = list;
+        });
+    }
+
+    /// Records a failed build: the last list stays, so the account never loses its list.
+    pub fn record_failure(&self, user: &str, error: &str) {
+        self.update(user, |state| state.last_error = Some(error.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(key: &str, source: &str) -> Pick {
+        Pick {
+            key: key.into(),
+            source: source.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_build_is_saved_and_its_songs_join_the_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("discover-weekly.json");
+        let store = DiscoverStore::new(Some(path.clone()));
+        store.record_build(
+            "Anna ",
+            5,
+            vec![pick("a|1", "deezer"), pick("b|2", "youtubeMusic")],
+            Utc::now(),
+        );
+        let again = DiscoverStore::new(Some(path)).get("anna");
+        assert_eq!(again.week, Some(5));
+        assert_eq!(again.history, ["a|1", "b|2"]);
+        assert_eq!(again.counts["deezer"], 1);
+        assert!(again.last_error.is_none() && !again.due);
+    }
+
+    #[test]
+    fn a_failed_build_keeps_last_weeks_list() {
+        let store = DiscoverStore::new(None);
+        store.record_build("a", 1, vec![pick("x|y", "deezer")], Utc::now());
+        store.record_failure("a", "deezer: down");
+        let state = store.get("a");
+        assert_eq!(state.list.len(), 1);
+        assert_eq!(state.last_error.as_deref(), Some("deezer: down"));
+    }
+
+    #[test]
+    fn history_is_capped_and_a_rebuild_request_is_cleared_by_a_build() {
+        let store = DiscoverStore::new(None);
+        store.mark_due("a");
+        assert!(store.get("a").due);
+        let many: Vec<Pick> = (0..HISTORY_LIMIT + 10)
+            .map(|n| pick(&format!("k|{n}"), "deezer"))
+            .collect();
+        store.record_build("a", 2, many, Utc::now());
+        let state = store.get("a");
+        assert_eq!(state.history.len(), HISTORY_LIMIT);
+        assert_eq!(state.history[0], "k|10");
+        assert!(!state.due);
+    }
+}

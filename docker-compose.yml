@@ -243,6 +243,13 @@ services:
       RadioSources__SonicUrl: ${RADIO_SONIC_URL:-http://flakyfy-sonic:8080}
       RadioSources__SonicPauseSeconds: ${RADIO_SONIC_PAUSE_SECONDS:-2}
       RadioSources__LearnFromListening: ${RADIO_LEARN_FROM_LISTENING:-true}
+      RadioSources__Deezer: ${RADIO_DEEZER:-true}
+      RadioSources__LastFm: ${RADIO_LAST_FM:-true}
+      # Discover Weekly: a fresh list per account every week.
+      DiscoverWeekly__Enabled: ${DISCOVER_WEEKLY_ENABLED:-true}
+      DiscoverWeekly__Size: ${DISCOVER_WEEKLY_SIZE:-50}
+      DiscoverWeekly__Day: ${DISCOVER_WEEKLY_DAY:-Monday}
+      DiscoverWeekly__MaxPerArtist: ${DISCOVER_WEEKLY_MAX_PER_ARTIST:-5}
 
       # ----- Popular right now: the chart of the moment as a playlist in every app -----
       # Per listener, read-only, made again every 6 hours; on whether or not the mixes are.

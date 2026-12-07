@@ -15,6 +15,13 @@ pub struct RadioSourceSettings {
     /// RADIO_LISTENBRAINZ.
     pub listen_brainz: bool,
 
+    /// Deezer's related artists and top tracks, keyless: the first source of Discover Weekly.
+    /// RADIO_DEEZER.
+    pub deezer: bool,
+
+    /// Last.fm as a source of Discover Weekly, used only when an API key is set. RADIO_LAST_FM.
+    pub last_fm: bool,
+
     /// Library songs that sound like the seed, from flakyfy-sonic's analysis of every file. Off stops
     /// reading how songs sound; their transition profiles are still made. RADIO_SOUNDS_ALIKE.
     pub sounds_alike: bool,
@@ -40,6 +47,7 @@ pub struct RadioSourceSettings {
     /// precise but has fewer listeners; how a song sounds says tempo and timbre, not genre or
     /// mood, so alone it counts least.
     pub last_fm_weight: f64,
+    pub deezer_weight: f64,
     #[serde(rename = "YouTubeMusicWeight")]
     pub you_tube_music_weight: f64,
     pub listen_brainz_weight: f64,
@@ -55,6 +63,8 @@ impl Default for RadioSourceSettings {
         Self {
             you_tube_music: true,
             listen_brainz: true,
+            deezer: true,
+            last_fm: true,
             sounds_alike: true,
             sonic_url: "http://flakyfy-sonic:8080".to_string(),
             sonic_pause_seconds: 2,
@@ -62,6 +72,7 @@ impl Default for RadioSourceSettings {
                 "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30".to_string(),
             listen_brainz_radio_mode: "easy".to_string(),
             last_fm_weight: 0.9,
+            deezer_weight: 1.0,
             you_tube_music_weight: 1.0,
             listen_brainz_weight: 0.7,
             sounds_alike_weight: 0.4,

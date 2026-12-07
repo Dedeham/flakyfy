@@ -14,9 +14,9 @@ use flakyfy_core::common::dotnet::{is_blank, ordinal_ignore_case_key, utf16_len}
 use flakyfy_core::common::layout::Layout;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::settings::{
-    AnimatedArtMode, FamilySettings, FolderStructure, GenreMatchMode, JsonObject, LastFmUserSession,
-    LibraryAction, LibraryActionSettings, ListeningSettings, LyricsSaveTo, PrefetchScope, PrefetchSettings,
-    SettingsWriteError, SpotiflacSettings, SubsonicSettings,
+    AnimatedArtMode, DiscoverWeeklySettings, FamilySettings, FolderStructure, GenreMatchMode, JsonObject,
+    LastFmUserSession, LibraryAction, LibraryActionSettings, ListeningSettings, LyricsSaveTo, PrefetchScope,
+    PrefetchSettings, SettingsWriteError, SpotiflacSettings, SubsonicSettings,
 };
 use std::collections::HashSet;
 use tracing::{error, info, warn};
@@ -352,6 +352,9 @@ pub fn render(
         "RadioSources".into(),
         n_obj([
             ("YouTubeMusic", Node::Bool(radio.you_tube_music)),
+            ("Deezer", Node::Bool(radio.deezer)),
+            ("LastFm", Node::Bool(radio.last_fm)),
+            ("DeezerWeight", n_num(radio.deezer_weight)),
             ("ListenBrainz", Node::Bool(radio.listen_brainz)),
             ("SoundsAlike", Node::Bool(radio.sounds_alike)),
             ("SonicUrl", n_str(&radio.sonic_url)),
@@ -756,6 +759,21 @@ pub fn render(
             n_obj([
                 ("Enabled", Node::Bool(listening.enabled)),
                 ("KeepDays", n_num(listening.effective_keep_days() as i32)),
+            ]),
+        );
+    }
+    // Discover Weekly is on by default, and listed like Listening: once changed or saved.
+    let weekly = &current.discover_weekly;
+    if *weekly != DiscoverWeeklySettings::default()
+        || file.keys().any(|key| key.eq_ignore_ascii_case("DiscoverWeekly"))
+    {
+        doc.insert(
+            "DiscoverWeekly".into(),
+            n_obj([
+                ("Enabled", Node::Bool(weekly.enabled)),
+                ("Size", n_num(weekly.effective_size() as i32)),
+                ("Day", n_str(&weekly.day)),
+                ("MaxPerArtist", n_num(weekly.effective_max_per_artist() as i32)),
             ]),
         );
     }

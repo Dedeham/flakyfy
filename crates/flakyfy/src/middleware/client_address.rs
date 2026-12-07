@@ -72,14 +72,14 @@ mod tests {
     fn every_forwarded_for_line_is_joined_in_the_order_it_arrived() {
         let mut headers = HeaderMap::new();
         assert_eq!(forwarded_for(&headers), None);
-        headers.append("x-forwarded-for", "10.1.2.5".parse().expect("a value"));
+        headers.append("x-forwarded-for", "192.168.1.5".parse().expect("a value"));
         headers.append(
             "x-forwarded-for",
             "198.51.100.7, 10.0.0.2".parse().expect("a value"),
         );
         assert_eq!(
             forwarded_for(&headers).as_deref(),
-            Some("10.1.2.5,198.51.100.7, 10.0.0.2")
+            Some("192.168.1.5,198.51.100.7, 10.0.0.2")
         );
     }
 }

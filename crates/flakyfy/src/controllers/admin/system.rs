@@ -1922,7 +1922,7 @@ fn lidarr_words(kind: LidarrErrorKind) -> &'static str {
         }
         LidarrErrorKind::BadAddress => "Start the address with http:// or https://.",
         LidarrErrorKind::Unreachable => {
-            "Nothing answered at that address. Use the address you open Lidarr at, such as http://10.0.0.10:8686."
+            "Nothing answered at that address. Use the address you open Lidarr at, such as http://192.168.1.10:8686."
         }
         LidarrErrorKind::TimedOut => "Lidarr took too long to answer. Check the address, then try again.",
         LidarrErrorKind::NotLidarr => "Something answered, but it isn't Lidarr. Check the address and port.",

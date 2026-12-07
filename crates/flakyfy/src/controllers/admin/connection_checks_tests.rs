@@ -271,7 +271,7 @@ async fn t_r8_lidarr_failures_have_their_kind_and_words() {
         (
             json!({ "baseUrl": closed, "apiKey": "k" }),
             "unreachable",
-            "Nothing answered at that address. Use the address you open Lidarr at, such as http://10.0.0.10:8686.",
+            "Nothing answered at that address. Use the address you open Lidarr at, such as http://192.168.1.10:8686.",
         ),
         (
             json!({ "baseUrl": html.uri(), "apiKey": "k" }),

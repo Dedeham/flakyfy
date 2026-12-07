@@ -40,7 +40,7 @@ function page({ url, status = null, settings = null }) {
 const split = (extra = {}) => ({ appAddress: { split: true, adminPort: 5274, appPort: 4533, appPortGuessed: false, publicUrl: null, ...extra } });
 
 test('before the first status read the address is being found, with no Copy', () => {
-  const { elements } = page({ url: 'http://10.0.0.5:5274/admin/' });
+  const { elements } = page({ url: 'http://192.168.1.5:5274/admin/' });
   assert.equal(elements['flakyfy-address-words'].textContent, 'Finding the address…');
   assert.equal(elements['flakyfy-address-words'].hidden, false);
   assert.equal(elements['flakyfy-address'].hidden, true);
@@ -62,38 +62,38 @@ test('opened on this machine, any install: the sentence with the port, never a l
 
 test('no appAddress, or one port: the address the page was opened on, with Copy', async () => {
   for (const status of [{}, { appAddress: { split: false, adminPort: 5274, appPort: 5274, appPortGuessed: false, publicUrl: null } }]) {
-    const one = page({ url: 'http://10.0.0.5:5274/admin/', status });
+    const one = page({ url: 'http://192.168.1.5:5274/admin/', status });
     one.context.renderFlakyfyAddresses();
     assert.equal(one.elements['flakyfy-address'].textContent, 'http://10.0.0.5:5274');
     assert.equal(one.elements['flakyfy-address'].hidden, false);
     assert.equal(one.elements['flakyfy-address-words'].hidden, true);
     assert.equal(one.elements['copy-flakyfy-address'].hidden, false);
     await one.elements['copy-flakyfy-address'].listeners.click();
-    assert.deepEqual(one.copied, ['http://10.0.0.5:5274']);
+    assert.deepEqual(one.copied, ['http://192.168.1.5:5274']);
   }
 });
 
 test('a guessed port gives the sentence and a hint that follows the outside address', () => {
-  const unset = page({ url: 'http://10.0.0.5:5274/admin/', status: split({ appPortGuessed: true }) });
+  const unset = page({ url: 'http://192.168.1.5:5274/admin/', status: split({ appPortGuessed: true }) });
   unset.context.renderFlakyfyAddresses();
   assert.equal(unset.elements['flakyfy-address-words'].textContent, "Use this server's network address with port 4533.");
   assert.equal(unset.elements['flakyfy-address-hint'].textContent,
     'This is the port Flakyfy listens on. If Docker maps it to a different port, use that one, or set the outside address on Music server.');
   assert.equal(unset.elements['flakyfy-address-hint'].hidden, false);
   assert.equal(unset.elements['copy-flakyfy-address'].hidden, true);
-  const set = page({ url: 'http://10.0.0.5:5274/admin/', status: split({ appPortGuessed: true, publicUrl: 'https://music.example.com' }) });
+  const set = page({ url: 'http://192.168.1.5:5274/admin/', status: split({ appPortGuessed: true, publicUrl: 'https://music.example.com' }) });
   set.context.renderFlakyfyAddresses();
   assert.equal(set.elements['flakyfy-address-hint'].textContent,
     'This is the port Flakyfy listens on. If Docker maps it to a different port, use that one.');
 });
 
 test('split: opened on another port gives the sentence; opened on the admin port gives the app address with Copy', () => {
-  const other = page({ url: 'http://10.0.0.5:8080/admin/', status: split() });
+  const other = page({ url: 'http://192.168.1.5:8080/admin/', status: split() });
   other.context.renderFlakyfyAddresses();
   assert.equal(other.elements['flakyfy-address-words'].textContent, "Use this server's network address with port 4533.");
   assert.equal(other.elements['flakyfy-address-hint'].hidden, true);
   assert.equal(other.elements['copy-flakyfy-address'].hidden, true);
-  const same = page({ url: 'http://10.0.0.5:5274/admin/', status: split() });
+  const same = page({ url: 'http://192.168.1.5:5274/admin/', status: split() });
   same.context.renderFlakyfyAddresses();
   assert.equal(same.elements['flakyfy-address'].textContent, 'http://10.0.0.5:4533');
   assert.equal(same.elements['copy-flakyfy-address'].hidden, false);
@@ -104,7 +104,7 @@ test('split: opened on another port gives the sentence; opened on the admin port
 });
 
 test('Away from home shows the outside address with Copy, or Not set. with the way to set one', async () => {
-  const set = page({ url: 'http://10.0.0.5:5274/', status: split({ publicUrl: 'music.example.com' }) });
+  const set = page({ url: 'http://192.168.1.5:5274/', status: split({ publicUrl: 'music.example.com' }) });
   set.context.renderFlakyfyAddresses();
   assert.equal(set.elements['flakyfy-public-address'].textContent, 'https://music.example.com');
   assert.equal(set.elements['flakyfy-public-address'].hidden, false);
@@ -113,7 +113,7 @@ test('Away from home shows the outside address with Copy, or Not set. with the w
   await set.elements['copy-flakyfy-public-address'].listeners.click();
   assert.deepEqual(set.copied, ['https://music.example.com']);
 
-  const none = page({ url: 'http://10.0.0.5:5274/', status: split() });
+  const none = page({ url: 'http://192.168.1.5:5274/', status: split() });
   none.context.renderFlakyfyAddresses();
   assert.equal(none.elements['flakyfy-public-address-row'].hidden, false, 'the row stays');
   assert.ok(readFileSync(new URL('../index.html', import.meta.url), 'utf8').includes('id="flakyfy-public-address-words" hidden>Not set.</span>'), 'the words are in the page');
@@ -122,17 +122,17 @@ test('Away from home shows the outside address with Copy, or Not set. with the w
   assert.equal(none.elements['flakyfy-public-address'].hidden, true);
   assert.equal(none.elements['copy-flakyfy-public-address'].hidden, true);
 
-  const older = page({ url: 'http://10.0.0.5:5274/', status: {}, settings: { Server: { PublicUrl: 'https://old.example.com/' } } });
+  const older = page({ url: 'http://192.168.1.5:5274/', status: {}, settings: { Server: { PublicUrl: 'https://old.example.com/' } } });
   older.context.renderFlakyfyAddresses();
   assert.equal(older.elements['flakyfy-public-address'].textContent, 'https://old.example.com');
 });
 
 test('the Lidarr webhook line follows the apps address and never uses the outside address', () => {
-  const url = page({ url: 'http://10.0.0.5:5274/admin/', status: split({ publicUrl: 'https://music.example.com' }) });
-  assert.equal(url.context.lidarrWebhookAddress(), 'http://10.0.0.5:4533/api/lidarr/webhook');
-  const words = page({ url: 'http://10.0.0.5:8080/admin/', status: split({ publicUrl: 'https://music.example.com' }) });
+  const url = page({ url: 'http://192.168.1.5:5274/admin/', status: split({ publicUrl: 'https://music.example.com' }) });
+  assert.equal(url.context.lidarrWebhookAddress(), 'http://192.168.1.5:4533/api/lidarr/webhook');
+  const words = page({ url: 'http://192.168.1.5:8080/admin/', status: split({ publicUrl: 'https://music.example.com' }) });
   assert.equal(words.context.lidarrWebhookAddress(), "Use this server's network address with port 4533, followed by /api/lidarr/webhook.");
-  const finding = page({ url: 'http://10.0.0.5:5274/admin/' });
+  const finding = page({ url: 'http://192.168.1.5:5274/admin/' });
   assert.equal(finding.context.lidarrWebhookAddress(), 'Finding the address…');
   words.context.renderFlakyfyAddresses();
   assert.equal(words.elements['copy-lidarr-webhook-address'].hidden, true);

@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::deezer_source::{DeezerSource, Found};
+use super::health::HealthStore;
 use super::store::{DiscoverStore, Pick};
 use super::trash::{TrashLibrary, sweep};
 use crate::services::last_fm::LastFmService;
@@ -36,6 +37,7 @@ const TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct DiscoverWeekly {
     pub store: Arc<DiscoverStore>,
+    pub health: Arc<HealthStore>,
     settings: Arc<SettingsStore>,
     deezer: DeezerSource,
     ytm: Arc<YouTubeMusicClient>,
@@ -67,6 +69,7 @@ pub fn known_keys(library: &[Node]) -> std::collections::HashSet<String> {
 impl DiscoverWeekly {
     pub fn new(
         store: Arc<DiscoverStore>,
+        health: Arc<HealthStore>,
         settings: Arc<SettingsStore>,
         deezer: DeezerSource,
         ytm: Arc<YouTubeMusicClient>,
@@ -76,6 +79,7 @@ impl DiscoverWeekly {
     ) -> Self {
         DiscoverWeekly {
             store,
+            health,
             settings,
             deezer,
             ytm,
@@ -120,11 +124,122 @@ impl DiscoverWeekly {
         self.store.note_hearted(user, hearted);
     }
 
-    /// The worker: the trash step every hour.
+    /// Asks one source for a few songs and records how it went. Without a seed this is the
+    /// canary (a fixed popular artist, the pass bar of each source); with one it is "Test now".
+    /// Ok holds up to five sample lines.
+    pub async fn check(&self, source: &str, seed: Option<&str>) -> Result<Vec<String>, String> {
+        let name = seed.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Drake");
+        let result = self.ask(source, name, seed.is_none()).await;
+        self.health.record(
+            source,
+            result.as_ref().map(|_| ()).map_err(String::as_str),
+            Utc::now(),
+        );
+        result
+    }
+
+    async fn ask(&self, source: &str, name: &str, canary: bool) -> Result<Vec<String>, String> {
+        let sample = |songs: Vec<(String, String)>| -> Vec<String> {
+            songs
+                .into_iter()
+                .take(5)
+                .map(|(a, t)| format!("{a} - {t}"))
+                .collect()
+        };
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        match source {
+            "deezer" => {
+                if canary {
+                    self.deezer.probe().await?;
+                }
+                let found = self
+                    .deezer
+                    .suggest(&[(name.to_string(), 1.0)], 1.0, until)
+                    .await?;
+                Ok(sample(
+                    found
+                        .into_iter()
+                        .map(|f| (f.candidate.artist, f.candidate.title))
+                        .collect(),
+                ))
+            }
+            "youTubeMusic" => {
+                let (_, rows) = self
+                    .ytm
+                    .artist_radio(name, 40)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                if rows.is_empty() || (canary && rows.len() < 10) {
+                    return Err(format!("YouTube Music's artist radio gave {} songs", rows.len()));
+                }
+                Ok(sample(
+                    rows.into_iter()
+                        .map(|r| (r.artists.join(", "), r.title))
+                        .collect(),
+                ))
+            }
+            "listenBrainz" => {
+                if !self.listen_brainz.has_token() {
+                    return Err("No ListenBrainz token is set".to_string());
+                }
+                let tracks = self
+                    .listen_brainz
+                    .lb_radio(&format!("artist:({name})"), 10)
+                    .await
+                    .map_err(|e| format!("{e}"))?;
+                if tracks.is_empty() {
+                    return Err("LB Radio gave nothing (is the token right?)".to_string());
+                }
+                Ok(sample(tracks.into_iter().map(|t| (t.artist, t.title)).collect()))
+            }
+            "lastFm" => {
+                if !self.last_fm.has_api_key() {
+                    return Err("No Last.fm key is set".to_string());
+                }
+                let tracks = self.last_fm.get_similar_artist_tracks(name, 10).await;
+                if tracks.is_empty() {
+                    return Err("Last.fm gave nothing".to_string());
+                }
+                Ok(sample(tracks.into_iter().map(|t| (t.artist, t.title)).collect()))
+            }
+            other => Err(format!("No source called {other}")),
+        }
+    }
+
+    /// The daily canary: every source that is on and set up, once a day, in the background.
+    async fn canary(&self) {
+        let sources = self.settings.current().radio_sources.clone();
+        for (id, on, ready) in [
+            ("deezer", sources.deezer, true),
+            ("youTubeMusic", sources.you_tube_music, true),
+            (
+                "listenBrainz",
+                sources.listen_brainz,
+                self.listen_brainz.has_token(),
+            ),
+            ("lastFm", sources.last_fm, self.last_fm.has_api_key()),
+        ] {
+            if on && ready {
+                let _ = self.check(id, None).await;
+            }
+        }
+    }
+
+    /// The worker: the trash step every hour, and the canary once a day (not at start-up: the
+    /// first one comes ten minutes in, and only when the last was more than a day ago).
     pub async fn run(self: Arc<Self>, stopping: CancellationToken) -> anyhow::Result<()> {
+        let uptime = std::time::Instant::now();
         while !stopping.is_cancelled() {
             if let Some(library) = self.trash.get() {
                 sweep(&self.store, library.as_ref(), Utc::now()).await;
+            }
+            if uptime.elapsed() > std::time::Duration::from_secs(600)
+                && self
+                    .health
+                    .last_canary()
+                    .is_none_or(|at| Utc::now() - at >= chrono::TimeDelta::hours(24))
+            {
+                self.canary().await;
             }
             tokio::select! {
                 () = tokio::time::sleep(std::time::Duration::from_secs(3600)) => {}
@@ -177,7 +292,7 @@ impl DiscoverWeekly {
         let began = Instant::now();
         let mut found: Vec<Found> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
-        if sources.deezer {
+        if sources.deezer && !self.health.rested("deezer") {
             match self
                 .deezer
                 .suggest(&seeds, sources.deezer_weight, began + DEEZER_BUDGET)
@@ -188,19 +303,19 @@ impl DiscoverWeekly {
             }
         }
         let extra = &seeds[..seeds.len().min(EXTRA_SOURCE_SEEDS)];
-        if sources.you_tube_music {
+        if sources.you_tube_music && !self.health.rested("youTubeMusic") {
             found.extend(
                 self.from_youtube_music(extra, 0.7 * sources.you_tube_music_weight, began + TOTAL_BUDGET)
                     .await,
             );
         }
-        if sources.listen_brainz && self.listen_brainz.has_token() {
+        if sources.listen_brainz && self.listen_brainz.has_token() && !self.health.rested("listenBrainz") {
             found.extend(
                 self.from_listen_brainz(extra, 0.5 * sources.listen_brainz_weight, began + TOTAL_BUDGET)
                     .await,
             );
         }
-        if sources.last_fm && self.last_fm.has_api_key() {
+        if sources.last_fm && self.last_fm.has_api_key() && !self.health.rested("lastFm") {
             found.extend(
                 self.from_last_fm(extra, 0.5 * sources.last_fm_weight, began + TOTAL_BUDGET)
                     .await,

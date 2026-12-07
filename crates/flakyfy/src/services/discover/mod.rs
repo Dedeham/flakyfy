@@ -2,6 +2,7 @@
 //! sources a list is made from. The rules are `flakyfy_core::radio::discover_weekly`.
 
 pub mod deezer_source;
+pub mod health;
 pub mod store;
 pub mod trash;
 pub mod weekly;

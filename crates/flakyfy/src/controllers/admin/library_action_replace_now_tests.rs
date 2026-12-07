@@ -194,7 +194,7 @@ async fn replace_now_keeps_to_the_wrong_song_gates() {
                 dry_run: true,
                 ..replacing()
             },
-            "Dry run is on, so nothing is replaced.",
+            "Rehearsal is on, so nothing is replaced.",
         ),
     ] {
         let (state, token, key) = asked(actions);

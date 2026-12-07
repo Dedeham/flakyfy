@@ -240,7 +240,7 @@ async fn replace_now(State(state): State<AppState>, request: Request) -> Respons
         Err(PolicyWhy::ActionOff(_)) => Some(
             "The Wrong song action is off under Library actions. Turn it on to replace songs.".to_string(),
         ),
-        Ok(()) if policy.rehearse() => Some("Dry run is on, so nothing is replaced.".to_string()),
+        Ok(()) if policy.rehearse() => Some("Rehearsal is on, so nothing is replaced.".to_string()),
         Ok(()) => None,
     };
     if let Some(refusal) = refusal {

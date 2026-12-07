@@ -32,7 +32,8 @@ use crate::services::library::library_action_executor::LibraryActionRequest;
 use crate::services::library::library_action_journal::action_name;
 use crate::services::library::library_action_policy::{LibraryActionPolicy, PolicyWhy, RunCaller};
 use crate::services::library::navidrome_song_path_resolver::PathSource;
-use crate::services::library::notice_queue::{NamedEnum, NoticeEntry, NoticeKind};
+use crate::services::library::notice_queue::{NamedEnum, NoticeEntry};
+use flakyfy_core::settings::NoticeKind;
 
 pub fn routes() -> RouteSet {
     RouteSet::new()

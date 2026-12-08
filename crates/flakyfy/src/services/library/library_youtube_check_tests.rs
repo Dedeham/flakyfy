@@ -1675,3 +1675,52 @@ async fn another_look_tries_other_rows_first_and_keeps_who_they_credit() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("new-row"), "{sent:?}");
 }
+
+/// Reads the catalog's clip from a script, one answer a song.
+struct FakeClip(Mutex<VecDeque<CatalogSays>>);
+
+#[async_trait]
+impl CatalogClipRead for FakeClip {
+    async fn read(&self, _path: &Path, _song: &Song) -> CatalogSays {
+        self.0.lock().pop_front().unwrap_or(CatalogSays::Unknown)
+    }
+}
+
+async fn run_with_clip(says: Vec<CatalogSays>, names: &[&str]) -> (Arc<FakeChecker>, Arc<NoticeQueue>, i32) {
+    let check = Check::new();
+    for name in names {
+        check.tagged(name);
+    }
+    let checker = FakeChecker::answering(vec![]);
+    let (worker, notices) = check.simple(checker.clone());
+    worker.set_clip(Arc::new(FakeClip(Mutex::new(says.into()))));
+    worker.start();
+    run_to_the_end(&worker).await;
+    let known = worker.store().read(|s| s.known);
+    (checker, notices, known)
+}
+
+#[tokio::test]
+async fn a_song_the_catalogs_clip_settles_is_passed_over_without_a_youtube_call() {
+    let (checker, notices, known) = run_with_clip(vec![CatalogSays::Song], &["a.flac"]).await;
+    assert!(checker.asked().is_empty());
+    assert!(notices.for_user("bob", NoticeKind::Review).is_empty());
+    assert_eq!(known, 1);
+}
+
+#[tokio::test]
+async fn a_song_the_catalogs_clip_hears_as_another_is_asked_about_and_not_sent_to_youtube() {
+    let (checker, notices, _) = run_with_clip(vec![CatalogSays::Another], &["a.flac"]).await;
+    assert!(checker.asked().is_empty());
+    let questions = notices.for_user("bob", NoticeKind::Review);
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].reason, "The catalog's clip says another song");
+}
+
+#[tokio::test]
+async fn a_song_with_no_clip_goes_on_to_the_youtube_comparison() {
+    let (checker, notices, known) = run_with_clip(vec![CatalogSays::Unknown], &["a.flac"]).await;
+    assert_eq!(checker.asked(), ["a.flac"]);
+    assert!(notices.for_user("bob", NoticeKind::Review).is_empty());
+    assert_eq!(known, 0);
+}

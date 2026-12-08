@@ -93,6 +93,19 @@ async fn station_songs(state: &AppState, req: Request, aborted: &RequestAborted)
         .into_iter()
         .find(|station| station.id == id)
     else {
+        // A client that still asks for the Discovery Radio station Discover Weekly replaced gets
+        // an empty answer, not an error.
+        if let Some(old) = state
+            .last_fm_radio_state
+            .get_user(&username)
+            .stations
+            .into_iter()
+            .find(|station| station.id == id && replaced_by_discover_weekly(state, station))
+        {
+            return builder
+                .create_station_songs_response(format, &old, &[])
+                .into_response();
+        }
         return builder.create_error(format, 70, GONE).into_response();
     };
     let count = int_param(&call.parameters, "count", DEFAULT_COUNT).clamp(1, MOST_SONGS) as usize;

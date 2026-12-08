@@ -402,6 +402,11 @@ fn collect_playlist_names(element: &XElement, names: &mut Vec<String>) {
 // Radio stations, as the controller exposes them.
 // -------------------------------------------------------------------------------------
 
+/// The Discovery Radio station, while Discover Weekly is on: it is not offered then.
+pub fn replaced_by_discover_weekly(state: &AppState, station: &LastFmRadioStation) -> bool {
+    station.kind == LastFmRadioStationKind::Discovery && state.discover.enabled()
+}
+
 pub fn visible_stations(state: &AppState, username: &str) -> Vec<LastFmRadioStation> {
     let settings = state.settings.current();
     let last_fm = &settings.last_fm;
@@ -413,6 +418,8 @@ pub fn visible_stations(state: &AppState, username: &str) -> Vec<LastFmRadioStat
         .get_user(username)
         .stations
         .into_iter()
+        // Discover Weekly replaces the Discovery Radio station while it is on.
+        .filter(|station| !(replaced_by_discover_weekly(state, station)))
         .filter(|station| {
             if station.personalized {
                 personalized_station_visible(state, station)

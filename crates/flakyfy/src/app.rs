@@ -4500,6 +4500,9 @@ impl AppState {
             Some(clients.music_brainz.clone()),
         );
         imports.register_workers(&workers);
+        // Discover Weekly picks are fetched through the import trickle, into the library.
+        radio.discover.use_queue(imports.trickle.queue());
+        imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
             &navidrome,

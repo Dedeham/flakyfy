@@ -756,8 +756,11 @@ alike 0.4), what radio has learned, and "Forget what radio learned". `RADIO_YOUT
 **Discover Weekly** is a Made for you list per account: new songs from Deezer, YouTube Music and
 ListenBrainz (Last.fm too when a key is set), made again every week, never a song from an earlier week or one
 the account has. `DISCOVER_WEEKLY_ENABLED` (true), `DISCOVER_WEEKLY_SIZE` (50), `DISCOVER_WEEKLY_DAY` (Monday) and
-`DISCOVER_WEEKLY_MAX_PER_ARTIST` (5). Last week's downloads that no one hearted or put in a playlist go to the
-library trash, where they can be put back.
+`DISCOVER_WEEKLY_MAX_PER_ARTIST` (5). Every pick is downloaded in advance into the library, whatever Download on
+play says, through the same slow queue as imports (so the imports songs-per-hour setting paces it, and 0 stops
+it). Last week's downloads that no one hearted or put in a playlist go to the library trash, where they can be
+put back; this happens in the account's first library refresh a day or more after the new list was made, on
+the hearts and playlists that refresh reads, and never for a song the library already had.
 YouTube Music and ListenBrainz receive the artist and title of the song a radio starts from.
 
 Sounds alike runs in the `flakyfy-sonic` service (bliss-rs). The same reading makes each song's

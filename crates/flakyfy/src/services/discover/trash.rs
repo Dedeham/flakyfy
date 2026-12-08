@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
-use flakyfy_core::radio::discover_weekly::{Use, should_trash, song_key};
+use flakyfy_core::radio::discover_weekly::{Use, should_trash};
 use flakyfy_core::settings::{LibraryAction, SettingsStore};
 use tracing::{info, warn};
 
@@ -27,79 +27,76 @@ pub const WAIT: TimeDelta = TimeDelta::hours(24);
 /// The library, as the trash step needs it. None means "could not be read": the step waits.
 #[async_trait]
 pub trait TrashLibrary: Send + Sync {
-    /// Every library song: (id, key).
-    async fn songs(&self) -> Option<Vec<(String, String)>>;
-    /// The ids of every song in any playlist.
+    /// The ids of every song in any playlist, read now.
     async fn playlisted(&self) -> Option<HashSet<String>>;
     /// Moves one song to the library trash. Err says why it did not.
     async fn trash(&self, id: &str) -> Result<(), String>;
 }
 
-/// The library songs of `previous` to trash: the ones in the library that nobody hearted and no
-/// playlist holds.
+/// The library songs of `previous` to trash: the ones Discover Weekly fetched that are still in
+/// the library (`present`, the ids of this refresh's walk) and that nobody hearted and no playlist
+/// holds.
 pub fn plan(
     previous: &[Pick],
-    songs: &[(String, String)],
+    present: &HashSet<String>,
     hearted: &HashSet<String>,
     playlisted: &HashSet<String>,
 ) -> Vec<String> {
-    let listed: HashSet<&str> = previous.iter().map(|pick| pick.key.as_str()).collect();
-    songs
+    previous
         .iter()
-        .filter(|(_, key)| listed.contains(key.as_str()))
-        .filter(|(id, key)| {
+        .filter_map(|pick| Some((pick, pick.library_id.as_ref()?)))
+        .filter(|(_, id)| present.contains(*id))
+        .filter(|(pick, id)| {
             should_trash(Use {
-                hearted: hearted.contains(key),
-                in_playlist: playlisted.contains(id),
+                hearted: hearted.contains(&pick.key),
+                in_playlist: playlisted.contains(*id),
                 played: false,
                 was_in_library: false,
             })
         })
-        .map(|(id, _)| id.clone())
+        .map(|(_, id)| id.clone())
         .collect()
 }
 
-/// One pass: every account whose old list has waited long enough. Returns how many songs went.
-pub async fn sweep(store: &DiscoverStore, library: &dyn TrashLibrary, now: DateTime<Utc>) -> usize {
-    let users = store.users();
-    let due: Vec<String> = users
-        .iter()
-        .filter(|user| {
-            let state = store.get(user);
-            !state.previous.is_empty() && state.previous_utc.is_some_and(|at| now - at >= WAIT)
-        })
-        .cloned()
-        .collect();
-    if due.is_empty() {
+/// The trash step of one account's refresh. It runs only when the account's old list is at least
+/// [`WAIT`] older than the new one, and decides on what this refresh just read: `present` and
+/// `hearted` come from its library walk, the playlists are read now. If they cannot be read
+/// nothing goes. Returns how many songs were trashed.
+pub async fn trash_previous(
+    store: &DiscoverStore,
+    library: &dyn TrashLibrary,
+    user: &str,
+    present: &HashSet<String>,
+    hearted: &HashSet<String>,
+    now: DateTime<Utc>,
+) -> usize {
+    let state = store.get(user);
+    if state.previous.is_empty() || !state.previous_utc.is_some_and(|at| now - at >= WAIT) {
         return 0;
     }
-    let (Some(songs), Some(playlisted)) = (library.songs().await, library.playlisted().await) else {
+    let Some(playlisted) = library.playlisted().await else {
         return 0;
     };
-    let hearted: HashSet<String> = users.iter().flat_map(|user| store.get(user).hearted).collect();
     let mut trashed = 0;
-    for user in due {
-        let previous = store.get(&user).previous;
-        let mut failed = false;
-        for id in plan(&previous, &songs, &hearted, &playlisted) {
-            match library.trash(&id).await {
-                Ok(()) => trashed += 1,
-                Err(error) => {
-                    warn!("Discover Weekly could not trash song {id}: {error}");
-                    failed = true;
-                }
+    let mut failed = false;
+    for id in plan(&state.previous, present, hearted, &playlisted) {
+        match library.trash(&id).await {
+            Ok(()) => trashed += 1,
+            Err(error) => {
+                warn!("Discover Weekly could not trash song {id}: {error}");
+                failed = true;
             }
         }
-        // A pass that failed on a song tries again next hour.
-        if !failed {
-            store.update(&user, |state| {
-                state.previous.clear();
-                state.previous_utc = None;
-            });
-        }
+    }
+    // A pass that failed on a song tries again at the next refresh.
+    if !failed {
+        store.update(user, |state| {
+            state.previous.clear();
+            state.previous_utc = None;
+        });
     }
     if trashed > 0 {
-        info!("Discover Weekly sent {trashed} unkept songs to the library trash");
+        info!("Discover Weekly sent {trashed} unkept songs of {user} to the library trash");
     }
     trashed
 }
@@ -127,18 +124,6 @@ impl LiveTrash {
 
 #[async_trait]
 impl TrashLibrary for LiveTrash {
-    async fn songs(&self) -> Option<Vec<(String, String)>> {
-        let rows = self.api.list_all_songs().await.ok()?;
-        Some(
-            rows.into_iter()
-                .map(|row| {
-                    let key = song_key(&row.artist, &row.title);
-                    (row.id, key)
-                })
-                .collect(),
-        )
-    }
-
     async fn playlisted(&self) -> Option<HashSet<String>> {
         let mut ids = HashSet::new();
         for list in self.api.list_playlist_kinds().await? {
@@ -192,9 +177,10 @@ mod tests {
 
     use super::*;
 
-    fn pick(key: &str) -> Pick {
+    fn fetched(key: &str, id: Option<&str>) -> Pick {
         Pick {
             key: key.into(),
+            library_id: id.map(str::to_string),
             ..Default::default()
         }
     }
@@ -203,37 +189,24 @@ mod tests {
         items.iter().map(|item| item.to_string()).collect()
     }
 
-    #[test]
-    fn unkept_downloads_are_planned_for_the_trash_and_kept_ones_are_not() {
-        let previous = [
-            pick("a|hearted"),
-            pick("b|playlisted"),
-            pick("c|played only"),
-            pick("d|never fetched"),
-        ];
-        let songs = vec![
-            ("1".to_string(), "a|hearted".to_string()),
-            ("2".to_string(), "b|playlisted".to_string()),
-            ("3".to_string(), "c|played only".to_string()),
-            ("4".to_string(), "e|older library song".to_string()),
-        ];
-        let plan = plan(&previous, &songs, &set(&["a|hearted"]), &set(&["2"]));
-        // Only the played-only download goes; a library song that was never a pick stays.
-        assert_eq!(plan, ["3"]);
+    struct Fake {
+        playlisted: Option<HashSet<String>>,
+        trashed: Mutex<Vec<String>>,
     }
 
-    struct Fake {
-        songs: Option<Vec<(String, String)>>,
-        trashed: Mutex<Vec<String>>,
+    impl Fake {
+        fn new(playlisted: Option<HashSet<String>>) -> Self {
+            Fake {
+                playlisted,
+                trashed: Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait]
     impl TrashLibrary for Fake {
-        async fn songs(&self) -> Option<Vec<(String, String)>> {
-            self.songs.clone()
-        }
         async fn playlisted(&self) -> Option<HashSet<String>> {
-            Some(HashSet::new())
+            self.playlisted.clone()
         }
         async fn trash(&self, id: &str) -> Result<(), String> {
             self.trashed.lock().push(id.to_string());
@@ -241,42 +214,68 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_hearted_song_of_any_account_is_kept_and_the_old_list_is_cleared() {
+    fn store_with_old_list() -> DiscoverStore {
         let store = DiscoverStore::new(None);
         let long_ago = Utc::now() - TimeDelta::days(2);
-        store.record_build("anna", 1, vec![pick("a|x"), pick("b|y")], long_ago);
-        store.record_build("anna", 2, vec![pick("c|z")], long_ago);
-        store.note_hearted("ben", vec!["a|x".to_string()]);
-        let library = Fake {
-            songs: Some(vec![("1".into(), "a|x".into()), ("2".into(), "b|y".into())]),
-            trashed: Mutex::new(Vec::new()),
-        };
-        assert_eq!(sweep(&store, &library, Utc::now()).await, 1);
-        assert_eq!(*library.trashed.lock(), ["2"]);
+        store.record_build(
+            "anna",
+            1,
+            vec![
+                fetched("a|hearted", Some("1")),
+                fetched("b|playlisted", Some("2")),
+                fetched("c|played only", Some("3")),
+                fetched("d|never fetched", None),
+            ],
+            long_ago,
+        );
+        store.record_build("anna", 2, vec![fetched("e|new", None)], long_ago);
+        store
+    }
+
+    #[test]
+    fn unkept_downloads_are_planned_for_the_trash_and_kept_ones_are_not() {
+        let store = store_with_old_list();
+        let previous = store.get("anna").previous;
+        let present = set(&["1", "2", "3", "4"]);
+        let plan = plan(&previous, &present, &set(&["a|hearted"]), &set(&["2"]));
+        // Only the played-only download goes; a pick that was never fetched is never touched.
+        assert_eq!(plan, ["3"]);
+    }
+
+    #[tokio::test]
+    async fn a_heart_added_after_the_build_but_before_the_trash_refresh_keeps_the_song() {
+        let store = store_with_old_list();
+        let library = Fake::new(Some(HashSet::new()));
+        let present = set(&["1", "2", "3"]);
+        // The refresh 24 hours or more after the new list reads this heart just now.
+        let hearts = set(&["c|played only"]);
+        let now = Utc::now() + TimeDelta::days(1);
+        assert_eq!(
+            trash_previous(&store, &library, "anna", &present, &hearts, now).await,
+            2
+        );
+        assert_eq!(*library.trashed.lock(), ["1", "2"]);
         assert!(store.get("anna").previous.is_empty());
     }
 
     #[tokio::test]
-    async fn nothing_is_trashed_while_the_library_cannot_be_read_or_before_the_wait_is_over() {
-        let store = DiscoverStore::new(None);
-        store.record_build("anna", 1, vec![pick("a|x")], Utc::now());
-        store.record_build("anna", 2, vec![pick("c|z")], Utc::now());
-        let unreadable = Fake {
-            songs: None,
-            trashed: Mutex::new(Vec::new()),
-        };
-        let later = Utc::now() + TimeDelta::days(2);
-        assert_eq!(sweep(&store, &unreadable, later).await, 0);
-        assert!(!store.get("anna").previous.is_empty());
-        let readable = Fake {
-            songs: Some(vec![("1".into(), "a|x".into())]),
-            trashed: Mutex::new(Vec::new()),
-        };
+    async fn nothing_is_trashed_before_the_wait_is_over_or_while_playlists_cannot_be_read() {
+        let store = store_with_old_list();
+        let present = set(&["1", "2", "3"]);
+        let ready = Fake::new(Some(HashSet::new()));
+        // The new list was made two days ago: wait counted from `previous_utc`, set at that build.
+        let soon = store.get("anna").previous_utc.unwrap() + TimeDelta::hours(1);
         assert_eq!(
-            sweep(&store, &readable, Utc::now()).await,
-            0,
-            "the wait is not over"
+            trash_previous(&store, &ready, "anna", &present, &set(&[]), soon).await,
+            0
         );
+        let unreadable = Fake::new(None);
+        let later = Utc::now() + TimeDelta::days(3);
+        assert_eq!(
+            trash_previous(&store, &unreadable, "anna", &present, &set(&[]), later).await,
+            0
+        );
+        assert!(!store.get("anna").previous.is_empty());
+        assert!(ready.trashed.lock().is_empty() && unreadable.trashed.lock().is_empty());
     }
 }

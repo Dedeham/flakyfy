@@ -1071,7 +1071,7 @@
             <div class="set-row stack">
               <div class="set-info">
                 <label class="set-info-t" for="f-lidarr-url">Address</label>
-                <div class="set-info-d">The address you open Lidarr at, such as <code>http://10.0.0.10:8686</code>.</div>
+                <div class="set-info-d">The address you open Lidarr at, such as <code>http://192.168.1.10:8686</code>.</div>
               </div>
               <input class="set-input" id="f-lidarr-url" name="Lidarr.BaseUrl" type="url" placeholder="http://lidarr:8686" autocomplete="url" />
             </div>
@@ -1896,7 +1896,7 @@
               <input class="set-input" name="LibraryActions.YoutubeCheckPerHour" type="number" min="0" max="360" data-number="true" />
             </div>
             <div class="set-row">
-              <div class="set-info"><div class="set-info-t">Check every song against YouTube</div><div class="set-info-d" id="youtube-check-status">Compares the songs AcoustID cannot vouch for with their YouTube stream, once.</div><div class="set-info-more"><p>The same comparison a new download gets: songs AcoustID already vouches for are passed over quickly, and the rest are compared with their YouTube stream. A song that sounds nothing like a YouTube video with its title, artist and length becomes a question in Review, or is added to a question AcoustID left open. Nothing is changed or removed, and nothing is uploaded.</p><p>Songs with no YouTube video, or one that may be another version, are left alone, and a song is never asked twice. If the YouTube downloader stops answering, the check rests an hour and carries on. Press the button again to forget the answers and compare everything anew.</p></div></div>
+              <div class="set-info"><div class="set-info-t">Check every song against YouTube</div><div class="set-info-d" id="youtube-check-status">A one-time tool for older libraries: new downloads are already checked when they arrive, so running it again rarely finds anything. Songs AcoustID cannot vouch for are read against the Deezer catalog clip, then their YouTube stream.</div><div class="set-info-more"><p>The same check a new download gets: songs AcoustID already vouches for are passed over quickly. For the rest, Flakyfy asks the Deezer catalog clip first (a song it settles needs no YouTube, and one it hears as another song becomes a question in Review), then compares the song with its YouTube stream. A song that sounds nothing like a YouTube video with its title, artist and length becomes a question in Review, or is added to a question AcoustID left open. Nothing is changed or removed, and nothing is uploaded.</p><p>Songs with no YouTube video, or one that may be another version, are left alone, and a song is never asked twice. If the YouTube downloader stops answering, the check rests an hour and carries on. Press the button again to forget the answers and compare everything anew.</p></div></div>
               <div class="set-buttons">
                 <button class="btn btn-ghost" type="button" id="youtube-check-pause" data-held-too hidden><span>Pause</span></button>
                 <button class="btn btn-ghost" type="button" id="youtube-check-start" data-held-too><span>Check</span></button>

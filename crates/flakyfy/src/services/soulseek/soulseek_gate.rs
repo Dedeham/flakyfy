@@ -669,6 +669,36 @@ pub(super) fn keyless_lands(
     }
 }
 
+/// A file AcoustID (with a key) has no entry for: the one verdict the catalog's clip and ISRC
+/// are asked about as a second opinion.
+pub(super) fn is_no_entry(verdict: &VerificationResult) -> bool {
+    verdict.verdict == VerificationVerdict::Inconclusive
+        && verdict.reason == flakyfy_core::fingerprint::InconclusiveReason::NoEntry
+}
+
+/// What the catalog's clip and ISRC add to a NoEntry verdict of an install with a key: the clip
+/// or the ISRC confirms it; a clip that says another song never refuses the file, it is kept for
+/// Review with that said; nothing else changes it.
+pub(super) fn second_opinion_lands(read: KeylessRead, kept: VerificationResult) -> VerificationResult {
+    let confirmed = |by: VerificationResult, evidence: &str| VerificationResult {
+        reason: flakyfy_core::fingerprint::InconclusiveReason::None,
+        evidence: Some(evidence.to_string()),
+        ..by
+    };
+    match read {
+        KeylessRead::Says(KeylessSays::Song) => confirmed(keyless_song(kept), "the catalog's clip agrees"),
+        KeylessRead::Says(KeylessSays::Isrc { recording, .. }) => confirmed(
+            keyless_isrc(kept, recording),
+            "its ISRC names the song's recording",
+        ),
+        KeylessRead::Says(KeylessSays::NotTheSong { .. }) => VerificationResult {
+            evidence: Some("the catalog's clip says another song".to_string()),
+            ..kept
+        },
+        KeylessRead::Says(KeylessSays::Neither) | KeylessRead::Wait(_) => kept,
+    }
+}
+
 /// The song a shipped file is held to: its own gate's R, any gate's, or one built from the
 /// routing's names (the download had no heart).
 pub(super) fn keyless_r(
@@ -1369,6 +1399,28 @@ impl SoulseekDownloadService {
                     );
                 }
             }
+        } else {
+            kept
+        };
+        let kept = if self.verification.second_opinion_shipped()
+            && download.origin != Some(AcquisitionOrigin::SongFinderPick)
+            && is_no_entry(&kept)
+        {
+            let r = keyless_r(download.origin, download, &artist, &title);
+            let read = self
+                .verification
+                .keyless_read(&KeylessAsk {
+                    routing,
+                    expected: routing.duration.filter(|seconds| *seconds > 0),
+                    r: &r,
+                    origin: download.origin,
+                    path,
+                    labels,
+                })
+                .await;
+            let said = second_opinion_lands(read, kept);
+            keyless_note(base, &track_key, &said);
+            said
         } else {
             kept
         };
@@ -2201,6 +2253,58 @@ mod keyless_lands_tests {
         assert_eq!(kept.proof, RecordingProof::Proven);
         assert_eq!(kept.recording_id.as_deref(), Some("rec-1"));
         assert!(!kept.by_code);
+    }
+
+    fn no_entry() -> VerificationResult {
+        VerificationResult {
+            verdict: VerificationVerdict::Inconclusive,
+            reason: flakyfy_core::fingerprint::InconclusiveReason::NoEntry,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_second_opinion_of_the_clip_or_the_isrc_confirms_a_file_acoustid_has_no_entry_for() {
+        assert!(is_no_entry(&no_entry()));
+        assert!(!is_no_entry(&confirmed()));
+        let song = second_opinion_lands(KeylessRead::Says(KeylessSays::Song), no_entry());
+        assert_eq!(song.verdict, VerificationVerdict::Confirmed);
+        assert_eq!(song.evidence.as_deref(), Some("the catalog's clip agrees"));
+        let isrc = second_opinion_lands(
+            KeylessRead::Says(KeylessSays::Isrc {
+                recording: "rec-1".into(),
+                code: "USCM51400001".into(),
+            }),
+            no_entry(),
+        );
+        assert_eq!(isrc.verdict, VerificationVerdict::Confirmed);
+        assert_eq!(isrc.recording_id.as_deref(), Some("rec-1"));
+    }
+
+    #[test]
+    fn a_clip_that_says_another_song_never_refuses_a_file_with_a_key_it_is_kept_and_said() {
+        let read = KeylessRead::Says(KeylessSays::NotTheSong { version: None });
+        let kept = second_opinion_lands(read, no_entry());
+        assert_eq!(kept.verdict, VerificationVerdict::Inconclusive);
+        assert_eq!(
+            kept.reason,
+            flakyfy_core::fingerprint::InconclusiveReason::NoEntry
+        );
+        assert!(kept.deny_reason.is_empty());
+        assert_eq!(
+            kept.evidence.as_deref(),
+            Some("the catalog's clip says another song")
+        );
+    }
+
+    #[test]
+    fn no_clip_and_no_isrc_leave_the_verdict_as_it_was() {
+        for read in [
+            KeylessRead::Says(KeylessSays::Neither),
+            KeylessRead::Wait(WaitingFor::Deezer),
+        ] {
+            assert_eq!(second_opinion_lands(read, no_entry()), no_entry());
+        }
     }
 
     #[test]

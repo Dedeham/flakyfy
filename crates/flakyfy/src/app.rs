@@ -4299,6 +4299,9 @@ impl AppState {
             .fingerprint_sweep_verifier
             .set_preview(stores.you_tube_resolver.clone() as Arc<dyn PreviewSource>);
         library_jobs
+            .library_youtube_check
+            .set_clip(tagging.download_verification.clone());
+        library_jobs
             .fingerprint_sweep_verifier
             .set_takes(stores.external_id_registry.clone());
         let library_snapshot = Arc::new(
@@ -4973,6 +4976,9 @@ impl AppState {
         library_jobs
             .fingerprint_sweep_verifier
             .set_preview(stores.you_tube_resolver.clone() as Arc<dyn PreviewSource>);
+        library_jobs
+            .library_youtube_check
+            .set_clip(tagging.download_verification.clone());
         library_jobs
             .fingerprint_sweep_verifier
             .set_takes(stores.external_id_registry.clone());

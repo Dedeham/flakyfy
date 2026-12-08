@@ -406,6 +406,12 @@ impl DownloadVerificationService {
         !self.has_api_key() && self.remembers_rejections() && self.heart_ready()
     }
 
+    /// An install with an AcoustID key whose heart parts exist asks the catalog's clip and the
+    /// file's ISRC as a second opinion on a file AcoustID has no entry for.
+    pub fn second_opinion_shipped(&self) -> bool {
+        self.has_api_key() && self.remembers_rejections() && self.heart_ready()
+    }
+
     /// The facts the keyless rules read for one file: its labels and length, no AcoustID answer,
     /// and MusicBrainz's answer for its first ISRC when R names no clip to compare.
     pub(crate) async fn keyless_facts(&self, ask: &KeylessAsk<'_>, lane: Lane) -> FileFacts {

@@ -1356,3 +1356,22 @@ mod mornye_steps {
         assert_eq!(with.soulseek_deadline(&steps, 0, None), None);
     }
 }
+
+#[test]
+fn an_import_asks_mornye_first_and_every_other_walk_keeps_its_order() {
+    use HeartDownloadSource::{Mornye, Soulseek, YouTube};
+    let order = vec![Soulseek, Mornye, YouTube];
+    assert_eq!(
+        mornye_first_for_imports(order.clone(), AcquisitionOrigin::Import),
+        [Mornye, Soulseek, YouTube]
+    );
+    assert_eq!(
+        mornye_first_for_imports(order.clone(), AcquisitionOrigin::Request),
+        order
+    );
+    // Mornye off (no step): the normal order stands.
+    assert_eq!(
+        mornye_first_for_imports(vec![Soulseek, YouTube], AcquisitionOrigin::Import),
+        [Soulseek, YouTube]
+    );
+}

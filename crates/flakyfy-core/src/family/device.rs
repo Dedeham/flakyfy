@@ -416,9 +416,9 @@ mod tests {
             ip("198.51.100.4")
         );
         // A proxy Flakyfy does not trust names its hop with a port too.
-        let origin = client_origin(ip("10.1.2.20"), Some("[2001:db8::9]:5000"), &trusted, &home);
+        let origin = client_origin(ip("192.168.1.20"), Some("[2001:db8::9]:5000"), &trusted, &home);
         assert_eq!(origin.address, ip("2001:db8::9"));
-        assert_eq!(origin.untrusted_proxy, Some(ip("10.1.2.20")));
+        assert_eq!(origin.untrusted_proxy, Some(ip("192.168.1.20")));
     }
 
     #[test]

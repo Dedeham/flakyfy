@@ -152,7 +152,8 @@ async fn flakyfy_rows(app: &App) -> Vec<(String, String, Option<String>)> {
                     .collect()
             })
             .unwrap_or_default();
-        if rows.iter().any(|(_, group, _)| group == "artist") {
+        // Every group of the fixture (nine rows) is counted, not just the last one to arrive.
+        if rows.iter().any(|(_, group, _)| group == "artist") && rows.len() >= 9 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;

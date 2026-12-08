@@ -422,6 +422,7 @@ function activateTab(name, { focus = false } = {}) {
   if (name === 'imports' && typeof loadImports === 'function') loadImports();
   if (name === 'radio' && typeof loadRadioStatus === 'function') loadRadioStatus();
   if (name === 'radio' && typeof loadSonic === 'function') loadSonic();
+  if (name === 'radio' && window.FlakyfyRadioPage) window.FlakyfyRadioPage.load();
   if (name === 'radio' && typeof loadRadioOutcomes === 'function') loadRadioOutcomes();
   if (name === 'lastfm' && typeof loadLastFmScrobbling === 'function') loadLastFmScrobbling();
   if (name === 'lastfm' && typeof loadLastFmAccount === 'function') loadLastFmAccount();

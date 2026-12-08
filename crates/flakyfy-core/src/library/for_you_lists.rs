@@ -21,13 +21,15 @@ use crate::settings::ExplicitFilter;
 pub const NEW_RELEASES_KIND: &str = "newReleases";
 pub const REDISCOVER_KIND: &str = "rediscover";
 pub const DEEP_CUTS_KIND: &str = "deepCuts";
+/// Discover Weekly: new songs, made once a week by `services::discover`, never drawn here.
+pub const DISCOVER_KIND: &str = "discover";
 
 /// Liked Songs: every song the listener hearted, newest first. Read from Navidrome whenever it
 /// is opened, never drawn, so it is not one of [`KINDS`].
 pub const LIKED_KIND: &str = "liked";
 
-/// The three, in the order they are listed: newest first, then what is old to you.
-pub const KINDS: [&str; 3] = [NEW_RELEASES_KIND, REDISCOVER_KIND, DEEP_CUTS_KIND];
+/// The lists, in the order they are listed: newest first, what is old to you, then Discover Weekly.
+pub const KINDS: [&str; 4] = [NEW_RELEASES_KIND, REDISCOVER_KIND, DEEP_CUTS_KIND, DISCOVER_KIND];
 
 pub const TRACK_COUNT: usize = 50;
 pub const REDISCOVER_PER_ARTIST: i32 = 3;
@@ -43,6 +45,7 @@ pub fn name(kind: &str) -> &str {
         NEW_RELEASES_KIND => "New Releases",
         REDISCOVER_KIND => "Rediscover",
         DEEP_CUTS_KIND => "Deep Cuts",
+        DISCOVER_KIND => "Discover Weekly",
         _ => kind,
     }
 }

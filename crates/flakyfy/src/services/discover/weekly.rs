@@ -589,6 +589,7 @@ fn pick_of(key: &str, found: &Found) -> Pick {
         artist_id: found.track.artist_id.clone(),
         cover_url: found.track.cover_url.clone(),
         duration: found.track.duration,
+        library_id: None,
     }
 }
 

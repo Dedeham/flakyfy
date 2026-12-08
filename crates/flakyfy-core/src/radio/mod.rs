@@ -3,6 +3,7 @@
 //! the answers are blended (`RadioBlend`). The sources, the set that asks them, song radio and
 //! what radio learns from listening are `flakyfy::services::radio`.
 
+pub mod discover_weekly;
 pub mod radio_blend;
 pub mod radio_provider;
 pub mod radio_types;

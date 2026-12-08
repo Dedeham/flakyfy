@@ -8,6 +8,7 @@ pub mod charts;
 pub mod common;
 pub mod cover_art;
 pub mod crash_reports;
+pub mod discover;
 pub mod family;
 pub mod fingerprint;
 pub mod framework;

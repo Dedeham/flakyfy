@@ -340,7 +340,7 @@ fn pick_tracks_an_album_gives_its_best_by_rank_in_album_order_a_single_its_first
 fn names_filter_and_played() {
     assert_eq!(
         KINDS.iter().map(|kind| name(kind)).collect::<Vec<_>>(),
-        ["New Releases", "Rediscover", "Deep Cuts"]
+        ["New Releases", "Rediscover", "Deep Cuts", "Discover Weekly"]
     );
     assert!(is_for_you("deepCuts") && !is_for_you("genre"));
     assert!(!explicit_allowed(Some(1), ExplicitFilter::CleanOnly));

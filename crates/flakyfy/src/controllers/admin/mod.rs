@@ -37,6 +37,7 @@ pub mod lyrics_admin;
 pub mod plumbing;
 pub mod prefetch;
 pub mod radio_admin;
+pub mod radio_page;
 pub mod raw_config;
 pub mod request_binding;
 pub mod run_caller;
@@ -201,6 +202,7 @@ pub fn library_and_job_routes() -> RouteSet {
         .merge(song_versions::routes())
         .merge(soulseek_sharing::routes())
         .merge(radio_admin::routes())
+        .merge(radio_page::routes())
         .merge(prefetch::routes())
 }
 

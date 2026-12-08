@@ -62,6 +62,10 @@ use crate::services::common::IAcquisitionActivity;
 use crate::services::common::TopSongsService;
 use crate::services::common::album_gates::AlbumGates;
 use crate::services::cover_art::{AnimatedArt, ArtworkHints, HintedArtwork};
+use crate::services::discover::deezer_source::DeezerSource;
+use crate::services::discover::health::HealthStore;
+use crate::services::discover::trash::LiveTrash;
+use crate::services::discover::{DiscoverStore, DiscoverWeekly};
 use crate::services::family::LibraryWriteGate as FamilyWriteGate;
 use crate::services::family::family_playlist_store::FamilyKept;
 use crate::services::family::request_service::{
@@ -511,6 +515,8 @@ pub struct AppInner {
     pub last_fm_radio_refresh_worker: Arc<LastFmRadioRefreshWorker>,
     /// `RadioSourceSet`: every radio source (`IRadioSource`), asked together.
     pub radio_sources: Arc<RadioSourceSet>,
+    /// Discover Weekly: per-account lists and builds, and the source canary.
+    pub discover: Arc<DiscoverWeekly>,
     /// `SongRadioService`: getSimilarSongs over the sources; each request hands it its own
     /// resolver.
     pub song_radio: Arc<SongRadioService>,
@@ -2952,6 +2958,7 @@ struct Radio {
     warmup: Arc<LastFmRadioWarmupService>,
     refresh_worker: Arc<LastFmRadioRefreshWorker>,
     generated_playlists: Arc<GeneratedPlaylistService>,
+    discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
     song_radio: Arc<SongRadioService>,
     outcomes: Arc<RadioOutcomeStore>,
@@ -3029,7 +3036,10 @@ impl Radio {
                 Arc::new(YouTubeMusicClient::new(settings)),
                 settings.clone(),
             )),
-            Arc::new(ListenBrainzRadioSource::new(listen_brainz, settings.clone())),
+            Arc::new(ListenBrainzRadioSource::new(
+                listen_brainz.clone(),
+                settings.clone(),
+            )),
             Arc::new(SoundsAlikeRadioSource::new(sonic_store.clone(), settings.clone())),
         ];
         let sources = Arc::new(RadioSourceSet::new(
@@ -3129,6 +3139,19 @@ impl Radio {
                 })
             }),
         ));
+        // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
+        let discover = Arc::new(DiscoverWeekly::new(
+            Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+            Arc::new(HealthStore::new(Some(
+                config_dir.join("radio-source-health.json"),
+            ))),
+            settings.clone(),
+            DeezerSource::new(Arc::clone(deezer)),
+            Arc::new(YouTubeMusicClient::new(settings)),
+            listen_brainz.clone(),
+            integrations.last_fm.clone(),
+            stores.external_id_registry.clone(),
+        ));
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),
@@ -3141,9 +3164,11 @@ impl Radio {
             })
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
-            .with_last_fm(integrations.last_fm.clone()),
+            .with_last_fm(integrations.last_fm.clone())
+            .with_discover(discover.clone()),
         );
         Radio {
+            discover,
             state,
             refresh_queue,
             sessions,
@@ -3172,6 +3197,8 @@ impl Radio {
         workers.register("LastFmRadioRefreshWorker", move |stopping| {
             refresh.clone().run(stopping)
         });
+        let discover = self.discover.clone();
+        workers.register("DiscoverWeekly", move |stopping| discover.clone().run(stopping));
         let sonic = self.sonic_worker.clone();
         workers.register("SonicAnalysisWorker", move |stopping| sonic.clone().run(stopping));
         // The tempo of the profiles saved before tempos were kept, read once a start, while
@@ -4244,6 +4271,11 @@ impl AppState {
             &acquisition,
             &clients.music_brainz,
         );
+        radio.discover.use_trash(Arc::new(LiveTrash::new(
+            navidrome.navidrome_playlist_api.clone(),
+            library_actions.executor.clone(),
+            settings.clone(),
+        )));
         radio.register_workers(&workers);
         let prefetch = prefetch_service(
             &settings,
@@ -4471,6 +4503,9 @@ impl AppState {
             Some(clients.music_brainz.clone()),
         );
         imports.register_workers(&workers);
+        // Discover Weekly picks are fetched through the import trickle, into the library.
+        radio.discover.use_queue(imports.trickle.queue());
+        imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
             &navidrome,
@@ -4643,6 +4678,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
@@ -5226,6 +5262,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,

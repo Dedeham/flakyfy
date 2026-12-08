@@ -382,14 +382,14 @@ async fn a_replacement_keeps_unproven_without_a_question_and_a_wrong_take_is_sti
 }
 
 #[tokio::test]
-async fn a_keyed_install_asks_the_catalog_nothing() {
+async fn a_keyed_install_asks_the_catalog_as_a_second_opinion_for_a_file_acoustid_has_no_entry_for() {
     let root = Root::new("octo-keyless-");
     let g = keyed_rig(&root, vec![song_peer("alice", FIRST, SONG, None, 100)]).await;
     g.serve_clip().await;
     acquire_as(&g, DownloadSource::Soulseek, import_place())
         .await
         .expect("landed");
-    assert_eq!(g.deezer_requests().await, 0);
+    assert!(g.deezer_requests().await > 0);
 }
 
 #[tokio::test]

@@ -5348,7 +5348,7 @@ async function loadYoutubeCheck() {
     } else if (s.finishedUtc) {
       parts.push(`Done: looked at ${s.done} songs. AcoustID vouches for ${s.known}; of the rest, ${s.asked} asked about${s.replaced ? `, ${s.replaced} replaced` : ''}, ${s.unsure} left alone as unclear, ${s.noCopy} with no YouTube stream to compare.`);
     } else {
-      parts.push('Compares the songs AcoustID cannot vouch for with their YouTube stream, once.');
+      parts.push('A one-time tool for older libraries: new downloads are already checked when they arrive, so running it again rarely finds anything. Songs AcoustID cannot vouch for are read against the Deezer catalog clip, then their YouTube stream.');
     }
     if (s.running && s.reason && s.state !== 'Running') parts.push(s.reason);
     status.textContent = parts.join(' ');
@@ -5381,7 +5381,7 @@ async function youtubeCheckPost(button, path, message) {
 
 document.getElementById('youtube-check-start')?.addEventListener('click', async (event) => {
   const button = event.currentTarget;
-  if (!(await askConfirm('Compare every song with YouTube?', 'Songs AcoustID cannot vouch for are compared with their YouTube stream, a few an hour. A song that sounds nothing like it becomes a question in Review. Nothing is changed or removed. Earlier answers are forgotten.', 'Check'))) return;
+  if (!(await askConfirm('Compare every song with YouTube?', 'Songs AcoustID cannot vouch for are read against the Deezer catalog clip, then their YouTube stream, a few an hour. A song that sounds nothing like it becomes a question in Review. Nothing is changed or removed. Earlier answers are forgotten.', 'Check'))) return;
   youtubeCheckPost(button, '/api/admin/youtube-check/start', 'Checking.');
 });
 document.getElementById('youtube-check-pause')?.addEventListener('click', (event) => {

@@ -29,6 +29,9 @@ pub struct Pick {
     pub artist_id: Option<String>,
     pub cover_url: Option<String>,
     pub duration: Option<i32>,
+    /// The library song Discover Weekly fetched for it, once the download landed. Only a song
+    /// with this set is ever trashed, so a song the library already had is never touched.
+    pub library_id: Option<String>,
 }
 
 /// One account's Discover Weekly.
@@ -131,6 +134,17 @@ impl DiscoverStore {
         });
     }
 
+    /// A pick's download landed in the library as `id`: noted on the current and last lists.
+    pub fn note_fetched(&self, user: &str, key: &str, id: &str) {
+        self.update(user, |state| {
+            for pick in state.list.iter_mut().chain(state.previous.iter_mut()) {
+                if pick.key == key {
+                    pick.library_id = Some(id.to_string());
+                }
+            }
+        });
+    }
+
     /// Notes which of the account's listed songs it hearted, as its library walk shows.
     pub fn note_hearted(&self, user: &str, hearted: Vec<String>) {
         if self.get(user).hearted != hearted {
@@ -154,6 +168,22 @@ mod tests {
             source: source.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_fetched_pick_keeps_its_library_id_across_the_week_change() {
+        let store = DiscoverStore::new(None);
+        store.record_build(
+            "a",
+            1,
+            vec![pick("one|1", "deezer"), pick("two|2", "deezer")],
+            Utc::now(),
+        );
+        store.note_fetched("a", "one|1", "42");
+        store.record_build("a", 2, vec![pick("three|3", "deezer")], Utc::now());
+        let state = store.get("a");
+        assert_eq!(state.previous[0].library_id.as_deref(), Some("42"));
+        assert_eq!(state.previous[1].library_id, None);
     }
 
     #[test]

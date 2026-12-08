@@ -466,6 +466,11 @@ impl TrickleWorker {
         self.seams.lock().clock.now()
     }
 
+    /// The queue the trickle works through.
+    pub fn queue(&self) -> Arc<TrickleQueue> {
+        self.queue.clone()
+    }
+
     /// A song finished: fetched (with its library id when Navidrome showed it) or not.
     pub fn on_finished(&self, listener: FinishedListener) {
         self.finished.lock().push(listener);

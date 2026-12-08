@@ -884,6 +884,8 @@ impl GeneratedPlaylistService {
         if let (Some(discover), Some(songs)) = (&self.discover, library.as_deref()) {
             discover.note_walk(username, songs);
             discover.build_if_due(username, songs, Utc::now()).await;
+            // The old list's unkept downloads go on this refresh's own walk, a day or more later.
+            discover.trash_old(username, songs, Utc::now()).await;
         }
         let (mut for_you, covers) = if settings.any_for_you() {
             self.build_for_you(

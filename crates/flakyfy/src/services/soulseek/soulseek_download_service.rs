@@ -71,7 +71,9 @@ use crate::services::fingerprint::download_verification_service::YOUTUBE_PEER;
 use crate::services::fingerprint::download_verification_service::{
     KeylessAsk, KeylessRead, LabelSource, trustworthy,
 };
-use crate::services::fingerprint::preview_check::{Heard, PreviewOutcome, PreviewRequest};
+use crate::services::fingerprint::preview_check::{
+    self, Heard, PreviewFacts, PreviewOutcome, PreviewRequest,
+};
 use crate::services::fingerprint::same_recording::SameRecording;
 use crate::services::i_download_service::{AudioStream, DirectStreamInfo, StreamPlay};
 use crate::services::library::library_review_sweep_worker::LibraryReviewSweepWorker;
@@ -769,6 +771,7 @@ impl SoulseekDownloadService {
                     .filter(|v| !v.is_empty() && !skip.contains(v)),
             };
             // What is known of a video looked up here; a pinned one is known by its id alone.
+            let mut picked: Option<PreviewFacts> = None;
             if video_id.is_none() && chosen.is_none() {
                 // The same pick a play makes, the tried and refused videos skipped. It replaces
                 // the song's pin only when that pin is a video this download already left, and never
@@ -790,6 +793,18 @@ impl SoulseekDownloadService {
                     VideoPick::Picked(hit) if !skip.contains(&hit.video_id) => Some(hit),
                     _ => None,
                 };
+                // A YouTube Music row credits the artist asked for; a video, its channel.
+                picked = hit.as_ref().map(|hit| PreviewFacts {
+                    video_id: hit.video_id.clone(),
+                    title: hit.title.clone(),
+                    artist: if hit.song_row {
+                        Some(artist.clone())
+                    } else {
+                        hit.channel.clone()
+                    },
+                    seconds: hit.duration,
+                    album: hit.album.clone(),
+                });
                 video_id = hit.map(|h| h.video_id);
                 // Nothing else could be had: the marked pin itself, so the song still lands.
                 if video_id.is_none() {
@@ -1090,8 +1105,22 @@ impl SoulseekDownloadService {
                 verdict.verdict = VerificationVerdict::Inconclusive;
                 verdict.reason = InconclusiveReason::SourceDisagreed;
             } else {
-                // A file from YouTube is never confirmed by its own video (or the same one): that
-                // proves nothing. Only AcoustID's own entry can confirm it; else it stays a question.
+                // A lone link to the song is backed by the video itself when that video's own
+                // title, artist and length name the song: a second word, independent of AcoustID.
+                let request = PreviewRequest {
+                    artist: &artist,
+                    title: &title,
+                    seconds: r.duration.filter(|s| *s > 0),
+                    video_id: Some(video_id.as_str()),
+                    marked: &[],
+                    background: false,
+                };
+                if picked
+                    .as_ref()
+                    .is_some_and(|facts| preview_check::trustworthy(&request, facts))
+                {
+                    verdict = DownloadVerificationService::confirmed_by_preview(verdict);
+                }
                 if let Some(said) = verdict.acoust_id_text() {
                     base.log_step_heard(
                         &track_key,

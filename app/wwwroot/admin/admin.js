@@ -5241,7 +5241,7 @@ function drawReviewWhy() {
       ${rows.map(entry => `
       <div class="config-row review-why-row">
         <span class="key">${esc(entry.artist)} - ${esc(entry.title)}</span>
-        <span class="value">${esc(entry.cause)}</span>
+        <span class="value">${esc(entry.cause)}${entry.reason ? `<br><small>${esc(entry.reason)}</small>` : ''}</span>
         <span class="value">${esc(entry.source)}</span>
         <span class="value">${esc(entry.raisedBy)}</span>
         <span class="value">${entry.previewVideo ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(entry.previewVideo)}" target="_blank" rel="noopener noreferrer">${esc(entry.previewVideo)}</a>${entry.previewTrusted === false ? ' (unconfirmed)' : ''}` : 'none'}</span>

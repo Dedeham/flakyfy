@@ -1048,6 +1048,25 @@ impl SoulseekDownloadService {
                     }
                 }
             }
+            if self.verification.second_opinion_shipped()
+                && download.origin != Some(AcquisitionOrigin::SongFinderPick)
+                && is_no_entry(&verdict)
+            {
+                let kept_r = keyless_r(download.origin, download, &artist, &title);
+                let read = self
+                    .verification
+                    .keyless_read(&KeylessAsk {
+                        routing: &r,
+                        expected: r.duration.filter(|seconds| *seconds > 0),
+                        r: &kept_r,
+                        origin: download.origin,
+                        path: &path,
+                        labels: &LabelSource::TheFile,
+                    })
+                    .await;
+                verdict = second_opinion_lands(read, verdict);
+                keyless_note(base, &track_key, &verdict);
+            }
             let song = &mut download.song;
             if verdict.verdict == VerificationVerdict::Mismatch {
                 if verdict.r#match.is_none() && verdict.matched_title.as_deref().is_none_or(str::is_empty) {
@@ -4621,8 +4640,9 @@ mod you_tube_audio;
 pub(crate) use soulseek_gate::record_joiner;
 use soulseek_gate::{
     FileJudged, KeylessStep, OTHER_SCRIPT_UNFIT, OtherScriptSays, PROVEN_STREAM_AGREES, confirmed_by_proof,
-    gated, is_keyless_refusal, keyless_lands, keyless_note, keyless_r, move_to_hold, names_only_settled,
-    not_proven, only_heard_or_master, proven_asked, settle_other_script,
+    gated, is_keyless_refusal, is_no_entry, keyless_lands, keyless_note, keyless_r, move_to_hold,
+    names_only_settled, not_proven, only_heard_or_master, proven_asked, second_opinion_lands,
+    settle_other_script,
 };
 pub use spotiflac_download::SPOTIFLAC_SOURCE;
 

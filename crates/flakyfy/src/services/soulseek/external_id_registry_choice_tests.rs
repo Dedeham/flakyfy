@@ -414,7 +414,7 @@ fn a_token_binding_is_found_by_its_token_and_a_device_keeps_two() {
     registry.bind_play(&id, &play(Some("e2.0"), "10.0.0.2"), "new");
     // The same token from another address is the same play.
     assert_eq!(
-        video_of(registry.bound_play(&id, &play(Some("e1.0"), "10.0.0.3"))).as_deref(),
+        video_of(registry.bound_play(&id, &play(Some("e1.0"), "192.168.1.5"))).as_deref(),
         Some("old")
     );
     assert_eq!(
@@ -439,7 +439,7 @@ fn without_a_token_a_start_replaces_its_address_and_finished_plays_elsewhere_go(
     let registry = ExternalIdRegistry::in_memory();
     let id = pinned(&registry, song("Started", 215), "old");
     let office = play(None, "10.0.0.2");
-    let home = play(None, "10.0.0.3");
+    let home = play(None, "192.168.1.5");
     registry.bind_play(&id, &office, "old");
     registry.finish_play(&id, &office);
     registry.bind_play(&id, &home, "new");

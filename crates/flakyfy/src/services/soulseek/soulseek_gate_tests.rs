@@ -24,6 +24,7 @@ use crate::services::fingerprint::heart_test_support::{
     AcoustIdByPrint, NoCatalog, SoundDecoder, SoundPrinter, flac_header, frozen_body, gate_fixture,
     sound_bytes, sound_flac,
 };
+use crate::services::fingerprint::preview_check;
 use crate::services::metadata::deezer_metadata_service::DeezerMetadataService;
 use crate::services::metadata::deezer_rate_limit_handler::DeezerRateLimitHandler;
 use crate::services::metadata::deezer_rate_limiter::DeezerRateLimiter;

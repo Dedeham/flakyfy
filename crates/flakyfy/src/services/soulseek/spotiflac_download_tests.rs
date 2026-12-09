@@ -454,6 +454,9 @@ impl Setup {
             concurrency: Some(Arc::new(DownloadConcurrency::new(Arc::clone(&settings)))),
             tracker: Some(Arc::clone(&tracker)),
             id_registry: Some(Arc::clone(&registry)),
+            accuracy: Some(Arc::new(
+                crate::services::local::accuracy_store::AccuracyStore::new(root.path().join("accuracy.json")),
+            )),
             ..Default::default()
         };
         let verification = Arc::new(DownloadVerificationService::new(
@@ -605,6 +608,10 @@ async fn a_found_file_passes_the_checks_and_lands_in_the_library() {
     );
     let history = std::fs::read_to_string(fetch.root.path().join("history.json")).expect("history");
     assert!(history.contains("\"Mornye\""), "{history}");
+    // The file's provenance names the source that delivered it, and the download is counted.
+    let accuracy = std::fs::read_to_string(fetch.root.path().join("accuracy.json")).expect("accuracy");
+    assert!(accuracy.contains("\"source\":\"Mornye\""), "{accuracy}");
+    assert!(accuracy.contains("\"downloads\":1"), "{accuracy}");
 }
 
 #[tokio::test]

@@ -978,6 +978,11 @@ impl SoulseekDownloadService {
             if let (AcquisitionOrigin::AlbumHeart, Some((title, seconds))) = (gate.origin, &album_file) {
                 check.verdict = album_track_verdict(gate, &check, &download.song, title.as_deref(), *seconds);
             }
+            if let GateVerdict::Accept { by, .. } = &check.verdict
+                && download.accepted.is_none()
+            {
+                download.accepted = Some(format!("{} gate: {by:?}", gate.origin.name()));
+            }
             let (text, detail) = gate_words(gate, &check.verdict);
             base.log_step_heard(
                 &track_key,

@@ -52,6 +52,7 @@ use crate::services::fingerprint::heard_master_check::{HeardAudio, HeardMasterCh
 use crate::services::fingerprint::same_recording::same_recording;
 use crate::services::library::library_tag_edits::{self, song_tag_fields};
 use crate::services::library::replacement_handoff::ArrivedTags;
+use crate::services::local::accuracy_store::{AccuracyStore, Outcome as AccuracyOutcome};
 use crate::services::local::{ILocalLibraryService, LocalSongMapping};
 use crate::services::lyrics::{LyricsChoiceService, LyricsService, LyricsSidecarWriter};
 use crate::services::soulseek::soulseek_link::{OFFLINE_TEXT, SoulseekLinkState};
@@ -503,6 +504,8 @@ pub struct LibraryActionExecutor {
     identities: OnceLock<Arc<dyn ReplacementIdentity>>,
     /// Told of each file whose title is written in place.
     edit_written: OnceLock<Arc<EditWritten>>,
+    /// Where a verdict is counted against the file's source.
+    accuracy: OnceLock<Arc<AccuracyStore>>,
     /// What the last Check version requests found, newest first.
     version_checks: Mutex<std::collections::VecDeque<String>>,
 }
@@ -706,6 +709,7 @@ impl LibraryActionExecutor {
             version_checker: OnceLock::new(),
             identities: OnceLock::new(),
             edit_written: OnceLock::new(),
+            accuracy: OnceLock::new(),
             version_checks: Mutex::new(std::collections::VecDeque::new()),
             seams: Mutex::new(ExecutorSeams::default()),
         }
@@ -728,6 +732,11 @@ impl LibraryActionExecutor {
     /// Notes every file whose title is written in place in `written`. Once only.
     pub fn use_edit_written(&self, written: Arc<EditWritten>) {
         let _ = self.edit_written.set(written);
+    }
+
+    /// Counts every Wrong song, Wrong version and Keep in `store`. Once only.
+    pub fn use_accuracy(&self, store: Arc<AccuracyStore>) {
+        let _ = self.accuracy.set(store);
     }
 
     /// Judges every Better quality of a file a heart kept by that heart's own gate, and reads what
@@ -830,7 +839,37 @@ impl LibraryActionExecutor {
         LibraryActionOutcome::said(answer.state, answer.detail)
     }
 
+    /// Applies the action, then counts a Wrong song, Wrong version or Keep that took effect
+    /// against the provenance of the file it was about.
     pub async fn apply(
+        self: &Arc<Self>,
+        request: LibraryActionRequest,
+    ) -> anyhow::Result<LibraryActionOutcome> {
+        let verdict = match request.action {
+            LibraryAction::WrongSong => Some(AccuracyOutcome::WrongSong),
+            LibraryAction::WrongVersion => Some(AccuracyOutcome::WrongVersion),
+            LibraryAction::Keep => Some(AccuracyOutcome::Kept),
+            _ => None,
+        };
+        // Found before the action runs: a replacement puts another file where the original was.
+        let counted = match (verdict, self.accuracy.get()) {
+            (Some(verdict), Some(store)) if request.policy.on() => self
+                .resolver
+                .resolve(&request.navidrome_id)
+                .await
+                .map(|file| (Arc::clone(store), file.absolute_path, verdict)),
+            _ => None,
+        };
+        let outcome = self.apply_uncounted(request).await?;
+        if outcome.state == LibraryActionState::Applied
+            && let Some((store, path, verdict)) = counted
+        {
+            store.judge(&path, verdict);
+        }
+        Ok(outcome)
+    }
+
+    async fn apply_uncounted(
         self: &Arc<Self>,
         request: LibraryActionRequest,
     ) -> anyhow::Result<LibraryActionOutcome> {

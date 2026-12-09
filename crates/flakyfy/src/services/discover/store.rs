@@ -120,9 +120,18 @@ impl DiscoverStore {
             }
             let over = state.history.len().saturating_sub(HISTORY_LIMIT);
             state.history.drain(..over);
-            // A rebuild within the same week keeps the earlier week's list as the previous one.
-            if state.week != Some(week) && !state.list.is_empty() {
-                state.previous = std::mem::take(&mut state.list);
+            // The list being replaced (a new week, or a rebuild in the same week) joins the songs
+            // still waiting for the trash step, so none of its downloads is orphaned. A song the
+            // new list picks again is not carried: it is current.
+            if !state.list.is_empty() {
+                let old = std::mem::take(&mut state.list);
+                let current = |pick: &Pick| list.iter().any(|new| new.key == pick.key);
+                state.previous.retain(|pick| !current(pick));
+                for pick in old.into_iter().filter(|pick| !current(pick)) {
+                    if !state.previous.iter().any(|kept| kept.key == pick.key) {
+                        state.previous.push(pick);
+                    }
+                }
                 state.previous_utc = Some(now);
             }
             state.week = Some(week);
@@ -243,15 +252,21 @@ mod tests {
     }
 
     #[test]
-    fn a_new_week_keeps_the_old_list_as_previous_and_a_rebuild_in_the_same_week_does_not() {
+    fn a_new_week_or_a_rebuild_keeps_the_replaced_list_as_previous_and_orphans_none() {
         let store = DiscoverStore::new(None);
         store.record_build("a", 1, vec![pick("one|1", "deezer")], Utc::now());
         store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
         assert_eq!(store.get("a").previous[0].key, "one|1");
         store.record_build("a", 2, vec![pick("three|3", "deezer")], Utc::now());
         let state = store.get("a");
-        assert_eq!(state.previous[0].key, "one|1");
+        let kept: Vec<&str> = state.previous.iter().map(|pick| pick.key.as_str()).collect();
+        assert_eq!(kept, ["one|1", "two|2"]);
         assert_eq!(state.list[0].key, "three|3");
+        // A song the next build picks again is current, not carried.
+        store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
+        let state = store.get("a");
+        let kept: Vec<&str> = state.previous.iter().map(|pick| pick.key.as_str()).collect();
+        assert_eq!(kept, ["one|1", "three|3"]);
     }
 
     #[test]

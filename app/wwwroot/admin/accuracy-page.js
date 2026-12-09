@@ -36,8 +36,82 @@
     return whole(total) + (total === 1 ? ' download' : ' downloads') + ' counted' + (account ? ' for ' + account : ' for everyone') + '.';
   }
 
+  // The share among files someone rated (wrong over wrong plus kept), or a dash when none was.
+  function ratedRate(row) {
+    const r = row || {};
+    const wrong = Number(r.wrongSong || 0) + Number(r.wrongVersion || 0);
+    const rated = wrong + Number(r.kept || 0);
+    if (!rated) return '-';
+    return Math.round((wrong / rated) * 1000) / 10 + '%';
+  }
+
+  const wrongOf = (r) => Number(r.wrongSong || 0) + Number(r.wrongVersion || 0);
+
+  // By version, newest first: counts, the rate over downloads and the rate over rated files.
+  function versionRows(data) {
+    return ((data && data.versions) || []).map((r) => [
+      r.key, whole(r.downloads), whole(r.wrongSong), whole(r.wrongVersion), whole(r.kept), wrongRate(r), ratedRate(r),
+    ]);
+  }
+
+  // By week, newest first: the last cell is the bar's width in percent (0 to 100).
+  function weekRows(data) {
+    return ((data && data.weeks) || []).map((r) => {
+      const downloads = Number(r.downloads || 0);
+      const pct = downloads ? Math.min(100, Math.round((wrongOf(r) / downloads) * 100)) : 0;
+      return [r.key, whole(r.downloads), whole(wrongOf(r)), wrongRate(r), pct];
+    });
+  }
+
+  // By the check that let the file in.
+  function kindRows(data) {
+    return ((data && data.kinds) || []).map((r) => [r.key, whole(r.downloads), whole(wrongOf(r)), wrongRate(r)]);
+  }
+
+  const OUTCOMES = { wrongSong: 'Wrong song', wrongVersion: 'Wrong version' };
+
+  // The files marked wrong, newest first: title, source, check, version, day, verdict.
+  function recentRows(data) {
+    return ((data && data.recentWrong) || []).map((r) => [
+      r.title || '-', r.source || '-', r.accepted || '-', r.version || '-', String(r.at || '').slice(0, 10) || '-',
+      OUTCOMES[r.outcome] || '-',
+    ]);
+  }
+
+  // How many downloads nobody has rated: a low wrong count means little while this is high.
+  function unratedLine(data) {
+    const n = Number((data && data.unrated) || 0);
+    if (!n) return '';
+    return whole(n) + (n === 1 ? ' download is' : ' downloads are') + ' not rated yet, so the wrong rate may be low only because few were checked.';
+  }
+
   const api = (...args) => (typeof globalThis.api === 'function' ? globalThis.api(...args) : fetch(...args));
   const $ = (id) => document.getElementById(id);
+
+  // Fills a table body: every cell titled (clipped text stays readable), a bar for a number cell.
+  function fill(id, rows, columns, empty) {
+    const body = $(id);
+    if (!body) return;
+    body.textContent = '';
+    if (!rows.length) rows = [[empty]];
+    for (const cells of rows) {
+      const tr = document.createElement('tr');
+      cells.forEach((value, index) => {
+        const cell = document.createElement(index === 0 ? 'th' : 'td');
+        if (index === 0) cell.scope = 'row';
+        if (typeof value === 'number') {
+          cell.className = 'acc-bar';
+          cell.style.setProperty('--pct', value + '%');
+        } else {
+          cell.textContent = value;
+          cell.title = value;
+        }
+        if (cells.length === 1) cell.colSpan = columns;
+        tr.appendChild(cell);
+      });
+      body.appendChild(tr);
+    }
+  }
 
   function render(data, account) {
     const body = $('acc-rows');
@@ -68,6 +142,12 @@
     }
     select.value = account || '';
     $('acc-summary').textContent = summaryLine(data, account);
+    const unrated = $('acc-unrated');
+    if (unrated) unrated.textContent = unratedLine(data);
+    fill('acc-versions', versionRows(data), 7, 'Nothing counted yet.');
+    fill('acc-weeks', weekRows(data), 5, 'Nothing counted yet.');
+    fill('acc-kinds', kindRows(data), 4, 'Nothing counted yet.');
+    fill('acc-recent', recentRows(data), 6, 'Nothing marked wrong yet.');
   }
 
   async function read(account) {
@@ -93,7 +173,9 @@
     $('acc-account')?.addEventListener('change', load);
   }
 
-  const exported = { wrongRate, rowCells, sourceRows, summaryLine, load };
+  const exported = {
+    wrongRate, ratedRate, rowCells, sourceRows, summaryLine, versionRows, weekRows, kindRows, recentRows, unratedLine, load,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
   if (typeof window !== 'undefined') {
     window.FlakyfyAccuracyPage = exported;

@@ -2194,6 +2194,65 @@
             </div>
           </div>
         </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">How to read this</h3>
+            <p class="set-desc acc-intro">Wrong rate = wrong verdicts divided by downloads. Compare versions to see whether a release helped. Few rated files mean little: a small number can only mean few songs were checked.</p>
+            <p class="set-desc" id="acc-unrated" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">By version</h3>
+            <p class="set-desc">The Flakyfy release that downloaded the file. The second rate counts only files someone rated.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="acc-scroll">
+                <table class="radio-outcomes" aria-label="Verdicts per Flakyfy version"><thead><tr><th scope="col">Version</th><th scope="col">Downloads</th><th scope="col">Wrong song</th><th scope="col">Wrong version</th><th scope="col">Kept</th><th scope="col">Wrong rate</th><th scope="col">Of rated</th></tr></thead><tbody id="acc-versions"><tr><td colspan="7">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">By week</h3>
+            <p class="set-desc">The week the file was downloaded, newest first. The bar is the wrong rate.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="acc-scroll">
+                <table class="radio-outcomes" aria-label="Wrong rate per download week"><thead><tr><th scope="col">Week</th><th scope="col">Downloads</th><th scope="col">Wrong</th><th scope="col">Wrong rate</th><th scope="col">Bar</th></tr></thead><tbody id="acc-weeks"><tr><td colspan="5">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">By check</h3>
+            <p class="set-desc">Which check let the file in.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="acc-scroll">
+                <table class="radio-outcomes" aria-label="Verdicts per acceptance check"><thead><tr><th scope="col">Check</th><th scope="col">Downloads</th><th scope="col">Wrong</th><th scope="col">Wrong rate</th></tr></thead><tbody id="acc-kinds"><tr><td colspan="4">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">Recently marked wrong</h3>
+            <p class="set-desc">The last 20 files marked Wrong song or Wrong version.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="acc-scroll tall">
+                <table class="radio-outcomes" aria-label="Recently marked wrong files"><thead><tr><th scope="col">File</th><th scope="col">Source</th><th scope="col">Check</th><th scope="col">Version</th><th scope="col">Downloaded</th><th scope="col">Verdict</th></tr></thead><tbody id="acc-recent"><tr><td colspan="6">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
       </div>
 

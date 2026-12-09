@@ -12,7 +12,9 @@ use chrono::Offset;
 use serde_json::{Value, json};
 
 pub use genres::AlbumLookup;
-pub use listening_log::{Draft, ListeningLog, Play, Settled, UNKNOWN_APP, UNKNOWN_PLATFORM, platform_of};
+pub use listening_log::{
+    Current, Draft, ListeningLog, NowDetails, Play, Settled, UNKNOWN_APP, UNKNOWN_PLATFORM, platform_of,
+};
 
 use crate::services::last_fm::LastFmService;
 

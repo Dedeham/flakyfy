@@ -429,6 +429,16 @@
       <!-- ─── LISTENING: drawn by /admin/listening.js ────────────── -->
       
 <section data-pane="listening">
+        <section class="ls-now" id="listening-now" aria-labelledby="listening-now-title">
+          <div class="ls-now-head">
+            <h3 class="set-title" id="listening-now-title">Listening now</h3>
+            <span class="ls-now-updated" id="listening-now-updated" aria-live="off"></span>
+            <button class="btn btn-ghost btn-sm" type="button" id="listening-now-refresh"><span>Refresh now</span></button>
+            <button class="btn btn-ghost btn-sm" type="button" id="listening-now-pause" aria-pressed="false"><span>Pause updates</span></button>
+          </div>
+          <ul class="ls-now-list" id="listening-now-list" aria-live="off"><li class="ls-now-empty">Loading…</li></ul>
+          <p class="ls-now-foot"><span id="listening-now-error" hidden>Couldn't refresh. Trying again. </span>Only admins see this. It needs Record listening on, and shows the apps that report what they play.</p>
+        </section>
         <div class="ls-mount" id="listening-root"></div>
         <div class="set-section">
           <div class="set-head">

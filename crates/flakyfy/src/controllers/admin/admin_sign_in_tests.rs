@@ -1749,6 +1749,44 @@ async fn listening_is_everyones_for_an_admin_app_and_nobodys_for_the_recovery_co
 }
 
 #[tokio::test]
+async fn listening_now_is_the_admins_alone() {
+    let factory = SignInFactory::new().await;
+    let log = &factory.state.listening;
+    log.now_playing("listener", "a", chrono::Utc::now());
+    log.describe_current(
+        "listener",
+        "a",
+        crate::services::listening::NowDetails {
+            title: "Nightcall".into(),
+            artist: "Kavinsky".into(),
+            client: "Octo".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        get(&factory.app, "/api/admin/listening/now").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    // A listener's own app is not let in: the gate lists the app routes, and this is not one.
+    let own = get(
+        &factory.app,
+        "/api/admin/listening/now?u=listener&p=pw&v=1.16.1&c=test",
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::UNAUTHORIZED);
+    let cookie = cookie_of(&factory.sign_in("admin", "pw").await);
+    let all = get_cookie(&factory.app, "/api/admin/listening/now", &cookie).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.text());
+    assert_eq!(all.header("cache-control"), Some("no-store"));
+    let all = all.json();
+    assert_eq!(all["recording"], true);
+    assert_eq!(all["now"][0]["user"], "listener");
+    assert_eq!(all["now"][0]["title"], "Nightcall");
+    assert_eq!(all["now"][0]["client"], "Octo");
+    assert!(all["now"][0].get("password").is_none());
+}
+
+#[tokio::test]
 async fn listening_is_hidden_while_the_dashboard_sign_in_is_off() {
     let state = AppState::for_tests(AppSettings::default());
     assert!(state.listening.record("admin", listened("a")));

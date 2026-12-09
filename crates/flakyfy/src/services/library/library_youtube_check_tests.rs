@@ -1724,3 +1724,16 @@ async fn a_song_with_no_clip_goes_on_to_the_youtube_comparison() {
     assert!(notices.for_user("bob", NoticeKind::Review).is_empty());
     assert_eq!(known, 0);
 }
+
+#[test]
+fn an_isrc_tag_alone_never_settles_a_library_song() {
+    let isrc = KeylessRead::Says(KeylessSays::Isrc {
+        recording: "rec-1".into(),
+        code: "USCM51400001".into(),
+    });
+    assert_eq!(catalog_says(isrc), CatalogSays::Unknown);
+    assert_eq!(
+        catalog_says(KeylessRead::Says(KeylessSays::Song)),
+        CatalogSays::Song
+    );
+}

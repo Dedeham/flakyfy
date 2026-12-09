@@ -669,11 +669,12 @@ pub(super) fn keyless_lands(
     }
 }
 
-/// A file AcoustID (with a key) has no entry for: the one verdict the catalog's clip and ISRC
-/// are asked about as a second opinion.
+/// A file AcoustID (with a key) has no entry for, or could not be asked about (an outage, a rate
+/// limit, a refused key): the verdicts the catalog's clip and ISRC are asked about as a second
+/// opinion, so a wrong file never passes unchecked just because the lookup failed.
 pub(super) fn is_no_entry(verdict: &VerificationResult) -> bool {
-    verdict.verdict == VerificationVerdict::Inconclusive
-        && verdict.reason == flakyfy_core::fingerprint::InconclusiveReason::NoEntry
+    use flakyfy_core::fingerprint::InconclusiveReason::{LookupFailed, NoEntry};
+    verdict.verdict == VerificationVerdict::Inconclusive && matches!(verdict.reason, NoEntry | LookupFailed)
 }
 
 /// What the catalog's clip and ISRC add to a NoEntry verdict of an install with a key: the clip
@@ -2279,6 +2280,31 @@ mod keyless_lands_tests {
         );
         assert_eq!(isrc.verdict, VerificationVerdict::Confirmed);
         assert_eq!(isrc.recording_id.as_deref(), Some("rec-1"));
+    }
+
+    fn lookup_failed() -> VerificationResult {
+        VerificationResult {
+            reason: flakyfy_core::fingerprint::InconclusiveReason::LookupFailed,
+            ..no_entry()
+        }
+    }
+
+    #[test]
+    fn a_failed_acoustid_lookup_gets_the_same_second_opinion_as_no_entry() {
+        assert!(is_no_entry(&lookup_failed()));
+        let song = second_opinion_lands(KeylessRead::Says(KeylessSays::Song), lookup_failed());
+        assert_eq!(song.verdict, VerificationVerdict::Confirmed);
+        let other = second_opinion_lands(
+            KeylessRead::Says(KeylessSays::NotTheSong { version: None }),
+            lookup_failed(),
+        );
+        assert_eq!(other.verdict, VerificationVerdict::Inconclusive);
+        assert_eq!(
+            other.evidence.as_deref(),
+            Some("the catalog's clip says another song")
+        );
+        let nothing = second_opinion_lands(KeylessRead::Says(KeylessSays::Neither), lookup_failed());
+        assert_eq!(nothing, lookup_failed());
     }
 
     #[test]

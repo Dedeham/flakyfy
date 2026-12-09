@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use tracing::debug;
+use tracing::info;
 
 use super::acquisition_tracker::{AcquisitionState, AcquisitionTracker};
 use crate::services::local::DownloadHistoryService;
@@ -54,7 +54,7 @@ impl DownloadLogKeeper {
             return;
         }
         if !self.history.attach_log(key, row.started_at, &events) {
-            debug!("No fetched-songs entry for {key} to keep its log with");
+            info!("No fetched-songs entry for {key} to keep its log with");
         }
     }
 }

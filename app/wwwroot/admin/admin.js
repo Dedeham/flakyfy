@@ -9743,18 +9743,25 @@ function renderDlog(events) {
   }).join('')}</ol>`;
 }
 
-const DLOG_NONE = 'Flakyfy did not keep a log for this download. It saves each download\'s log from this version on, and lets the oldest ones go once they fill their room.';
+const DLOG_NONE = 'Flakyfy did not keep a log for this download.';
+// Why a log is gone, in plain words (the server says why; no key means it predates saved logs).
+const DLOG_WHY = {
+  before: 'This download was written before Flakyfy kept logs with it, so there is no log.',
+  forgotten: 'This download is older than the list Flakyfy keeps, so its log went with it.',
+  room: 'This log was let go to make room for newer ones, or the download ended before it could be saved.',
+};
+function dlogNone(why) { return DLOG_WHY[why] || DLOG_NONE; }
 
 // What a log answer draws, cached so a list that redraws every few seconds keeps it in place.
 function dlogBody(entry) {
   if (!entry) return stateBlock('loading', 'Reading the log…');
   if (entry.error) return stateBlock('error', entry.error);
-  if (entry.kept === 'none') return stateBlock('empty', DLOG_NONE);
+  if (entry.kept === 'none') return stateBlock('empty', dlogNone(entry.why));
   return renderDlog(entry.events);
 }
 
 async function dlogLoad(cacheKey, key, at, holder) {
-  if (!key) { dlog.cache.set(cacheKey, { kept: 'none', events: [] }); if (holder) holder.innerHTML = dlogBody(dlog.cache.get(cacheKey)); return; }
+  if (!key) { dlog.cache.set(cacheKey, { kept: 'none', why: 'before', events: [] }); if (holder) holder.innerHTML = dlogBody(dlog.cache.get(cacheKey)); return; }
   if (dlog.loading.has(cacheKey)) return;
   dlog.loading.add(cacheKey);
   try {
@@ -9763,7 +9770,7 @@ async function dlogLoad(cacheKey, key, at, holder) {
     const response = await parityFetch(`/api/admin/downloads/log?${query}`, {}, holder);
     if (!response.ok) throw await failure(response, "Couldn't read the download log. Try again in a moment.");
     const body = await response.json();
-    dlog.cache.set(cacheKey, { kept: body.kept, events: body.event || [] });
+    dlog.cache.set(cacheKey, { kept: body.kept, why: body.why, events: body.event || [] });
   } catch (error) {
     dlog.cache.set(cacheKey, { error: failureWords(error, "Couldn't read the download log. Try again in a moment.") });
   } finally {

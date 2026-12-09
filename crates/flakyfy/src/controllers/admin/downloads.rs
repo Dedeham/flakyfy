@@ -88,7 +88,9 @@ pub async fn download_log(State(state): State<AppState>, request: Request) -> Re
     let key = key.trim().to_string();
     let at = query(&parts.uri, "at").filter(|a| !is_blank(a));
 
-    let entry = at.and_then(|at| state.download_history.find(&key, Some(at.trim())));
+    let entry = at
+        .as_deref()
+        .and_then(|at| state.download_history.find(&key, Some(at.trim())));
     if let Some(saved) = entry
         .as_ref()
         .and_then(|e| e.log.as_ref())
@@ -127,7 +129,19 @@ pub async fn download_log(State(state): State<AppState>, request: Request) -> Re
             .collect();
         return ok(&json!({ "key": key, "kept": "live", "row": json, "event": lines }));
     }
-    ok(&json!({ "key": key, "kept": "none", "row": null, "event": [] }))
+    // Why nothing is kept, so the dashboard can say it: the entry itself rolled off the list, it
+    // was written before logs were kept with it (no key), or its log was let go for room (or the
+    // run ended before it could be saved).
+    let why = match (&at, &entry) {
+        (None, _) => "unknown",
+        (Some(at), None) => match state.download_history.find_written(at.trim()) {
+            None => "forgotten",
+            Some(written) if written.key.is_none() => "before",
+            Some(_) => "room",
+        },
+        (Some(_), Some(_)) => "room",
+    };
+    ok(&json!({ "key": key, "kept": "none", "why": why, "row": null, "event": [] }))
 }
 
 // ---- Keep anyway --------------------------------------------------------------------------

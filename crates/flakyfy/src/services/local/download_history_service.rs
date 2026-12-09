@@ -41,7 +41,7 @@ impl DownloadHistoryService {
 
     /// Room for every saved log together. Past it, the oldest entries let go of their logs (the
     /// entries themselves stay), so the file stays small enough to read whole on every change.
-    pub const MAX_LOG_BYTES: i64 = 2 * 1024 * 1024;
+    pub const MAX_LOG_BYTES: i64 = 8 * 1024 * 1024;
 
     pub fn new(path: impl AsRef<Path>) -> Self {
         DownloadHistoryService {

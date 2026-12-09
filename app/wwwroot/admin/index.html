@@ -11,6 +11,7 @@
   <link rel="preload" href="/admin/fonts/inter-latin-features.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/admin/listening.css" />
   <link rel="stylesheet" href="/admin/radio-page.css" />
+  <link rel="stylesheet" href="/admin/accuracy-page.css" />
   <link rel="stylesheet" href="/admin/dash.css" />
   <link rel="stylesheet" href="/admin/octo-2026-12-05.css" />
   <link rel="stylesheet" href="/admin/crashes.css" />
@@ -54,7 +55,7 @@
             <span class="group-flag" aria-hidden="true"></span>
             <span class="visually-hidden group-flag-text"></span>
           </button>
-          <button type="button" class="nav-group-item" data-open="library" data-group="library" data-panes="library health libraryactions unsure lossy" title="Library">
+          <button type="button" class="nav-group-item" data-open="library" data-group="library" data-panes="library health libraryactions unsure lossy accuracy" title="Library">
             <svg class="icon" aria-hidden="true"><use href="#i-folder-open"/></svg>
             <span>Library</span>
             <span class="sidebar-nav-badge count" data-unsure-group-badge></span>
@@ -1518,6 +1519,10 @@
               <svg class="icon" aria-hidden="true"><use href="#i-arrows-clockwise"/></svg>
               <span>Better quality</span>
             </button>
+            <button class="sidebar-nav-item subnav-item" data-tab="accuracy">
+              <svg class="icon" aria-hidden="true"><use href="#i-seal-check"/></svg>
+              <span>Accuracy</span>
+            </button>
           </div>
         </nav>
 
@@ -2156,6 +2161,38 @@
               </select>
             </div>
           </form>
+        </div>
+      </section>
+
+      <section data-pane="accuracy">
+        <header class="page-header">
+          <div>
+            <h1>Accuracy</h1>
+            <p>How right each source was. Every song you mark Wrong song or Wrong version, or keep, counts against the source that delivered its file.</p>
+          </div>
+        </header>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">By source</h3>
+            <p class="set-desc">Counted from now on. The rate is wrong songs and wrong versions over downloads.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-d" id="acc-summary" aria-live="polite">Loading.</div></div>
+              <div class="acc-wrap">
+                <table class="radio-outcomes" aria-label="Downloads and verdicts per source"><thead><tr><th scope="col">Source</th><th scope="col">Downloads</th><th scope="col">Wrong song</th><th scope="col">Wrong version</th><th scope="col">Kept</th><th scope="col">Wrong rate</th></tr></thead><tbody id="acc-rows">
+                  <tr><th scope="row">Mornye</th><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                  <tr><th scope="row">Soulseek</th><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                  <tr><th scope="row">YouTube</th><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                  <tr><th scope="row">Lidarr</th><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                </tbody></table>
+              </div>
+              <div class="acc-picker">
+                <label for="acc-account" class="set-info-d">Account</label>
+                <select class="set-input" id="acc-account"><option value="">Everyone</option></select>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
       </div>
@@ -4211,6 +4248,7 @@
 
   <script src="/admin/listening.js"></script>
   <script src="/admin/radio-page.js"></script>
+  <script src="/admin/accuracy-page.js"></script>
   <script src="/admin/crashes.js"></script>
   <script src="/admin/admin.js"></script>
 </body>

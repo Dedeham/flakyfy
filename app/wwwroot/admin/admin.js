@@ -417,6 +417,7 @@ function activateTab(name, { focus = false } = {}) {
   if (name === 'lossy' && typeof loadLossy === 'function') loadLossy();
   if (name === 'lossy' && typeof loadQualityUpgrade === 'function') loadQualityUpgrade();
   if (name === 'health' && typeof loadHealth === 'function') loadHealth();
+if (name === 'accuracy' && window.FlakyfyAccuracyPage) window.FlakyfyAccuracyPage.load();
   if (name === 'unsure' && typeof loadUnsure === 'function') loadUnsure();
   if (name !== 'unsure' && typeof unsureTeardown === 'function') unsureTeardown();
   if (name === 'imports' && typeof loadImports === 'function') loadImports();

@@ -1,0 +1,9 @@
+/* The Accuracy page. The table's four usual rows are in the page from the start and the summary
+   line has its height, so nothing moves when the counts arrive. */
+.acc-wrap { min-height: 11rem; overflow-x: auto; }
+.acc-wrap table { width: 100%; }
+.acc-wrap th[scope="row"] { text-align: left; font-weight: 600; }
+.acc-wrap td { font-variant-numeric: tabular-nums; }
+.acc-picker { display: flex; gap: var(--s-m, 0.75rem); flex-wrap: wrap; align-items: center; }
+.acc-picker select { min-width: 12rem; }
+#acc-summary { min-height: 1.25em; }

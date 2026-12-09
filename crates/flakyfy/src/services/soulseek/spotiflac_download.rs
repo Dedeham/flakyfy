@@ -302,7 +302,6 @@ impl SoulseekDownloadService {
         make_shared_folder(&job_dir)?;
         let their_dir = path_for_spotiflac(&job_dir, &download_path, settings.effective_folder().as_deref());
         let started_utc = Utc::now();
-        download.fetched_from = Some(SPOTIFLAC_SOURCE.to_string());
         if !download.suppress_notify {
             base.notifications().notify(NotificationEvent {
                 artist: routing.artist.clone(),
@@ -437,7 +436,11 @@ impl SoulseekDownloadService {
             .check_spotiflac_file(base, routing, download, &path, started_utc, &track.isrc)
             .await
         {
-            Ok(path) => Ok(path),
+            // Named only now: a Mornye that fell back to Soulseek must not label Soulseek's file.
+            Ok(path) => {
+                download.fetched_from = Some(SPOTIFLAC_SOURCE.to_string());
+                Ok(path)
+            }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&job_dir);
                 Err(e)

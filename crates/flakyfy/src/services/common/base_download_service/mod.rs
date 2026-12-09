@@ -129,6 +129,7 @@ use crate::services::library::{
     LibraryActionJournal, LibraryOwnership, OwnedCopy, OwnedDecision, ReplacementHandoff,
     ReplacementRejectedException, UpgradeAsk, UpgradeQueue, UpgradeSources,
 };
+use crate::services::local::accuracy_store::Provenance;
 use crate::services::local::{DownloadHistoryService, ILocalLibraryService, KeptHeart};
 use crate::services::lyrics::LyricsSidecarWriter;
 use crate::services::metadata::DeezerMetadataService;
@@ -204,6 +205,8 @@ pub struct TrackDownload {
     /// The YouTube video the song's file was made from, when a backend fetched it from one: a
     /// copy fetched ahead keeps it, so a check of what played can read that video's channel.
     pub fetched_video: Option<String>,
+    /// How a gate accepted the file ("Heart gate: SameTake"), for its provenance. None when no gate ran.
+    pub accepted: Option<String>,
     /// The backend asked for the song to land without a notice of its own (a Lidarr album's songs
     /// that nobody hearted, and the songs of an album heart, which gets one for the album).
     pub muted: bool,
@@ -553,6 +556,8 @@ pub struct DownloadServices {
     pub id_registry: Option<Arc<crate::services::soulseek::ExternalIdRegistry>>,
     /// The catalog a download's expectation asks; Deezer's (`deezer`) when None.
     pub lengths: Option<Arc<dyn crate::services::common::expected_length::LengthCatalog>>,
+    /// Where each file came from and how it fared; stamped as every file lands.
+    pub accuracy: Option<Arc<crate::services::local::accuracy_store::AccuracyStore>>,
 }
 
 /// Everything a single download is asked with beyond its provider and id: the optional
@@ -1787,6 +1792,7 @@ impl BaseDownloadService {
             replacing_path: options.replacement.as_ref().map(|r| r.original_path.clone()),
             fetched_from: None,
             fetched_video: None,
+            accepted: None,
             muted: false,
             flac_only,
             ahead: options.prefetch,
@@ -2072,6 +2078,7 @@ impl BaseDownloadService {
             None => None,
         };
 
+        let mut accepted_by: Option<String> = None;
         let (transferred, fetched_from, fetched_video, muted) = match promoted {
             Some((landed, fetched_from)) => (Ok(landed), fetched_from, None, false),
             None => {
@@ -2101,10 +2108,12 @@ impl BaseDownloadService {
                     song: downloaded,
                     fetched_from,
                     fetched_video,
+                    accepted,
                     muted,
                     ..
                 } = download;
                 song = downloaded;
+                accepted_by = accepted;
                 (transferred, fetched_from, fetched_video, muted)
             }
         };
@@ -2475,15 +2484,36 @@ impl BaseDownloadService {
                 ),
                 _ => None,
             };
-            self.record_history(
-                &song,
-                &local_path,
-                silence || muted,
-                fetched_from.as_deref(),
-                options.requested_by.as_deref(),
-                Some(&key_of(external_provider, external_id)),
-            )
-            .await;
+            let source = self
+                .record_history(
+                    &song,
+                    &local_path,
+                    silence || muted,
+                    fetched_from.as_deref(),
+                    options.requested_by.as_deref(),
+                    Some(&key_of(external_provider, external_id)),
+                )
+                .await;
+            if let Some(accuracy) = &self.services.accuracy {
+                accuracy.stamp(Provenance {
+                    path: local_path.clone(),
+                    source,
+                    peer: song.source_peer.clone(),
+                    video: fetched_video.clone(),
+                    accepted: accepted_by.or_else(|| {
+                        song.verification
+                            .as_deref()
+                            .map(|v| format!("Check: {:?}", v.verdict))
+                    }),
+                    at: round_trip(&Utc::now()),
+                    account: options
+                        .requested_by
+                        .as_deref()
+                        .and_then(|names| names.first().cloned())
+                        .unwrap_or_default(),
+                    outcome: None,
+                });
+            }
             // A keyless replacement's file the clip could not prove is the Admission's to refuse or
             // keep; it raises no Review question (a keyed install never stores `KeylessUnproven`).
             let admission_decides = (options.replacement.is_some()
@@ -3501,7 +3531,7 @@ impl BaseDownloadService {
         fetched_from: Option<&str>,
         requested_by: Option<&[String]>,
         key: Option<&str>,
-    ) {
+    ) -> String {
         let mut cover = song
             .cover_art_url_large
             .clone()
@@ -3564,7 +3594,7 @@ impl BaseDownloadService {
                 title: Some(song.title.clone()),
                 album,
                 format: Some(format),
-                source: Some(source),
+                source: Some(source.clone()),
                 cover_art_url: cover,
                 size_bytes: Some(size),
                 // Identification and tagging ran before this, so these are the values the file
@@ -3575,6 +3605,7 @@ impl BaseDownloadService {
                 ..NotificationEvent::new(NotificationEventType::DownloadCompleted)
             });
         }
+        source
     }
 
     /// A download a person can settle by listening goes to their Review playlist (#47): the ones

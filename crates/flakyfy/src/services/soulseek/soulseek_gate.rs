@@ -616,6 +616,9 @@ fn keyless_isrc(kept: VerificationResult, recording: String) -> VerificationResu
     }
 }
 
+/// The start of the evidence a clip that heard another song or version leaves on a kept file.
+const CLIP_SAYS_ANOTHER: &str = "the catalog's clip says another";
+
 /// The deny and refusal words for a keyless refusal.
 fn not_the_song_words(version: Option<&str>) -> String {
     match version {
@@ -692,8 +695,11 @@ pub(super) fn second_opinion_lands(read: KeylessRead, kept: VerificationResult) 
             keyless_isrc(kept, recording),
             "its ISRC names the song's recording",
         ),
-        KeylessRead::Says(KeylessSays::NotTheSong { .. }) => VerificationResult {
-            evidence: Some("the catalog's clip says another song".to_string()),
+        KeylessRead::Says(KeylessSays::NotTheSong { version }) => VerificationResult {
+            evidence: Some(match version {
+                Some(title) => format!("{CLIP_SAYS_ANOTHER} version: {title}"),
+                None => format!("{CLIP_SAYS_ANOTHER} song"),
+            }),
             ..kept
         },
         KeylessRead::Says(KeylessSays::Neither) | KeylessRead::Wait(_) => kept,
@@ -721,6 +727,20 @@ pub(super) fn keyless_r(
 /// The downloads log's line for a file the keyless step confirmed. A file kept unproven is
 /// logged by `log_unproven`.
 pub(super) fn keyless_note(base: &BaseDownloadService, track_key: &str, kept: &VerificationResult) {
+    if let Some(said) = kept
+        .evidence
+        .as_deref()
+        .filter(|e| e.starts_with(CLIP_SAYS_ANOTHER))
+    {
+        // Kept without a Review question (none asked or none possible): leave the trace.
+        base.log_step(
+            track_key,
+            acquisition_event_kinds::CHECK,
+            "The catalog's clip heard another song",
+            Some(&format!("The file was kept; {said}")),
+        );
+        return;
+    }
     if kept.verdict != VerificationVerdict::Confirmed {
         return;
     }
@@ -2134,7 +2154,7 @@ pub(crate) fn move_to_hold(base: &BaseDownloadService, song: &Song, path: &str) 
     std::fs::create_dir_all(&folder).ok()?;
     let target = folder.join(format!("{}-{}", new_guid(), file_name(path)));
     if std::fs::rename(path, &target).is_err() {
-        std::fs::copy(path, &target).ok()?;
+        super::copy_whole(Path::new(path), &target).ok()?;
         let _ = std::fs::remove_file(path);
     }
     Some(target.to_string_lossy().to_string())
@@ -2321,6 +2341,17 @@ mod keyless_lands_tests {
             kept.evidence.as_deref(),
             Some("the catalog's clip says another song")
         );
+    }
+
+    #[test]
+    fn a_clip_that_heard_another_version_names_it_in_the_evidence() {
+        let read = KeylessRead::Says(KeylessSays::NotTheSong {
+            version: Some("Live at Hall".into()),
+        });
+        let kept = second_opinion_lands(read, no_entry());
+        let said = kept.evidence.as_deref().unwrap();
+        assert!(said.starts_with(CLIP_SAYS_ANOTHER), "{said}");
+        assert!(said.contains("Live at Hall"), "{said}");
     }
 
     #[test]

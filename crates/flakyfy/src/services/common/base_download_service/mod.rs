@@ -461,6 +461,10 @@ pub trait ReviewQueue: Send + Sync {
         verdict: &VerificationResult,
         asker: bool,
     ) -> bool;
+
+    /// The file at `local_path` was replaced: its open questions are settled, so the new file
+    /// can be asked about.
+    fn retire_path(&self, _local_path: &str) {}
 }
 
 /// Held by every change to playlist files: the library tidy's follows and its undo, and a
@@ -2485,6 +2489,12 @@ impl BaseDownloadService {
                     verdict.reason == flakyfy_core::fingerprint::InconclusiveReason::KeylessUnproven
                 });
             if pooled.is_none() && !admission_decides {
+                // The old file's question would otherwise swallow the new file's.
+                if options.replacement.is_some()
+                    && let Some(notices) = &self.services.review_queue
+                {
+                    notices.retire_path(&local_path);
+                }
                 self.ask_for_review(
                     &song,
                     &local_path,

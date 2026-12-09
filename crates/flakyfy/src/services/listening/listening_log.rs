@@ -201,6 +201,32 @@ struct Pending {
     /// play as played, and then it is never written.
     draft: Option<Draft>,
     hearted: bool,
+    /// What the dashboard's "listening now" shows; empty until the song has been looked up.
+    details: NowDetails,
+}
+
+/// What is shown of a person's current play.
+#[derive(Debug, Clone, Default)]
+pub struct NowDetails {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_id: String,
+    /// The app's name, as it sent it (`c`).
+    pub client: String,
+    /// android, iphone, windows, macos, linux or unknown.
+    pub platform: String,
+}
+
+/// A play that has started and may still be going, for the dashboard's "listening now".
+#[derive(Debug, Clone)]
+pub struct Current {
+    pub user: String,
+    pub song_id: String,
+    pub started: DateTime<Utc>,
+    /// The song's length in seconds, when an app said it.
+    pub length: Option<i64>,
+    pub details: NowDetails,
 }
 
 impl Pending {
@@ -354,9 +380,43 @@ impl ListeningLog {
                 length: None,
                 draft: None,
                 hearted: false,
+                details: NowDetails::default(),
             },
         );
         settled
+    }
+
+    /// The plays that have started and not run out, newest first; none while recording is off.
+    pub fn current(&self) -> Vec<Current> {
+        if !self.recording() {
+            return Vec::new();
+        }
+        let at = self.now();
+        let mut now: Vec<Current> = self
+            .inner
+            .lock()
+            .pending
+            .values()
+            .filter(|p| !p.over_by(at))
+            .map(|p| Current {
+                user: p.user.clone(),
+                song_id: p.song_id.clone(),
+                started: p.start,
+                length: p.length,
+                details: p.details.clone(),
+            })
+            .collect();
+        now.sort_by(|a, b| b.started.cmp(&a.started));
+        now
+    }
+
+    /// Notes what `song_id` is, for `user`'s current play of it. A later song is not touched.
+    pub fn describe_current(&self, user: &str, song_id: &str, details: NowDetails) {
+        if let Some(current) = self.inner.lock().pending.get_mut(&user_key(user))
+            && current.song_id == song_id
+        {
+            current.details = details;
+        }
     }
 
     /// An app reported `user`'s play of the draft's song as played, at `at`. `length` is the
@@ -406,6 +466,7 @@ impl ListeningLog {
                 length,
                 draft: Some(draft),
                 hearted: false,
+                details: NowDetails::default(),
             },
         );
         settled

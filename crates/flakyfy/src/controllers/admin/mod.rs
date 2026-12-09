@@ -71,6 +71,7 @@ pub fn admin_controller_routes() -> RouteSet {
         .route("/api/admin/lastfm/scrobble", get(lastfm::get_last_fm_scrobbling))
         // Listening.
         .route("/api/admin/listening", get(listening::get_listening))
+        .route("/api/admin/listening/now", get(listening::get_now))
         .route("/api/admin/listening/clear", post(listening::clear_listening))
         .route("/api/admin/lastfm/check", post(lastfm::check_last_fm_credentials))
         .route(

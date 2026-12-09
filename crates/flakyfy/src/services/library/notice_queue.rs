@@ -235,6 +235,23 @@ pub struct NoticeEntry {
     /// every other question. Left out of the file when None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker: Option<bool>,
+
+    // What the Review debug section shows. Every one is left out of the file when empty, so a
+    // queue saved before they existed still loads, and one saved with them is read by earlier releases.
+    /// Where the file came from ("Soulseek", "YouTube"...), when a download raised the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// What raised the question: download, sweep, youtube_check, unsure or finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_by: Option<String>,
+    /// The YouTube video the file was compared with, the share of bits that differed (0..1), and
+    /// whether the video's names could be believed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_video: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_bit_error: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_trusted: Option<bool>,
 }
 
 impl Default for NoticeEntry {
@@ -271,6 +288,11 @@ impl Default for NoticeEntry {
             replaced_reason: None,
             isrc: None,
             asker: None,
+            source: None,
+            raised_by: None,
+            preview_video: None,
+            preview_bit_error: None,
+            preview_trusted: None,
         }
     }
 }
@@ -517,15 +539,37 @@ impl NoticeQueue {
                 }
             }
             InconclusiveReason::NamesOnly => "Checked by names only: MusicBrainz did not answer".to_string(),
+            InconclusiveReason::KeylessUnproven => {
+                "Flakyfy could not tell by its sound that this is the song: listen and keep it, or mark it wrong"
+                    .to_string()
+            }
             _ => "Flakyfy could not check this download".to_string(),
         };
-        self.insert_review(username, local_path, song, verdict, origin, reason, asker)
+        let raised_by = match origin {
+            NoticeOrigin::Download => "download",
+            NoticeOrigin::LibrarySweep => "sweep",
+        };
+        self.insert_review(
+            username, local_path, song, verdict, origin, reason, asker, raised_by,
+        )
     }
 
     /// Ask `keeper` about a library file a check heard as another song than its tags say, in that
     /// check's own words. Stored as [`InconclusiveReason::SoundsLikeAnother`], a cause every
     /// earlier release reads, so going back a release never sets the queue aside.
     pub fn add_library_question(&self, keeper: &str, local_path: &str, song: &Song, reason: &str) -> bool {
+        self.add_library_question_by(keeper, local_path, song, reason, "sweep")
+    }
+
+    /// [`Self::add_library_question`], saying which check raised it ([`NoticeEntry::raised_by`]).
+    pub fn add_library_question_by(
+        &self,
+        keeper: &str,
+        local_path: &str,
+        song: &Song,
+        reason: &str,
+        raised_by: &str,
+    ) -> bool {
         let question = VerificationResult {
             verdict: VerificationVerdict::Inconclusive,
             reason: InconclusiveReason::SoundsLikeAnother,
@@ -539,9 +583,11 @@ impl NoticeQueue {
             NoticeOrigin::LibrarySweep,
             reason.to_string(),
             None,
+            raised_by,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert_review(
         &self,
         username: &str,
@@ -551,6 +597,7 @@ impl NoticeQueue {
         origin: NoticeOrigin,
         reason: String,
         asker: Option<bool>,
+        raised_by: &str,
     ) -> bool {
         let key = Self::review_key(username, local_path);
         {
@@ -596,6 +643,11 @@ impl NoticeQueue {
                         .as_deref()
                         .and_then(flakyfy_core::common::SongIdentity::normalize_isrc),
                     asker,
+                    source: verdict.source.clone(),
+                    raised_by: Some(raised_by.to_string()),
+                    preview_video: verdict.preview_video.clone(),
+                    preview_bit_error: verdict.preview_bit_error,
+                    preview_trusted: verdict.preview_trusted,
                     ..Default::default()
                 },
             );
@@ -610,14 +662,16 @@ impl NoticeQueue {
     /// preview's words. A link only one person's submissions make is stored as a match AcoustID
     /// was not sure of, which every earlier release reads too, and a Keep on it sends AcoustID a
     /// second link. A match named in another script, and one checked by names alone, are stored
-    /// as a source that disagreed, which every earlier release reads, with words of their own.
+    /// as a source that disagreed, which every earlier release reads, with words of their own. A
+    /// keyless install's unproven file is stored with the same cause: it is a file the checks
+    /// could not settle.
     fn stored_cause(reason: InconclusiveReason) -> InconclusiveReason {
         match reason {
             InconclusiveReason::DiffersFromYouTube => InconclusiveReason::SoundsLikeAnother,
             InconclusiveReason::LoneLink => InconclusiveReason::BelowThreshold,
-            InconclusiveReason::OtherScript | InconclusiveReason::NamesOnly => {
-                InconclusiveReason::SourceDisagreed
-            }
+            InconclusiveReason::OtherScript
+            | InconclusiveReason::NamesOnly
+            | InconclusiveReason::KeylessUnproven => InconclusiveReason::SourceDisagreed,
             other => other,
         }
     }
@@ -771,6 +825,7 @@ impl NoticeQueue {
                 let mut entry = entry.clone();
                 entry.reason = format!("{}, and {finding}", entry.reason);
                 entry.fingerprint = None;
+                entry.raised_by = Some("finding".to_string());
                 entries.set(key, entry);
                 added = true;
             }

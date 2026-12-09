@@ -211,19 +211,32 @@ pub(crate) fn credits(element: &Value) -> (Option<String>, Vec<String>) {
         return (None, Vec::new());
     };
     let mut text = String::new();
-    let mut ids = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+    let mut pending_join = String::new();
     for entry in credit {
         let mut name = str_of(entry, "name");
+        let mut repeated = false;
         if let Some(artist) = entry.get("artist").filter(|a| a.is_object()) {
             if name.is_none() {
                 name = str_of(artist, "name");
             }
             if let Some(id) = str_of(artist, "id").filter(|id| !id.is_empty()) {
-                ids.push(id);
+                repeated = ids.contains(&id);
+                if !repeated {
+                    ids.push(id);
+                }
             }
         }
+        // An artist credited twice (same id, or a name that differs only in case or accents) is
+        // printed once, with the join phrase before it, so no dangling " feat. " is left.
+        let key = SongIdentity::key(name.as_deref().unwrap_or(""));
+        if repeated || (!key.is_empty() && !seen_names.insert(key)) {
+            continue;
+        }
+        text.push_str(&pending_join);
         text.push_str(name.as_deref().unwrap_or(""));
-        text.push_str(str_of(entry, "joinphrase").as_deref().unwrap_or(""));
+        pending_join = str_of(entry, "joinphrase").unwrap_or_default();
     }
     let joined = text.trim();
     ((!joined.is_empty()).then(|| joined.to_string()), ids)
@@ -415,5 +428,25 @@ mod tests {
         assert_eq!(credit.as_deref(), Some("Massive Attack feat. Elizabeth Fraser"));
         assert_eq!(ids, ["a1", "a2"]);
         assert_eq!(credits(&serde_json::json!({})), (None, vec![]));
+    }
+
+    #[test]
+    fn a_credit_listed_twice_is_printed_once_without_a_dangling_phrase() {
+        let value: Value = serde_json::from_str(
+            r#"{"artist-credit": [{"name": "MORGENSHTERN", "joinphrase": " feat. ", "artist": {"id": "a1"}},
+                                   {"name": "Morgenshtern", "artist": {"id": "a1"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            credits(&value),
+            (Some("MORGENSHTERN".to_string()), vec!["a1".to_string()])
+        );
+        let variant: Value = serde_json::from_str(
+            r#"{"artist-credit": [{"name": "Beyoncé", "joinphrase": " & ", "artist": {"id": "b1"}},
+                                   {"name": "Jay-Z", "joinphrase": " feat. ", "artist": {"id": "b2"}},
+                                   {"name": "BEYONCE", "artist": {"id": "b3"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(credits(&variant).0.as_deref(), Some("Beyoncé & Jay-Z"));
     }
 }

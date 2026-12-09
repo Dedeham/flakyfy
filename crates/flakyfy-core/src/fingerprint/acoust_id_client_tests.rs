@@ -430,6 +430,29 @@ fn artist_credit_joins_with_the_phrases_or_the_usual_ones() {
     assert_eq!(AcoustIdRecording::default().primary_artist(), None);
 }
 
+#[test]
+fn an_artist_credited_twice_is_joined_once() {
+    let same_id = [
+        AcoustIdCredit::new("MORGENSHTERN", Some("a1"), " feat. "),
+        AcoustIdCredit::new("Morgenshtern", Some("a1"), ""),
+    ];
+    assert_eq!(AcoustIdRecording::join_credits(&same_id), "MORGENSHTERN");
+    let variant = [
+        AcoustIdCredit::new("Beyoncé", None, " feat. "),
+        AcoustIdCredit::new("Jay-Z", None, " & "),
+        AcoustIdCredit::new("BEYONCE", None, ""),
+    ];
+    assert_eq!(AcoustIdRecording::join_credits(&variant), "Beyoncé feat. Jay-Z");
+    let two = [
+        AcoustIdCredit::new("Massive Attack", Some("a1"), " feat. "),
+        AcoustIdCredit::new("Elizabeth Fraser", Some("a2"), ""),
+    ];
+    assert_eq!(
+        AcoustIdRecording::join_credits(&two),
+        "Massive Attack feat. Elizabeth Fraser"
+    );
+}
+
 fn answer_of(json: &str) -> Result<AcoustIdAnswer, AnswerError> {
     let doc: Value = serde_json::from_str(json).expect("test JSON parses");
     parse_answer(&doc).expect("the answer reads")

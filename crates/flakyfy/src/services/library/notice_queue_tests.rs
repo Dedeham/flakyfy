@@ -858,3 +858,62 @@ fn old_download_questions_are_marked_from_the_download_log_once() {
     assert_eq!(mark("dave", "/music/kept.flac"), None);
     assert_eq!(queue.fill_askers(logged), 0, "marked once");
 }
+
+#[test]
+fn a_keyless_unproven_review_has_its_own_words_and_cause() {
+    let queue = NoticeQueue::new();
+    let verdict = verdict(InconclusiveReason::KeylessUnproven);
+    queue.add_review("alice", "/music/a.flac", &song(), &verdict);
+    let entry = only(&queue, "alice");
+    assert!(
+        entry.reason.contains("Flakyfy could not tell by its sound"),
+        "{}",
+        entry.reason
+    );
+    assert_eq!(entry.cause, InconclusiveReason::SourceDisagreed);
+    assert_eq!(
+        NoticeQueue::stored_cause(InconclusiveReason::KeylessUnproven),
+        InconclusiveReason::SourceDisagreed
+    );
+}
+
+/// A queue saved before the debug fields existed still loads, and the fields are left out of a
+/// file when empty.
+#[test]
+fn an_old_queue_file_loads_and_the_debug_fields_are_saved_only_when_set() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("notice-queue.json");
+    let old = r#"[{"Key":"review|alice|/music/a.flac","Username":"alice","LocalPath":"/music/a.flac","Artist":"A","Title":"T","Reason":"r"}]"#;
+    std::fs::write(&path, old).expect("written");
+    let queue = NoticeQueue::with_path(Some(path.clone()));
+    let entry = only(&queue, "alice");
+    assert_eq!(
+        (entry.source, entry.raised_by, entry.preview_video),
+        (None, None, None)
+    );
+
+    let fresh = NoticeQueue::with_path(Some(dir.path().join("new.json")));
+    let heard = VerificationResult {
+        source: Some("YouTube".into()),
+        preview_video: Some("abc".into()),
+        preview_bit_error: Some(0.4),
+        preview_trusted: Some(false),
+        ..verdict(InconclusiveReason::NoEntry)
+    };
+    assert!(fresh.add_review("bob", "/music/b.flac", &song(), &heard));
+    assert!(fresh.add_review(
+        "cy",
+        "/music/c.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+    assert!(fresh.flush());
+    let text = std::fs::read_to_string(dir.path().join("new.json")).expect("saved");
+    assert_eq!(text.matches("\"PreviewVideo\"").count(), 1, "{text}");
+    assert_eq!(text.matches("\"Source\"").count(), 1, "{text}");
+    assert_eq!(text.matches("\"RaisedBy\"").count(), 2, "{text}");
+    let back = only(&NoticeQueue::with_path(Some(dir.path().join("new.json"))), "bob");
+    assert_eq!(back.source.as_deref(), Some("YouTube"));
+    assert_eq!(back.preview_bit_error, Some(0.4));
+    assert_eq!(back.raised_by.as_deref(), Some("download"));
+}

@@ -1,0 +1,42 @@
+{
+  "enabled": true,
+  "repo": "dedeham/flakyfy",
+  "running": "2026.10.01",
+  "latest": {
+    "tag": "2026.10.02.1",
+    "name": "2026.10.02.1",
+    "notes": "<any>",
+    "url": "https://github.com/Dedeham/flakyfy/releases/tag/2026.10.02.1",
+    "publishedUtc": "<any>"
+  },
+  "newer": [
+    {
+      "tag": "2026.10.02.1",
+      "name": "2026.10.02.1",
+      "notes": "<any>",
+      "url": "https://github.com/Dedeham/flakyfy/releases/tag/2026.10.02.1",
+      "publishedUtc": "<any>"
+    },
+    {
+      "tag": "2026.10.02",
+      "name": "2026.10.02",
+      "notes": "<any>",
+      "url": "https://github.com/Dedeham/flakyfy/releases/tag/2026.10.02",
+      "publishedUtc": "<any>"
+    }
+  ],
+  "updateAvailable": true,
+  "standing": "behind",
+  "checkedUtc": "<any>",
+  "error": null,
+  "askedByHand": false,
+  "helper": { "installed": false },
+  "reinstallCommand": "scripts/updater/install-updater.sh",
+  "pending": false,
+  "pendingId": null,
+  "unanswered": null,
+  "run": null,
+  "command": "git fetch --tags && git checkout --detach 2026.10.02.1 && (docker compose pull flakyfy yt-dlp-shim flakyfy-sonic || docker compose --profile source build flakyfy-source yt-dlp-shim-source flakyfy-sonic-source) && docker compose up -d",
+  "imageCommand": "docker compose pull flakyfy yt-dlp-shim flakyfy-sonic && docker compose up -d flakyfy yt-dlp-shim flakyfy-sonic",
+  "install": "docker"
+}

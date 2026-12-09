@@ -15,12 +15,16 @@ services:
   # ghcr.io), build flakyfy-source, at the end of this file. Flakyfy is written in Rust; the
   # environment below and the config folder are the ones the C# Flakyfy read, unchanged.
   flakyfy:
-    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     container_name: flakyfy
     restart: unless-stopped
     logging: *logging
     ports:
-      - "5274:8080"
+      # Change the outside port with FLAKYFY_PORT in .env, not here, so the dashboard shows the
+      # right address for your apps. If you publish Flakyfy on another port in
+      # docker-compose.override.yml, or run it with network_mode: host (then the port is 8080),
+      # set FLAKYFY_PORT to that port too.
+      - "${FLAKYFY_PORT:-5274}:8080"
       # The dashboard on a port of its own: set ADMIN_PORT=5275 in .env, then uncomment.
       # 127.0.0.1 keeps it on this machine; use this machine's LAN address to reach it from home.
       # - "127.0.0.1:5275:5275"
@@ -29,6 +33,9 @@ services:
       # The server's time zone (for example America/Los_Angeles): listening stats and their
       # week grid use it. Blank is UTC.
       TZ: ${TZ:-}
+      # The outside port of the mapping above, so the dashboard shows the address your music
+      # apps use.
+      FLAKYFY_APP_PORT: ${FLAKYFY_PORT:-5274}
 
       # ----- Subsonic / Navidrome upstream -----
       # Your Navidrome server, reachable from THIS container (a LAN IP or service
@@ -105,6 +112,8 @@ services:
 
       # ----- slskd (Soulseek) sidecar -----
       Soulseek__BaseUrl: http://slskd:5030
+      # Soulseek on or off: install.sh writes false when no Soulseek login is set.
+      Soulseek__Enabled: ${SLSKD_ENABLED:-true}
       Soulseek__Username: ${SLSKD_USERNAME:-slskd}
       Soulseek__Password: ${SLSKD_PASSWORD:-slskd}
       # Where the dashboard's Open slskd button goes. Blank: this server's name
@@ -234,6 +243,13 @@ services:
       RadioSources__SonicUrl: ${RADIO_SONIC_URL:-http://flakyfy-sonic:8080}
       RadioSources__SonicPauseSeconds: ${RADIO_SONIC_PAUSE_SECONDS:-2}
       RadioSources__LearnFromListening: ${RADIO_LEARN_FROM_LISTENING:-true}
+      RadioSources__Deezer: ${RADIO_DEEZER:-true}
+      RadioSources__LastFm: ${RADIO_LAST_FM:-true}
+      # Discover Weekly: a fresh list per account every week.
+      DiscoverWeekly__Enabled: ${DISCOVER_WEEKLY_ENABLED:-true}
+      DiscoverWeekly__Size: ${DISCOVER_WEEKLY_SIZE:-50}
+      DiscoverWeekly__Day: ${DISCOVER_WEEKLY_DAY:-Monday}
+      DiscoverWeekly__MaxPerArtist: ${DISCOVER_WEEKLY_MAX_PER_ARTIST:-5}
 
       # ----- Popular right now: the chart of the moment as a playlist in every app -----
       # Per listener, read-only, made again every 6 hours; on whether or not the mixes are.
@@ -295,6 +311,7 @@ services:
       Genre__Fallback: ${GENRE_FALLBACK:-None}
       Genre__UnknownLabel: ${GENRE_UNKNOWN_LABEL:-Unknown}
       Genre__BackfillMaxConsecutiveFailures: ${GENRE_BACKFILL_MAX_FAILURES:-25}
+      Genre__Blocklist: ${GENRE_BLOCKLIST:-}
 
       # ----- Library actions (fix a wrong download from any client) -----
       # Off by default: these actions remove files Flakyfy did not create. The action
@@ -374,6 +391,7 @@ services:
       # for songs as they play. kugou and netease are unofficial APIs; netease only
       # runs if listed, and leaving kugou out switches it off.
       Metadata__FetchLyrics: ${LYRICS_FETCH:-false}
+      Metadata__LyricsBesideDownloads: ${LYRICS_BESIDE_DOWNLOADS:-}
       Metadata__LyricsSources: ${LYRICS_SOURCES:-song,kugou,lrclib,lyricsovh}
       Metadata__PreferWordTimedLyrics: ${LYRICS_PREFER_WORD_TIMED:-true}
       Metadata__WriteLyricsBesideAllSongs: ${LYRICS_WRITE_BESIDE_ALL:-false}
@@ -438,7 +456,7 @@ services:
   # Pulled, not built, like Flakyfy, and at the same tag, so the two always match.
   # Without access to ghcr.io, build it from this folder with yt-dlp-shim-source (below).
   yt-dlp-shim:
-    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     container_name: yt-dlp-shim
     restart: unless-stopped
     logging: *logging
@@ -499,7 +517,7 @@ services:
   # Pulled, not built, like the shim: compiling it (Rust and FFmpeg) takes minutes and more
   # memory than a small machine has. flakyfy-sonic-source (below) builds it from this folder.
   flakyfy-sonic:
-    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     container_name: flakyfy-sonic
     restart: unless-stopped
     logging: *logging
@@ -652,10 +670,10 @@ services:
     # VERSION (CI checks it), so every release gets its own Mornye image ready.
     # SPOTIFLAC_BUILD_CONTEXT builds it from somewhere else, such as ./mornye in a checkout
     # that is not a release yet.
-    image: flakyfy-mornye:2026.12.06
+    image: flakyfy-mornye:2026.12.09
     pull_policy: never
     build:
-      context: ${SPOTIFLAC_BUILD_CONTEXT:-https://github.com/Dedeham/flakyfy.git#2026.12.06:mornye}
+      context: ${SPOTIFLAC_BUILD_CONTEXT:-https://github.com/Dedeham/flakyfy.git#2026.12.09:mornye}
       args:
         # Blank: the Mornye image mornye/Dockerfile pins.
         MORNYE_IMAGE: ${SPOTIFLAC_IMAGE:-}
@@ -698,7 +716,7 @@ services:
   # nothing, which is what an older update helper runs; that keeps even the update to this
   # release from compiling anything.
   flakyfy-source:
-    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     build:
       context: .
       args:
@@ -707,11 +725,11 @@ services:
         PLACES_REFRESH: ${PLACES_REFRESH:-}
     profiles: ["source"]
   yt-dlp-shim-source:
-    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy-yt-dlp-shim:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     build: ./yt-dlp-shim
     profiles: ["source"]
   flakyfy-sonic-source:
-    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.12.06}
+    image: ghcr.io/dedeham/flakyfy-sonic:${FLAKYFY_IMAGE_TAG:-2026.12.09}
     build: ./sonic
     profiles: ["source"]
 

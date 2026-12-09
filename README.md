@@ -53,7 +53,10 @@ The installer asks a few questions, starts everything, and prints where to go ne
 
 - **Do you already run Navidrome?** Answer **no** and Flakyfy starts its own Navidrome beside it, with an admin login made for you. Answer **yes** and give its address (a LAN IP, not `localhost`), and Flakyfy sits in front of your server.
 - **A [Last.fm API key](https://www.last.fm/api/account/create)** powers Last.fm radio, scrobbling and the best ranked search. It's optional: without it, search finds outside songs through Deezer. From December 1, 2026 Last.fm only lets a key work while the account that owns it has Last.fm Pro.
-- **A free [Soulseek account](https://www.slsknet.org/news/node/1)** lets Flakyfy download the songs you keep. Also optional; an existing [Lidarr](https://github.com/Lidarr/Lidarr) with working indexers can do the downloading instead.
+- **A free [Soulseek account](https://www.slsknet.org/news/node/1)** lets Flakyfy download the songs you keep. It's optional: leave the username blank and hearts download from YouTube. An existing [Lidarr](https://github.com/Lidarr/Lidarr) with working indexers can do the downloading instead.
+- **Your heart download source:** Soulseek, YouTube, Soulseek then YouTube, or Lidarr. Change the order later under **Streams & hearts → Heart download priority**.
+- **An [AcoustID user key](https://acoustid.org/api-key)** (optional): from January 1, 2027 AcoustID needs your own to name the exact recording of each download. Without one, Flakyfy still checks each download's sound against the catalog's clip of the song. Leave it blank to connect AcoustID on the dashboard instead.
+- **Mornye** (optional): your own Mornye server beside Flakyfy, for songs Soulseek does not have (see [Your own Mornye (SpotiFLAC)](#your-own-mornye-spotiflac)).
 
 
 When it finishes:
@@ -748,7 +751,16 @@ counts for its source and one skipped counts against it, per listener, and each 
 weights lean on the sources they keep (never below 0.3 or above 1.5). The dashboard's Radio page
 has the switches, the base weights (YouTube Music 1.0, Last.fm 0.9, ListenBrainz 0.7, Sounds
 alike 0.4), what radio has learned, and "Forget what radio learned". `RADIO_YOUTUBE_MUSIC`,
-`RADIO_LISTENBRAINZ`, `RADIO_SOUNDS_ALIKE` and `RADIO_LEARN_FROM_LISTENING` switch them in `.env`.
+`RADIO_LISTENBRAINZ`, `RADIO_SOUNDS_ALIKE`, `RADIO_DEEZER`, `RADIO_LAST_FM` and `RADIO_LEARN_FROM_LISTENING` switch them in `.env`.
+
+**Discover Weekly** is a Made for you list per account: new songs from Deezer, YouTube Music and
+ListenBrainz (Last.fm too when a key is set), made again every week, never a song from an earlier week or one
+the account has. `DISCOVER_WEEKLY_ENABLED` (true), `DISCOVER_WEEKLY_SIZE` (50), `DISCOVER_WEEKLY_DAY` (Monday) and
+`DISCOVER_WEEKLY_MAX_PER_ARTIST` (5). Every pick is downloaded in advance into the library, whatever Download on
+play says, through the same slow queue as imports (so the imports songs-per-hour setting paces it, and 0 stops
+it). Last week's downloads that no one hearted or put in a playlist go to the library trash, where they can be
+put back; this happens in the account's first library refresh a day or more after the new list was made, on
+the hearts and playlists that refresh reads, and never for a song the library already had.
 YouTube Music and ListenBrainz receive the artist and title of the song a radio starts from.
 
 Sounds alike runs in the `flakyfy-sonic` service (bliss-rs). The same reading makes each song's
@@ -773,7 +785,7 @@ older `.env` with `COMPOSE_PROFILES=sonic` keeps working; the profile is no long
 Rules are a pattern-to-genre table applied **in order, first match wins**, edited in the
 dashboard (or as `Genre.Mappings` in settings JSON) because encoding structured rows in
 `.env` is brittle; a broad-genre preset is one click away. A built-in blocklist drops
-YouTube categories, format tags and years, and `GENRE_BLOCKLIST` adds to it. `GENRE_MAX`
+YouTube categories, format tags and years, and `GENRE_BLOCKLIST` (comma separated) adds to it; a list saved in the dashboard, even an empty one, wins. `GENRE_MAX`
 caps how many genres a track keeps, and defaults to keeping what is already there so
 switching normalisation on is not itself destructive; set it to 1 for one broad genre per
 track. `GENRE_ON_EMPTY` decides what happens when nothing
@@ -1008,7 +1020,11 @@ and Flakyfy keeps the key it is given in `/app/config/acoustid-link.json`, reada
 own user. Disconnecting there forgets it; remove it at acoustid.org/my-keys too. A user key from
 acoustid.org/api-key pasted under Paste a user key instead (`ACOUSTID_USER_KEY`) works in its
 place. Until one is connected after that date, AcoustID is off and the Downloads card says so;
-nothing is refused for it. Flakyfy's published images bring Flakyfy's own AcoustID application key,
+nothing is refused for it, and Flakyfy checks each download's sound against the catalog's clip of the song instead. A
+clip match proves the song, not the exact recording, so such a file is marked version not proven, and Tag from
+MusicBrainz, Name files from the match and Find songs' which take wait for an account (the dashboard says so beside
+each). When you connect, Flakyfy re-checks the songs it downloaded without one. With Verify downloads off none of
+that runs. Flakyfy's published images bring Flakyfy's own AcoustID application key,
 which a blank `ACOUSTID_API_KEY` uses; a server built from source without one has AcoustID off
 until an application key is set (the dashboard's Use your own AcoustID application says which
 yours is). An application key of your own in `ACOUSTID_API_KEY` (or Settings) takes its place,
@@ -1348,7 +1364,7 @@ Cover art comes from a chain, and the largest cover found wins: Apple's full-siz
 
 **Animated art.** Where an album has it on Apple Music, the Octo apps can play its animated art: a square loop in place of the cover, and often a tall one that fills a full-screen player. Flakyfy matches the album to its Apple release (by barcode when it knows one, otherwise by artist and title, the same strict way it matches covers), reads the album's Apple Music page once and keeps what it found for a month (a week when there was none). An app opening an album gets the artwork with the album if it is already known; the first time, Flakyfy looks it up in the background and the app asks again with `getAnimatedArt`. `ANIMATED_ART` sets how it plays: `direct` (the default) from Apple's own video network, `relay` through Flakyfy so the apps reach nothing but your server, or `off`. Other Subsonic apps see no difference.
 
-`LYRICS_FETCH` (off by default) writes lyrics beside each download, looked up in the background so a slow service never holds up the next download, and answers `getLyricsBySongId` live for any song as it plays, external songs included. Synced lyrics go in a `.lrc` and plain ones in a `.txt` with the audio file's name, both of which Navidrome reads at request time without a rescan; an instrumental gets nothing, and a file that already has lyrics is never touched. `LYRICS_SOURCES` sets the order: `song` (the lyrics a song already has, in its tags or a file beside it, which cannot be switched off and comes first when it is not listed), `kugou` (timed word by word for most songs, but an unofficial API that can change without notice), `lrclib` (open, timed line by line), `lyricsovh` (plain text), and `netease`, which goes much deeper on non-Western and older music but is also an unofficial API, so it only runs when you list it. Leave a source out and it is never contacted. A song's own lyrics rank like any source, so with `kugou` above `song`, a song whose tags hold line-timed lyrics plays KuGou's word-timed ones; with `LYRICS_PREFER_WORD_TIMED` on, word timing wins wherever it ranks. `LYRICS_SAVE_TO` says where found lyrics are saved: `beside` (the default), `inside` the song's tags (which rewrites the audio file, and shows after a Navidrome scan that Flakyfy asks for), or `both`. What Flakyfy writes is marked `[re:Flakyfy]`, and lyrics Flakyfy did not write are never replaced. The order was chosen by measurement: see [docs/lyrics-source-eval.md](docs/lyrics-source-eval.md). Every source is held to the same rule before its lyrics are used: the same title (a remix or a live take never stands in for the original), the same artist, and a length within three seconds. Credits at the top of a lyric are stripped.
+`LYRICS_BESIDE_DOWNLOADS` saves lyrics for each download where `LYRICS_SAVE_TO` says, looked up in the background so a slow service never holds up the next download; the installer turns it on for a first install, and left out it follows `LYRICS_FETCH`, so an install from before the two switches keeps what it had. `LYRICS_FETCH` (off by default) answers `getLyricsBySongId` live for any song as it plays, external songs included; those lyrics are shown, not saved. The dashboard's Better lyrics tools run while either is on. Synced lyrics go in a `.lrc` and plain ones in a `.txt` with the audio file's name, both of which Navidrome reads at request time without a rescan; an instrumental gets nothing, and a file that already has lyrics is never touched. `LYRICS_SOURCES` sets the order: `song` (the lyrics a song already has, in its tags or a file beside it, which cannot be switched off and comes first when it is not listed), `kugou` (timed word by word for most songs, but an unofficial API that can change without notice), `lrclib` (open, timed line by line), `lyricsovh` (plain text), and `netease`, which goes much deeper on non-Western and older music but is also an unofficial API, so it only runs when you list it. Leave a source out and it is never contacted. A song's own lyrics rank like any source, so with `kugou` above `song`, a song whose tags hold line-timed lyrics plays KuGou's word-timed ones; with `LYRICS_PREFER_WORD_TIMED` on, word timing wins wherever it ranks. `LYRICS_SAVE_TO` says where found lyrics are saved: `beside` (the default), `inside` the song's tags (which rewrites the audio file, and shows after a Navidrome scan that Flakyfy asks for), or `both`. What Flakyfy writes is marked `[re:Flakyfy]`, and lyrics Flakyfy did not write are never replaced. The order was chosen by measurement: see [docs/lyrics-source-eval.md](docs/lyrics-source-eval.md). Every source is held to the same rule before its lyrics are used: the same title (a remix or a live take never stands in for the original), the same artist, and a length within three seconds. Credits at the top of a lyric are stripped.
 
 Word timing reaches every client that can use it. A `.lrc` with word timing is enhanced LRC: each line keeps its standard `[mm:ss.xx]` tag, so any player shows it line by line, and `<mm:ss.xx>` tags time the words, which Navidrome turns into OpenSubsonic word cues. `getLyricsBySongId` answers with the same cues for the songs Flakyfy answers itself, but only when the client asks for them with `enhanced=true`; a client that does not ask gets exactly the lines it always got. `LYRICS_PREFER_WORD_TIMED` (on by default) lets a later source with word timing win over an earlier one with only line timing. The legacy `getLyrics` call (artist and title) gets the same lookup as plain text.
 

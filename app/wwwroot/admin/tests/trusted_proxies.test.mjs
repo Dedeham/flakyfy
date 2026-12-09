@@ -3,7 +3,7 @@
 // use, the parts Flakyfy cannot read, a value the environment sets, and the line for a proxy Flakyfy
 // does not trust.
 //
-//   node --test octo/wwwroot/admin/tests/trusted_proxies.test.mjs
+//   node --test app/wwwroot/admin/tests/trusted_proxies.test.mjs
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -89,7 +89,7 @@ test('the parts Flakyfy cannot read are named, and said to be ignored', () => {
 test('the settings save draws the card again from the new answer', () => {
   assert.match(
     source,
-    /renderSetupChecklist\(\);\s*if \(form\.id === 'trusted-proxies-form'\) renderTrustedProxies\(\);/,
+    /refreshStatus\(\);\s*if \(form\.id === 'trusted-proxies-form'\) renderTrustedProxies\(\);/,
     'the submit handler calls renderTrustedProxies for the card'
   );
   assert.ok(source.includes('id="trusted-proxies-form"') === false, 'the id lives in index.html, not admin.js');

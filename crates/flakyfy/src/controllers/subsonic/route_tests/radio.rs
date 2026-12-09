@@ -14,7 +14,9 @@ use flakyfy_core::last_fm::last_fm_radio_state_store::station_id;
 use flakyfy_core::last_fm::last_fm_radio_stream_service::READY_POOL_SIZE;
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind, LastFmRadioTrack};
-use flakyfy_core::settings::{AppSettings, ExplicitFilter, LastFmSettings, SubsonicSettings};
+use flakyfy_core::settings::{
+    AppSettings, DiscoverWeeklySettings, ExplicitFilter, LastFmSettings, SubsonicSettings,
+};
 use futures::StreamExt;
 use http_body_util::BodyExt;
 use parking_lot::Mutex;
@@ -447,6 +449,12 @@ impl RadioFixture {
                 radio_stream_bitrate_kbps: 192,
                 enable_icy_metadata: options.enable_icy_metadata,
                 ..defaults
+            },
+            // Discover Weekly replaces the Discovery Radio station while it is on; the tests of the
+            // station itself run with it off.
+            discover_weekly: DiscoverWeeklySettings {
+                enabled: false,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1953,4 +1961,60 @@ async fn the_stations_extension_is_listed_while_stations_are_served_as_playlists
             "radio {radio}, playlists {playlists}: {body}"
         );
     }
+}
+
+/// Whether alice's playlist list carries the Discovery Radio station (the station list must
+/// still carry Your Radio).
+async fn discovery_offered(fixture: &RadioFixture) -> bool {
+    let playlists = get_string(&fixture.app, "/rest/getPlaylists?u=alice&t=token&s=salt&f=json").await;
+    let streams = fixture
+        .station_list("/rest/getInternetRadioStations?u=alice&t=token&s=salt&f=json")
+        .await;
+    assert!(streams.contains("Your Radio"), "{streams}");
+    playlists.contains("Discovery Radio")
+}
+
+async fn warm(fixture: &RadioFixture) {
+    fixture
+        .state
+        .last_fm_radio_warmup
+        .process("alice", &CancellationToken::new())
+        .await
+        .expect("warmed");
+}
+
+fn set_discover_weekly(fixture: &RadioFixture, enabled: bool) {
+    let mut settings = fixture.state.settings.current().as_ref().clone();
+    settings.discover_weekly.enabled = enabled;
+    fixture.state.settings.set(settings);
+}
+
+#[tokio::test]
+async fn discovery_radio_is_offered_only_while_discover_weekly_is_off() {
+    let fixture = RadioFixture::new(Options::default()).await;
+    fixture.install_station("");
+    fixture.install_second_station();
+    warm(&fixture).await;
+    assert!(discovery_offered(&fixture).await);
+    set_discover_weekly(&fixture, true);
+    assert!(!discovery_offered(&fixture).await);
+    set_discover_weekly(&fixture, false);
+    assert!(discovery_offered(&fixture).await);
+}
+
+#[tokio::test]
+async fn the_old_discovery_station_id_answers_empty_while_discover_weekly_replaces_it() {
+    let fixture = RadioFixture::new(Options::default()).await;
+    fixture.install_station("");
+    fixture.install_second_station();
+    set_discover_weekly(&fixture, true);
+    let id = station_id("alice", "discovery");
+    let body = get_string(
+        &fixture.app,
+        &format!("/rest/getStationSongs?id={id}&u=alice&t=token&s=salt&f=json"),
+    )
+    .await;
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["subsonic-response"]["status"], "ok", "{body}");
+    assert!(!body.contains("New Song One"), "{body}");
 }

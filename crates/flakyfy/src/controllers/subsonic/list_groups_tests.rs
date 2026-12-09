@@ -152,7 +152,8 @@ async fn flakyfy_rows(app: &App) -> Vec<(String, String, Option<String>)> {
                     .collect()
             })
             .unwrap_or_default();
-        if rows.iter().any(|(_, group, _)| group == "artist") {
+        // Every group of the fixture (nine rows) is counted, not just the last one to arrive.
+        if rows.iter().any(|(_, group, _)| group == "artist") && rows.len() >= 9 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -176,6 +177,7 @@ async fn every_flakyfy_list_row_says_its_group_in_json_and_xml() {
             ("Liked Songs", "liked"),
             ("Rediscover", "forYou"),
             ("Deep Cuts", "forYou"),
+            ("Discover Weekly", "forYou"),
             ("Rock Mix", "genre"),
             ("1990s Mix", "decade"),
             ("2019 Mix", "year"),
@@ -191,6 +193,7 @@ async fn every_flakyfy_list_row_says_its_group_in_json_and_xml() {
             Some("liked"),
             Some("rediscover"),
             Some("deepCuts"),
+            Some("discover"),
             None,
             None,
             None,

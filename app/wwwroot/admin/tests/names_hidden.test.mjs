@@ -2,7 +2,7 @@
 // Questions page's Who column (`noticeWho`) against rows as the server serves them, with Show who
 // asked on and off.
 //
-//   node --test octo/wwwroot/admin/tests/names_hidden.test.mjs
+//   node --test app/wwwroot/admin/tests/names_hidden.test.mjs
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -6,6 +6,7 @@
 //! methods clamp at read time.
 
 pub mod admin;
+pub mod discover_weekly;
 pub mod family;
 pub mod generated_playlist;
 pub mod genre;
@@ -16,6 +17,7 @@ pub mod lidarr;
 pub mod listen_brainz;
 pub mod listening;
 pub mod metadata;
+pub mod mornye_place;
 pub mod notification;
 pub mod prefetch;
 pub mod radio_source;
@@ -35,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{BindWarning, ConfigTree, bind};
 
 pub use admin::AdminSettings;
+pub use discover_weekly::DiscoverWeeklySettings;
 pub use family::FamilySettings;
 pub use generated_playlist::GeneratedPlaylistSettings;
 pub use genre::{
@@ -50,13 +53,14 @@ pub use lidarr::{LidarrCompletionMode, LidarrSettings};
 pub use listen_brainz::ListenBrainzSettings;
 pub use listening::ListeningSettings;
 pub use metadata::{AnimatedArtMode, LyricsSaveTo, MetadataSettings};
+pub use mornye_place::{MornyePlace, MornyeWrite, finish_mornye_write, prepare_mornye_write};
 pub use notification::NotificationSettings;
 pub use prefetch::{PrefetchScope, PrefetchSettings};
 pub use radio_source::RadioSourceSettings;
 pub use restart_tracker::RestartTracker;
 pub use server::ServerSettings;
 pub use soulseek::SoulseekSettings;
-pub use spotiflac::{SpotiflacPlacement, SpotiflacSettings};
+pub use spotiflac::{SpotiflacHeartStep, SpotiflacPlacement, SpotiflacSettings};
 pub use store::{RawConfig, SettingsStore};
 pub use subsonic::{
     DownloadMode, DownloadSource, ExplicitFilter, FolderStructure, HeartDownloadSource, HeartDownloadStep,
@@ -90,11 +94,12 @@ pub struct AppSettings {
     pub spotiflac: SpotiflacSettings,
     pub prefetch: PrefetchSettings,
     pub listening: ListeningSettings,
+    pub discover_weekly: DiscoverWeeklySettings,
 }
 
 impl AppSettings {
     /// The configuration section names, in registration order.
-    pub const SECTIONS: [&'static str; 19] = [
+    pub const SECTIONS: [&'static str; 20] = [
         "Genre",
         "LibraryActions",
         "GeneratedPlaylists",
@@ -114,6 +119,7 @@ impl AppSettings {
         "Spotiflac",
         "Prefetch",
         "Listening",
+        "DiscoverWeekly",
     ];
 
     /// Binds every section from the merged configuration. A value that does not convert
@@ -141,6 +147,7 @@ impl AppSettings {
             spotiflac: bind_section(tree, "Spotiflac", &mut warnings),
             prefetch: bind_section(tree, "Prefetch", &mut warnings),
             listening: bind_section(tree, "Listening", &mut warnings),
+            discover_weekly: bind_section(tree, "DiscoverWeekly", &mut warnings),
         };
         // Navidrome's address is read without the spaces and trailing slashes it may have been
         // typed with, so every upstream URL Flakyfy builds from it has one slash (a trailing slash

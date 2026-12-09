@@ -223,11 +223,11 @@
 .ls-foot .ls-note { margin: 0; font-size: var(--t-meta); color: var(--text-muted); }
 
 /* Listening now: one frame of fixed height (a head, three rows, a foot) whatever it holds. */
-.ls-now { margin-bottom: var(--s-section); }
-.ls-now-head { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.ls-now { margin-bottom: var(--s-section); min-width: 0; max-width: 100%; }
+.ls-now-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 36px; min-width: 0; }
 .ls-now-head .set-title { margin: 0 auto 0 0; }
-.ls-now-updated { min-width: 9em; text-align: right; color: var(--text-muted); font-size: var(--t-meta); }
-.ls-now-list { list-style: none; margin: 8px 0 0; padding: 0; height: calc(var(--ls-now-row, 56px) * 3); overflow-y: auto; }
+.ls-now-updated { min-width: 0; text-align: right; color: var(--text-muted); font-size: var(--t-meta); }
+.ls-now-list { min-width: 0; list-style: none; margin: 8px 0 0; padding: 0; height: calc(var(--ls-now-row, 56px) * 3); overflow-y: auto; }
 .ls-now-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(0, 110px) minmax(0, 150px) 100px; align-items: center; gap: 12px; height: 56px; }
 .ls-now-row > span, .ls-now-ago { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ls-now-cover { display: block; width: 40px; height: 40px; border-radius: 6px; background: var(--surface-2, rgb(128 128 128 / .18)); object-fit: cover; }
@@ -239,6 +239,8 @@
 .ls-now-empty { display: flex; align-items: center; height: 56px; color: var(--text-muted); }
 .ls-now-foot { margin: 6px 0 0; min-height: 2.6em; color: var(--text-muted); font-size: var(--t-meta); }
 @media (max-width: 700px) {
-  .ls-now-row { grid-template-columns: 40px minmax(0, 1fr) 90px; }
+  .ls-now-row { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 84px); gap: 8px; }
+  .ls-now-head .set-title { flex: 1 1 100%; }
+  .ls-now-updated { flex: 1 1 auto; text-align: left; }
   .ls-now-who, .ls-now-app { display: none; }
 }

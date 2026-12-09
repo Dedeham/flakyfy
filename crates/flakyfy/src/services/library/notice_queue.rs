@@ -111,9 +111,9 @@ mod by_name {
         s.serialize_str(value.name())
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>, T: NamedEnum>(d: D) -> Result<T, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: NamedEnum + Default>(d: D) -> Result<T, D::Error> {
         struct V<T>(std::marker::PhantomData<T>);
-        impl<T: NamedEnum> Visitor<'_> for V<T> {
+        impl<T: NamedEnum + Default> Visitor<'_> for V<T> {
             type Value = T;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str("an enum name or number")
@@ -128,14 +128,15 @@ mod by_name {
                 }
                 match trimmed.parse::<i64>() {
                     Ok(number) => self.visit_i64(number),
-                    Err(_) => Err(E::custom(format!("The JSON value '{text}' is not a member"))),
+                    // A name a newer release wrote: the default, so a downgrade keeps every question.
+                    Err(_) => Ok(T::default()),
                 }
             }
             fn visit_i64<E: Error>(self, number: i64) -> Result<T, E> {
-                usize::try_from(number)
+                Ok(usize::try_from(number)
                     .ok()
                     .and_then(|i| T::ALL.get(i).copied())
-                    .ok_or_else(|| E::custom(format!("no member is numbered {number}")))
+                    .unwrap_or_default())
             }
             fn visit_u64<E: Error>(self, number: u64) -> Result<T, E> {
                 self.visit_i64(i64::try_from(number).unwrap_or(i64::MAX))

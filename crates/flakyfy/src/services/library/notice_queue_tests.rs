@@ -334,6 +334,23 @@ fn load_a_corrupt_file_is_kept_aside_and_the_queue_starts_empty() {
     assert_eq!(aside.len(), 1, "{aside:?}");
 }
 
+/// A newer release's enum name must not empty the whole queue when an older one reads the file.
+#[test]
+fn a_name_a_newer_release_wrote_does_not_lose_the_other_questions() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("notice-queue.json");
+    std::fs::write(
+        &path,
+        r#"[{"Key":"k1","Username":"alice","Kind":"FromTheFuture","State":"Kept"},
+            {"Key":"k2","Username":"bob","State":"Waiting"}]"#,
+    )
+    .expect("written");
+
+    let queue = NoticeQueue::with_path(Some(path));
+
+    assert_eq!(queue.recent(200).len(), 2);
+}
+
 // ---- The state file and the words --------------------------------------------------------
 
 fn fixture(name: &str) -> PathBuf {

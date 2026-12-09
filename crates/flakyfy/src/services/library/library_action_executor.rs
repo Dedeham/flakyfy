@@ -182,6 +182,15 @@ pub(crate) fn denied_source(
     })
 }
 
+/// The start of the reason a person's Wrong song report refuses a file with.
+const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
+
+/// Whether a replacement for `action` keeps the cover of the file it replaces. A Wrong song or
+/// Wrong version replaces a file that may carry the wrong picture, so its own cover is chosen.
+pub(crate) fn keeps_old_cover(action: LibraryAction) -> bool {
+    !matches!(action, LibraryAction::WrongSong | LibraryAction::WrongVersion)
+}
+
 /// Told the provider and external id of the replacement download the moment it is queued, so the
 /// upgrade queue can follow that download's progress.
 pub type OnReplacementQueued = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -327,7 +336,7 @@ impl LibraryActionOutcome {
         matches!(
             self.state,
             LibraryActionState::Applied | LibraryActionState::Skipped
-        )
+        ) && self.detail.as_deref() != Some(LibraryActionExecutor::BUSY_TEXT)
     }
 }
 
@@ -1659,6 +1668,31 @@ impl LibraryActionExecutor {
             )
             .await;
 
+        // Asked again for the same song: what a check refused for it before, and the videos
+        // refused for it, no longer keep the right file out. What a person reported stays.
+        if matches!(
+            request.action,
+            LibraryAction::WrongSong | LibraryAction::WrongVersion
+        ) {
+            let lifted = self
+                .rejected_peers
+                .forget_checks_for_song(&scope, REPORTED_WRONG_SONG);
+            let videos = self.ids.forget_refused_videos(
+                routing.artist.as_deref().unwrap_or_default(),
+                routing.title.as_deref().unwrap_or_default(),
+            );
+            if lifted > 0 || videos {
+                info!(
+                    "Library action {}: {lifted} refused file(s){} forgotten for '{} - {}', asked for again",
+                    action_name(request.action),
+                    if videos { " and its refused videos" } else { "" },
+                    original.artist,
+                    original.title
+                );
+            }
+        }
+        // Before the search, so the file the person called wrong is not picked again, and kept
+        // when no replacement is found: that file is still the wrong song. Put back lifts it.
         if request.action == LibraryAction::WrongSong
             && let Some(denied) = self.blacklist_source(original, request, &scope).await
         {
@@ -2577,7 +2611,7 @@ impl LibraryActionExecutor {
             scope,
             peer,
             file,
-            &format!("reported as the wrong song by {}", request.username),
+            &format!("{REPORTED_WRONG_SONG}{}", request.username),
             &format!("{} - {}", original.artist, original.title),
         )
     }
@@ -2727,7 +2761,9 @@ impl Admission {
         });
         let revealing = self.clone();
         let revealed: OnRevealed = Arc::new(move |path: &str| revealing.revealed(path));
-        LibraryActionExecutor::handoff_for(&self.original, identity, admit, Some(revealed))
+        let mut handoff = LibraryActionExecutor::handoff_for(&self.original, identity, admit, Some(revealed));
+        handoff.keep_old_cover = keeps_old_cover(self.action);
+        handoff
     }
 
     /// Judges the new file and, only when it passes, moves the original out. Called by the
@@ -2795,10 +2831,14 @@ impl Admission {
         if changed {
             return Ok(Some("found the original changed while it was downloading".into()));
         }
-        let moved =
-            executor
-                .quarantine
-                .move_file(&self.original, &self.music_root, self.action, &self.username);
+        // A Wrong song takes the wrong song's lyrics with it, so the new file looks its own up.
+        let moved = executor.quarantine.move_file_with_sidecars(
+            &self.original,
+            &self.music_root,
+            self.action,
+            &self.username,
+            self.action == LibraryAction::WrongSong,
+        );
         if !moved.moved {
             return Ok(Some(format!(
                 "could not take the original's place ({})",

@@ -2320,7 +2320,11 @@ impl BaseDownloadService {
         // arrive bare (YouTube: artist/title and a video thumbnail; Soulseek: whatever the peer
         // tagged), so this is what makes every fetched song a properly-tagged library citizen.
         let writing = std::time::Instant::now();
-        let replacing = options.replacement.as_ref().map(|r| r.original_path.clone());
+        let replacing = options
+            .replacement
+            .as_ref()
+            .filter(|r| r.keep_old_cover)
+            .map(|r| r.original_path.clone());
         let cover = self
             .write_metadata_replacing(&local_path, &mut song, replacing.as_deref())
             .await;

@@ -53,7 +53,7 @@ pub struct AccountState {
     /// Last week's list, waiting for the trash step that follows the next build.
     pub previous: Vec<Pick>,
     pub previous_utc: Option<DateTime<Utc>>,
-    /// Keys of listed songs this account hearted or gave five stars, from its latest library walk.
+    /// Library ids of Discover Weekly downloads this account hearted or gave five stars, from its latest library walk.
     pub hearted: Vec<String>,
 }
 

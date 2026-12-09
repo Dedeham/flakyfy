@@ -439,6 +439,7 @@ function activateTab(name, { focus = false } = {}) {
   if (name === 'spotiflac' && typeof loadMornyeNow === 'function') loadMornyeNow();
   if (name === 'lidarr' && typeof refreshStatus === 'function') refreshStatus();
   if (typeof showListening === 'function') showListening(name === 'listening');
+  if (typeof showListeningNow === 'function') showListeningNow(name === 'listening');
   if (typeof showCrashes === 'function') showCrashes(name === 'crashes');
   if (focus) {
     window.scrollTo({ top: 0 });
@@ -9359,6 +9360,106 @@ fetchedFilter?.addEventListener('keydown', event => {
 const AMBIENT_PICK_KEY = 'flakyfy.ambient.pick';
 const AMBIENT_LAST_KEY = 'flakyfy.ambient.last';
 let ambientSongs = [];
+// ── Listening now ───────────────────────────────────────────────
+// What each account is playing, as the apps report it, above the Listening page. The block has
+// one fixed height whatever it holds (loading, nobody, a few people), so nothing below moves.
+const LISTENING_NOW_EVERY_MS = 15000;
+const LISTENING_NOW_ROWS = 3;
+let listeningNowTimer = null;
+let listeningNowPaused = false;
+let listeningNowData = null;
+let listeningNowFailed = false;
+const LISTENING_PLATFORMS = { android: 'Android', iphone: 'iPhone', windows: 'Windows', macos: 'Mac', linux: 'Linux' };
+
+// "just now", "3 min ago", "2 h ago": when a play started, from the server's clock to the page's.
+function listeningAgo(startedUtc, nowMs) {
+  const started = Date.parse(startedUtc);
+  if (Number.isNaN(started)) return '';
+  const seconds = Math.max(0, Math.floor((nowMs - started) / 1000));
+  if (seconds < 60) return seconds < 10 ? 'just now' : `${seconds} s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  return `${Math.floor(seconds / 3600)} h ago`;
+}
+
+// The block's list: one row of fixed height a play, or one plain line in the same frame.
+function listeningNowRows(data, nowMs, failed) {
+  const line = words => `<li class="ls-now-empty">${esc(words)}</li>`;
+  if (!data) return line(failed ? "Couldn't load what is playing. Trying again." : 'Loading…');
+  if (!data.recording) return line('Listening is not being recorded, so nobody shows here. Turn on Record listening below.');
+  const now = data.now || [];
+  if (!now.length) return line('Nobody is listening right now. Only apps that report playback show here.');
+  const clock = Date.parse(data.serverUtc);
+  // The server's clock may differ from this page's: the age is read on the server's.
+  const at = Number.isNaN(clock) ? nowMs : clock + (nowMs - (data.readAtMs ?? nowMs));
+  return now.map(play => {
+    const app = [play.client, LISTENING_PLATFORMS[play.platform]].filter(Boolean).join(' on ');
+    const title = play.title || 'A song Flakyfy could not look up';
+    const cover = play.songId
+      ? `<img class="ls-now-cover" src="/api/admin/find/cover?id=${encodeURIComponent(play.songId)}&size=80" width="40" height="40" alt="" loading="lazy" />`
+      : '<span class="ls-now-cover" aria-hidden="true"></span>';
+    const ago = listeningAgo(play.startedUtc, at);
+    return `<li class="ls-now-row">${cover}
+      <span class="ls-now-song"><span class="ls-now-title">${esc(title)}</span><span class="ls-now-artist">${esc(play.artist || '')}</span></span>
+      <span class="ls-now-who">${esc(play.user)}</span>
+      <span class="ls-now-app">${esc(app)}</span>
+      <time class="ls-now-ago" datetime="${esc(play.startedUtc)}" title="${esc(new Date(play.startedUtc).toLocaleString())}">Started ${esc(ago)}</time>
+    </li>`;
+  }).join('');
+}
+
+function renderListeningNow() {
+  const list = document.getElementById('listening-now-list');
+  if (!list) return;
+  list.innerHTML = listeningNowRows(listeningNowData, Date.now(), listeningNowFailed);
+  const updated = document.getElementById('listening-now-updated');
+  if (updated && listeningNowData?.readAtMs) {
+    updated.textContent = `Updated ${new Date(listeningNowData.readAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  }
+}
+
+async function loadListeningNow() {
+  try {
+    const r = await api('/api/admin/listening/now', { cache: 'no-store' });
+    if (!r.ok) throw new Error(String(r.status));
+    const data = await r.json();
+    data.readAtMs = Date.now();
+    listeningNowData = data;
+    listeningNowFailed = false;
+  } catch {
+    // The last answer stays; the line under the list says it is trying again.
+    listeningNowFailed = true;
+  }
+  const note = document.getElementById('listening-now-error');
+  if (note) note.hidden = !(listeningNowFailed && listeningNowData);
+  renderListeningNow();
+}
+
+function stopListeningNow() {
+  clearInterval(listeningNowTimer);
+  listeningNowTimer = null;
+}
+
+// Polls while the Listening page is on screen and updates are not paused; leaving stops it.
+function showListeningNow(on) {
+  stopListeningNow();
+  if (!on) return;
+  renderListeningNow();
+  loadListeningNow();
+  if (!listeningNowPaused) listeningNowTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') loadListeningNow();
+    else renderListeningNow();
+  }, LISTENING_NOW_EVERY_MS);
+}
+
+document.getElementById('listening-now-pause')?.addEventListener('click', event => {
+  listeningNowPaused = !listeningNowPaused;
+  event.currentTarget.setAttribute('aria-pressed', String(listeningNowPaused));
+  event.currentTarget.querySelector('span').textContent = listeningNowPaused ? 'Resume updates' : 'Pause updates';
+  showListeningNow(true);
+});
+document.getElementById('listening-now-refresh')?.addEventListener('click', loadListeningNow);
+// ── end Listening now
+
 // The Listening page, once mounted, and whether it is the page on screen.
 let listeningPage = null;
 let listeningShown = false;

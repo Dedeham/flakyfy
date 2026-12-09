@@ -221,3 +221,24 @@
 .ls-turn-on-error:empty { display: none; }
 .ls-foot { margin-top: var(--s-section); text-align: center; }
 .ls-foot .ls-note { margin: 0; font-size: var(--t-meta); color: var(--text-muted); }
+
+/* Listening now: one frame of fixed height (a head, three rows, a foot) whatever it holds. */
+.ls-now { margin-bottom: var(--s-section); }
+.ls-now-head { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.ls-now-head .set-title { margin: 0 auto 0 0; }
+.ls-now-updated { min-width: 9em; text-align: right; color: var(--text-muted); font-size: var(--t-meta); }
+.ls-now-list { list-style: none; margin: 8px 0 0; padding: 0; height: calc(var(--ls-now-row, 56px) * 3); overflow-y: auto; }
+.ls-now-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(0, 110px) minmax(0, 150px) 100px; align-items: center; gap: 12px; height: 56px; }
+.ls-now-row > span, .ls-now-ago { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-now-cover { display: block; width: 40px; height: 40px; border-radius: 6px; background: var(--surface-2, rgb(128 128 128 / .18)); object-fit: cover; }
+.ls-now-song { display: flex; flex-direction: column; min-width: 0; }
+.ls-now-title { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-now-artist, .ls-now-app, .ls-now-ago { color: var(--text-muted); font-size: var(--t-meta); }
+.ls-now-who { color: var(--ink); }
+.ls-now-ago { text-align: right; }
+.ls-now-empty { display: flex; align-items: center; height: 56px; color: var(--text-muted); }
+.ls-now-foot { margin: 6px 0 0; min-height: 2.6em; color: var(--text-muted); font-size: var(--t-meta); }
+@media (max-width: 700px) {
+  .ls-now-row { grid-template-columns: 40px minmax(0, 1fr) 90px; }
+  .ls-now-who, .ls-now-app { display: none; }
+}

@@ -442,8 +442,10 @@ impl NoticeQueue {
     }
 
     /// Ask `username` about a download verification could not settle. A file already asked
-    /// about is never asked about again, in any state, which is what stops a dismissal from
-    /// being undone by the next download of the same file.
+    /// about is not asked about again, which is what stops a dismissal from being undone by the
+    /// next download of the same file. The one exception is a question an action settled
+    /// (Acted): the file there was replaced, so a replacement that is doubtful too is asked
+    /// about once more.
     pub fn add_review(
         &self,
         username: &str,
@@ -602,7 +604,10 @@ impl NoticeQueue {
         let key = Self::review_key(username, local_path);
         {
             let mut entries = self.entries.lock();
-            if entries.contains_key(&key) {
+            if entries
+                .get(&key)
+                .is_some_and(|old| old.state != NoticeState::Acted || origin != NoticeOrigin::Download)
+            {
                 return false;
             }
             let sweep = origin == NoticeOrigin::LibrarySweep;
@@ -1037,6 +1042,23 @@ impl NoticeQueue {
         };
         self.mark_dirty();
         mine.into_iter().next()
+    }
+
+    /// A file at `local_path` was just replaced by another: every open Review question about
+    /// it is about the old file, so it is Acted on, and the new file is asked about afresh.
+    pub fn retire_path(&self, local_path: &str) {
+        let now = Utc::now();
+        {
+            let mut entries = self.entries.lock();
+            for entry in entries.values_mut() {
+                if entry.kind == NoticeKind::Review && entry.is_open() && entry.local_path == local_path {
+                    entry.state = NoticeState::Acted;
+                    entry.resolved_utc = Some(now);
+                    entry.fingerprint = None;
+                }
+            }
+        }
+        self.mark_dirty();
     }
 
     /// An action ran on this track, so every open question about it is answered, for everyone:
@@ -1534,5 +1556,9 @@ impl crate::services::common::base_download_service::ReviewQueue for NoticeQueue
             NoticeOrigin::Download,
             Some(asker),
         )
+    }
+
+    fn retire_path(&self, local_path: &str) {
+        NoticeQueue::retire_path(self, local_path);
     }
 }

@@ -208,6 +208,9 @@ pub struct LibraryActionRequest {
     /// song's version apart by sound: the copy is fetched as it is, and refused only when it is
     /// the very master of the song's file.
     pub picked: bool,
+    /// The weekly upgrade: it swaps the file for a better copy of the same recording, so it
+    /// answers no Review question about it (the question follows the file instead).
+    pub keeps_questions: bool,
     /// The name the action's record is written under (Library actions history, the dashboard's
     /// trash and the apps' getLibraryTrash read it). The allowlist and every other gate still
     /// read `username`.
@@ -234,6 +237,7 @@ impl LibraryActionRequest {
             only_source: None,
             anyway: None,
             picked: false,
+            keeps_questions: false,
             journal_name: JournalName::Asker,
             policy,
         }
@@ -1456,14 +1460,20 @@ impl LibraryActionExecutor {
             None,
             None,
         );
+        let arrived = replaced.as_ref().and_then(|r| r.arrived.clone());
+        let new_path = replaced.and_then(|r| r.new_path);
         if outcome.state == LibraryActionState::Applied
             && let Some(notices) = &self.notices
         {
-            notices.mark_acted(&request.navidrome_id);
+            if request.keeps_questions {
+                if let Some(new_path) = new_path.as_deref().filter(|new| *new != resolved.absolute_path) {
+                    notices.move_paths(&resolved.absolute_path, new_path);
+                }
+            } else {
+                notices.mark_acted(&request.navidrome_id);
+            }
         }
         self.journal.flush();
-        let arrived = replaced.as_ref().and_then(|r| r.arrived.clone());
-        let new_path = replaced.and_then(|r| r.new_path);
         // Off this call, which the rating and playlist workers wait on: it can take ten minutes.
         if outcome.state == LibraryActionState::Applied
             && let Some(new_path) = new_path.clone()

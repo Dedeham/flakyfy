@@ -14432,6 +14432,62 @@ async function loadHealth({ fresh = false } = {}) {
   followHealthRun(data.run, data.undoCount);
 }
 
+// ── Library health: what each button does
+// What each button does, said beside it: a pill (words, not only a colour) and one line. The
+// buttons, their labels and their handlers are the server's and unchanged; this is only what is
+// shown with them. tone: tags, files (moves a file), download, none.
+const HEALTH_EFFECTS = {
+  fixDuplicates: ['files', 'Moves to Recently removed', 'Keeps the best copy and moves the others to Recently removed. Undo restores them.'],
+  fixCopies: ['files', 'Moves to Recently removed', 'Keeps the best copy; the others wait in Recently removed.'],
+  keepCopy: ['none', 'Nothing changes yet', 'Marks this copy as the one to keep. Nothing is removed until you fix the copies.'],
+  join: ['tags', 'Tags only', 'Changes album tags only, so the album shows once. Undo restores them.'],
+  fill: ['tags', 'Tags only', 'Writes tags only where the rest of the album agrees. Undo restores them.'],
+  lookUp: ['none', 'Nothing changes until you confirm', 'Searches online and shows what it found first.'],
+  cover: ['tags', 'Tags only', 'Embeds the album cover. A picture already there is never replaced.'],
+  upgrade: ['download', 'Downloads', 'Downloads a replacement; the damaged file goes to Recently removed.'],
+  audioTags: ['tags', 'Tags only', "Writes what the audio shows. Undo restores the old tags."],
+  retag: ['tags', 'Tags only', 'Changes tags only. Undo restores them.'],
+  replace: ['download', 'Downloads', 'Downloads the tagged version; the old file goes to Recently removed.'],
+  keepAsIs: ['none', 'Nothing changes', 'Leaves the file and tags as they are and stops listing this song.'],
+  checkNow: ['none', 'Nothing changes', 'Listens to it again, a few seconds.'],
+  replaceCover: ['tags', 'Tags only', "Embeds this album's own cover. Undo puts the old one back."],
+  rematch: ['none', 'No file changes', 'Reads the imported list against the library again.'],
+  putBack: ['files', 'Restores a file', 'Moves it from Recently removed back to the library.'],
+};
+// The fix-all button of each check, to the effect it has.
+const HEALTH_FIX_ALL_EFFECT = {
+  duplicates: 'fixDuplicates', splitAlbums: 'join', noCover: 'cover', noLength: 'upgrade',
+  noYear: 'fill', noGenre: 'fill', noAlbumArtist: 'fill', tags: 'audioTags',
+};
+// The Findings menu in three groups, by what a fix touches. Display only: the checks keep their names.
+const HEALTH_NAV_GROUPS = [
+  ['Tags: only text in the files, undoable', ['noYear', 'noGenre', 'noTrackNumber', 'noAlbumArtist', 'splitAlbums', 'tags']],
+  ['Files: touch the audio files', ['duplicates', 'noLength', 'versions']],
+  ['Covers', ['noCover']],
+];
+let healthNoteSeq = 0;
+
+function healthEffect(kind) {
+  const [tone, pill, note] = HEALTH_EFFECTS[kind] || [];
+  return pill ? { tone, pill, note } : null;
+}
+
+// The pill and the one line, as the text a button is described by.
+function healthEffectText(kind, id) {
+  const effect = healthEffect(kind);
+  if (!effect) return '';
+  return `<span class="health-effect" id="${id}"><span class="health-pill health-pill-${effect.tone}">${esc(effect.pill)}</span><span class="health-note">${esc(effect.note)}</span></span>`;
+}
+
+// A button with what it does underneath. The button's own markup stays as the caller wrote it.
+function healthAct(kind, button) {
+  if (!button) return '';
+  const id = `health-note-${++healthNoteSeq}`;
+  return `<span class="health-act">${button.replace('<button ', `<button aria-describedby="${id}" `)}${healthEffectText(kind, id)}</span>`;
+}
+
+// ── end Library health: what each button does
+
 function renderHealth() {
   const report = healthReport;
   const body = document.getElementById('health-body');
@@ -14458,13 +14514,18 @@ function renderHealth() {
     return;
   }
   const shown = healthShownCheck();
-  const menu = report.checks.map(check => {
+  const menuItem = check => {
     const lit = check.check === shown.check;
     return `<button type="button" class="health-nav-item${lit ? ' active' : ''}" role="tab" id="health-tab-${check.check}" aria-selected="${lit}" aria-controls="health-panel" tabindex="${lit ? 0 : -1}" data-health-pick="${check.check}">
       <span class="health-nav-name">${esc(check.title)}</span>
       <span class="health-nav-count">${(check.count ?? 0).toLocaleString()}</span>
     </button>`;
-  }).join('');
+  };
+  const grouped = new Set(HEALTH_NAV_GROUPS.flatMap(([, names]) => names));
+  const menu = HEALTH_NAV_GROUPS.map(([label, names]) => {
+    const here = report.checks.filter(check => names.includes(check.check));
+    return here.length ? `<span class="health-nav-group" role="presentation">${esc(label)}</span>${here.map(menuItem).join('')}` : '';
+  }).join('') + report.checks.filter(check => !grouped.has(check.check)).map(menuItem).join('');
   body.innerHTML = `<div class="health-layout">
     <nav class="health-nav" role="tablist" aria-label="Findings" aria-orientation="vertical">${menu}</nav>
     <div class="health-main" id="health-panel" role="tabpanel" aria-labelledby="health-tab-${shown.check}">${healthSection(shown)}</div>
@@ -14539,9 +14600,15 @@ function healthSection(check) {
   const fixes = healthFixes(check);
   const fixable = fixes.all || fixes.lookUp || (check.check === 'tags' && healthReport.can?.edit);
   const whyNot = healthWhyNot(check, fixes);
+  const lookUpNote = `health-note-${++healthNoteSeq}`;
+  const fixNote = `health-note-${++healthNoteSeq}`;
   const buttons = [
-    fixes.lookUp ? `<button class="btn btn-ghost" type="button" data-health-lookup-all="${check.check}"${fixes.busy ? ' disabled' : ''}>${icon('i-magnifying-glass')}<span>${esc(fixes.lookUp)}</span></button>` : '',
-    fixes.all ? `<button class="btn btn-primary" type="button" data-health-fix-all="${check.check}"${fixes.busy ? ' disabled' : ''}>${icon('i-check')}<span>${esc(fixes.all)}</span></button>` : '',
+    fixes.lookUp ? `<button class="btn btn-ghost" type="button" aria-describedby="${lookUpNote}" data-health-lookup-all="${check.check}"${fixes.busy ? ' disabled' : ''}>${icon('i-magnifying-glass')}<span>${esc(fixes.lookUp)}</span></button>` : '',
+    fixes.all ? `<button class="btn btn-primary" type="button" aria-describedby="${fixNote}" data-health-fix-all="${check.check}"${fixes.busy ? ' disabled' : ''}>${icon('i-check')}<span>${esc(fixes.all)}</span></button>` : '',
+  ].join('');
+  const effects = [
+    fixes.all ? healthEffectText(HEALTH_FIX_ALL_EFFECT[check.check], fixNote) : '',
+    fixes.lookUp ? healthEffectText('lookUp', lookUpNote) : '',
   ].join('');
   return `
     <div class="set-section health-check" data-check="${check.check}">
@@ -14554,6 +14621,7 @@ function healthSection(check) {
           <div class="set-info">
             <div class="set-info-t">${fixable ? 'Fix them' : 'What to do'}</div>
             ${healthWords(check, fixable, whyNot)}
+            ${effects ? `<div class="health-effects">${effects}</div>` : ''}
             ${fixable ? '<div class="set-info-more">Every fix below shows what it changes first. The buttons on each item fix that one alone.</div>' : ''}
             ${fixes.lookUp ? '<div class="set-info-more">A lookup takes a few seconds a song and runs on the server, so you can leave this page. What it finds waits here for you to look over; nothing is written until you say.</div>' : ''}
           </div>
@@ -14604,10 +14672,10 @@ function healthItems(check) {
         const kept = id === set.keep;
         const side = kept
           ? '<span class="dl-badge good">Kept</span>'
-          : can.remove ? `<button class="btn btn-ghost btn-sm" type="button" data-health-keep="${esc(set.key)}" data-id="${esc(id)}"${off}>Keep this one</button>` : '';
+          : can.remove ? healthAct('keepCopy', `<button class="btn btn-ghost btn-sm" type="button" data-health-keep="${esc(set.key)}" data-id="${esc(id)}"${off}>Keep this one</button>`) : '';
         return healthRow(song, `<div class="dl-sub">${esc(song.quality)}</div>`, side);
       }).join('');
-      const fix = can.remove ? `<div class="health-actions"><button class="btn btn-sm" type="button" data-health-fix-set="${esc(set.key)}"${off}>Fix these copies</button></div>` : '';
+      const fix = can.remove ? `<div class="health-actions">${healthAct('fixCopies', `<button class="btn btn-sm" type="button" data-health-fix-set="${esc(set.key)}"${off}>Fix these copies</button>`)}</div>` : '';
       return `
         <div class="health-group">
           <div class="acq-head"><div class="dl-title">${esc(set.heading)}</div><span class="dl-badge state">${esc(set.basis)}</span></div>
@@ -14647,10 +14715,10 @@ function healthItems(check) {
     const song = healthSong(id);
     const fill = fills.get(id);
     const buttons = [
-      fill && can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-health-fill="${check.check}" data-id="${esc(id)}"${off}>Fill in</button>` : '',
-      can.lookUp && check.check !== 'noLength' && check.check !== 'noCover' ? `<button class="btn btn-ghost btn-sm" type="button" data-health-lookup="${check.check}" data-id="${esc(id)}"${off}>Look up</button>` : '',
-      check.check === 'noCover' && can.addCover ? `<button class="btn btn-ghost btn-sm" type="button" data-health-cover="${esc(id)}"${off}>Find a cover</button>` : '',
-      check.check === 'noLength' && can.upgrade ? `<button class="btn btn-ghost btn-sm" type="button" data-health-upgrade="${esc(id)}"${off}>Find higher quality</button>` : '',
+      fill && can.edit ? healthAct('fill', `<button class="btn btn-ghost btn-sm" type="button" data-health-fill="${check.check}" data-id="${esc(id)}"${off}>Fill in</button>`) : '',
+      can.lookUp && check.check !== 'noLength' && check.check !== 'noCover' ? healthAct('lookUp', `<button class="btn btn-ghost btn-sm" type="button" data-health-lookup="${check.check}" data-id="${esc(id)}"${off}>Look up</button>`) : '',
+      check.check === 'noCover' && can.addCover ? healthAct('cover', `<button class="btn btn-ghost btn-sm" type="button" data-health-cover="${esc(id)}"${off}>Find a cover</button>`) : '',
+      check.check === 'noLength' && can.upgrade ? healthAct('upgrade', `<button class="btn btn-ghost btn-sm" type="button" data-health-upgrade="${esc(id)}"${off}>Find higher quality</button>`) : '',
     ].join('');
     const extra = fill ? `<div class="dl-sub">From its album: ${esc(fill.words)}</div>` : '';
     return healthRow(song, extra, buttons ? `<div class="health-actions">${buttons}</div>` : '');
@@ -14691,16 +14759,17 @@ function healthVersionSection(check) {
       <label class="lossy-check"><input type="checkbox" id="version-pick-all"${allPicked ? ' checked' : ''} /><span>Select all shown (${items.length.toLocaleString()})</span></label>
       <span class="version-picked" aria-live="polite">${picked ? `${healthPlural(picked, 'song')} picked` : 'None picked'}</span>
       <div class="health-actions">
-        ${can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-version-bulk="retag"${picked && anyRetag ? '' : ' disabled'}${off}>${esc(check.retagLabel)}</button>` : ''}
-        ${can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-version-bulk="replace"${picked ? '' : ' disabled'}${off}>${esc(check.replaceLabel)}</button>` : ''}
-        <button class="btn btn-ghost btn-sm" type="button" data-version-bulk="keep"${picked ? '' : ' disabled'}>${esc(check.keepLabel)}</button>
+        ${can.edit ? `<button class="btn btn-ghost btn-sm" type="button" aria-describedby="version-bulk-note" data-version-bulk="retag"${picked && anyRetag ? '' : ' disabled'}${off}>${esc(check.retagLabel)}</button>` : ''}
+        ${can.edit ? `<button class="btn btn-ghost btn-sm" type="button" aria-describedby="version-bulk-note" data-version-bulk="replace"${picked ? '' : ' disabled'}${off}>${esc(check.replaceLabel)}</button>` : ''}
+        <button class="btn btn-ghost btn-sm" type="button" aria-describedby="version-bulk-note" data-version-bulk="keep"${picked ? '' : ' disabled'}>${esc(check.keepLabel)}</button>
       </div>
+      <div class="health-effects" id="version-bulk-note">${['retag', 'replace', 'keepAsIs'].map(kind => healthEffectText(kind, `version-bulk-${kind}`)).join('')}</div>
     </div>` : '';
   const shown = healthShown.versions ?? healthPage('versions');
   const rows = items.slice(0, shown).map(item => {
     const song = healthSong(item.id);
     const lines = [
-      `<div class="dl-sub"><strong>${esc(item.problemLabel)}.</strong> ${esc(item.words)}</div>`,
+      `<details class="health-why"><summary><strong>${esc(item.problemLabel)}.</strong> <span class="health-why-open">Why?</span></summary><div class="dl-sub">${esc(item.words)}</div></details>`,
       item.is ? `<div class="dl-sub">It is <strong>${esc(item.is)}</strong>.</div>` : '',
       item.cover ? '<div class="dl-sub">Replace cover puts in the album\'s own cover by its artist, or Flakyfy\'s drawn cover when there is none. Undo puts this one back.</div>'
         : item.retag?.length ? `<div class="dl-sub">Retag writes ${esc(item.retag.map(change => change.words).join('; '))}.</div>` : '<div class="dl-sub">Nothing says what it really is, so it can be replaced or kept.</div>',
@@ -14708,13 +14777,13 @@ function healthVersionSection(check) {
     const pick = `<label class="lossy-check version-pick-label"><input type="checkbox" class="pick version-pick" data-id="${esc(item.id)}"${versionPicked.has(item.id) ? ' checked' : ''} aria-label="Pick ${esc(song.title)}" /><span>Pick</span></label>`;
     const badge = `<span class="dl-badge ${item.heard ? 'good' : 'warn'}">${esc(item.sureLabel)}</span>`;
     const buttons = item.cover ? [
-      can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-version-cover="${esc(item.id)}"${off}>${esc(check.replaceCoverLabel)}</button>` : '',
-      `<button class="btn btn-ghost btn-sm" type="button" data-version-keep-cover="${esc(item.id)}">${esc(check.keepLabel)}</button>`,
+      can.edit ? healthAct('replaceCover', `<button class="btn btn-ghost btn-sm" type="button" data-version-cover="${esc(item.id)}"${off}>${esc(check.replaceCoverLabel)}</button>`) : '',
+      healthAct('keepAsIs', `<button class="btn btn-ghost btn-sm" type="button" data-version-keep-cover="${esc(item.id)}">${esc(check.keepLabel)}</button>`),
     ].join('') : [
-      can.edit && item.canRetag ? `<button class="btn btn-ghost btn-sm" type="button" data-version-retag="${esc(item.id)}"${off}>${esc(check.retagLabel)}</button>` : '',
-      can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-version-replace="${esc(item.id)}"${off}>${esc(check.replaceLabel)}</button>` : '',
-      `<button class="btn btn-ghost btn-sm" type="button" data-version-keep="${esc(item.id)}">${esc(check.keepLabel)}</button>`,
-      `<button class="btn btn-ghost btn-sm" type="button" data-version-check="${esc(item.id)}">${esc(check.checkNowLabel)}</button>`,
+      can.edit && item.canRetag ? healthAct('retag', `<button class="btn btn-ghost btn-sm" type="button" data-version-retag="${esc(item.id)}"${off}>${esc(check.retagLabel)}</button>`) : '',
+      can.edit ? healthAct('replace', `<button class="btn btn-primary btn-sm" type="button" data-version-replace="${esc(item.id)}"${off}>${esc(check.replaceLabel)}</button>`) : '',
+      healthAct('keepAsIs', `<button class="btn btn-ghost btn-sm" type="button" data-version-keep="${esc(item.id)}">${esc(check.keepLabel)}</button>`),
+      healthAct('checkNow', `<button class="btn btn-ghost btn-sm" type="button" data-version-check="${esc(item.id)}">${esc(check.checkNowLabel)}</button>`),
     ].join('');
     return healthRow(song, lines, `${badge}${pick}<div class="health-actions">${buttons}</div>`);
   }).join('');
@@ -14723,8 +14792,8 @@ function healthVersionSection(check) {
       ? `<div class="dl-sub">The right version: <strong>${esc(item.right.title)}</strong>${item.right.album ? ` on ${esc(item.right.album)}` : ''}${item.right.where === 'removed' ? ', in Recently removed' : ', in the library'}.</div>`
       : '<div class="dl-sub">The library has no file of that version, so matching again leaves it missing; turn on Get missing songs for the list to fetch it.</div>';
     const buttons = [
-      item.right?.where === 'removed' && can.edit ? `<button class="btn btn-ghost btn-sm" type="button" data-version-putback="${esc(item.right.id)}" data-owner="${esc(item.owner)}">${esc(check.putBackLabel)}</button>` : '',
-      `<button class="btn btn-ghost btn-sm" type="button" data-version-rematch="${esc(item.owner)}">${esc(check.rematchLabel)}</button>`,
+      item.right?.where === 'removed' && can.edit ? healthAct('putBack', `<button class="btn btn-ghost btn-sm" type="button" data-version-putback="${esc(item.right.id)}" data-owner="${esc(item.owner)}">${esc(check.putBackLabel)}</button>`) : '',
+      healthAct('rematch', `<button class="btn btn-ghost btn-sm" type="button" data-version-rematch="${esc(item.owner)}">${esc(check.rematchLabel)}</button>`),
     ].join('');
     const by = [item.artist, item.album].filter(Boolean).map(esc).join(' <span class="dl-dash">·</span> ');
     return `<div class="dl-item health-item">
@@ -14908,7 +14977,7 @@ function healthTagItems(check) {
       : '<div class="dl-sub">The audio does not say what to write, so this one waits for you.</div>';
     const badge = item.sure ? '<span class="dl-badge good">Sure</span>' : '';
     const use = can.edit && item.changes.length
-      ? `<button class="btn btn-ghost btn-sm" type="button" data-health-tags-use="${esc(item.id)}"${off}>${esc(check.useLabel)}</button>` : '';
+      ? healthAct('audioTags', `<button class="btn btn-ghost btn-sm" type="button" data-health-tags-use="${esc(item.id)}"${off}>${esc(check.useLabel)}</button>`) : '';
     return healthRow(song, heard + rules + writes, `${badge}${use ? `<div class="health-actions">${use}</div>` : ''}`);
   }).join('');
   return `<div class="dl-list health-songs">${rows}</div>${healthMore(check.check, check.items.length)}`;
@@ -15002,7 +15071,7 @@ function healthAlbumPlans(albums, request) {
 // no join can make one.
 function healthJoinButton(album, can, off) {
   if (!can.joinAlbums || album.crossLibrary) return '';
-  return `<div class="health-actions"><button class="btn btn-sm" type="button" data-health-join="${esc(album.key)}"${off}>Join this album</button></div>`;
+  return `<div class="health-actions">${healthAct('join', `<button class="btn btn-sm" type="button" data-health-join="${esc(album.key)}"${off}>Join this album</button>`)}</div>`;
 }
 
 function renderHealthPreview(check) {

@@ -606,7 +606,7 @@ impl NoticeQueue {
             let mut entries = self.entries.lock();
             if entries
                 .get(&key)
-                .is_some_and(|old| old.state != NoticeState::Acted)
+                .is_some_and(|old| old.state != NoticeState::Acted || origin != NoticeOrigin::Download)
             {
                 return false;
             }

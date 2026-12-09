@@ -145,6 +145,16 @@ impl DiscoverStore {
         });
     }
 
+    /// The library ids of every download of any account's current or last list.
+    pub fn fetched_ids(&self) -> std::collections::HashSet<String> {
+        let users = self.users.lock();
+        users
+            .values()
+            .flat_map(|state| state.list.iter().chain(state.previous.iter()))
+            .filter_map(|pick| pick.library_id.clone())
+            .collect()
+    }
+
     /// Notes which of the account's listed songs it hearted, as its library walk shows.
     pub fn note_hearted(&self, user: &str, hearted: Vec<String>) {
         if self.get(user).hearted != hearted {
@@ -184,6 +194,19 @@ mod tests {
         let state = store.get("a");
         assert_eq!(state.previous[0].library_id.as_deref(), Some("42"));
         assert_eq!(state.previous[1].library_id, None);
+    }
+
+    #[test]
+    fn fetched_ids_cover_every_accounts_current_and_last_lists() {
+        let store = DiscoverStore::new(None);
+        store.record_build("a", 1, vec![pick("one|1", "deezer")], Utc::now());
+        store.note_fetched("a", "one|1", "1");
+        store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
+        store.note_fetched("a", "two|2", "2");
+        store.record_build("b", 2, vec![pick("two|2", "deezer"), pick("x|x", "deezer")], Utc::now());
+        store.note_fetched("b", "x|x", "3");
+        let ids = store.fetched_ids();
+        assert!(ids.contains("1") && ids.contains("2") && ids.contains("3") && ids.len() == 3);
     }
 
     #[test]

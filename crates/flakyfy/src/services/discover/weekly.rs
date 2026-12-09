@@ -177,24 +177,18 @@ impl DiscoverWeekly {
         trash_previous(&self.store, trash.as_ref(), user, &present, &hearted, now).await;
     }
 
-    /// Notes which listed songs the account hearted (or gave five stars), as its walk shows.
+    /// Notes which Discover Weekly downloads (of any account's lists) the account hearted or gave
+    /// five stars, as its walk shows: one account's heart keeps a song another account was given.
     pub fn note_walk(&self, user: &str, library: &[Node]) {
-        let state = self.store.get(user);
-        let listed: HashSet<&str> = state
-            .list
-            .iter()
-            .chain(state.previous.iter())
-            .filter_map(|pick| pick.library_id.as_deref())
-            .collect();
+        let listed = self.store.fetched_ids();
         if listed.is_empty() {
             return;
         }
         let mut hearted: Vec<String> = hearts_of(library)
             .into_iter()
-            .filter(|id| listed.contains(id.as_str()))
+            .filter(|id| listed.contains(id))
             .collect();
         hearted.sort();
-        hearted.dedup();
         self.store.note_hearted(user, hearted);
     }
 

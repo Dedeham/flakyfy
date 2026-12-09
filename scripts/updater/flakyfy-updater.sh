@@ -352,7 +352,7 @@ if [ -n "$changed" ]; then
   changed="$(printf '%s\n' "$changed" | awk 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), substr($0, 4) } END { if (NR > 5) printf ", and %d more", NR - 5 }')"
   # Usually docker-compose.yml edited for ports or paths. Those belong in
   # docker-compose.override.yml, which is the server's own and never blocks an update.
-  fail "Flakyfy's own files were changed in $FLAKYFY_DIR ($changed), so the helper left the folder alone. Move compose changes into docker-compose.override.yml and undo the edits (git checkout -- <file>), then try again." "Checking the Flakyfy folder"
+  fail "Flakyfy's own files were changed in $FLAKYFY_DIR ($changed), so the helper left the folder alone. Move compose changes into docker-compose.override.yml and undo the edits (git checkout -- <file>), then try again. Port changes go in FLAKYFY_PORT in .env." "Checking the Flakyfy folder"
 fi
 
 write_status fetching "Fetching $tag from GitHub"

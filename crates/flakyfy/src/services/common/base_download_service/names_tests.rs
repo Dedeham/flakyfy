@@ -101,11 +101,13 @@ async fn a_review_goes_to_the_asker_marked_as_theirs_and_else_to_the_allowlist_m
 
     harness
         .service
-        .ask_for_review(&asked, "/music/a.flac", Some(&["alice".to_string()][..]));
+        .ask_for_review(&asked, "/music/a.flac", Some(&["alice".to_string()][..]), None);
     harness
         .service
-        .ask_for_review(&asked, "/music/b.flac", Some(&["carol".to_string()][..]));
-    harness.service.ask_for_review(&asked, "/music/c.flac", None);
+        .ask_for_review(&asked, "/music/b.flac", Some(&["carol".to_string()][..]), None);
+    harness
+        .service
+        .ask_for_review(&asked, "/music/c.flac", None, None);
 
     let said = |owner: &str, asker: bool| (owner.to_string(), asker);
     assert_eq!(

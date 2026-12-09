@@ -1,7 +1,7 @@
 // Runs the words of a Library health check page (the part of admin.js from the comment before
 // `healthWhyNot` to `healthSection`) over reports the server could send.
 //
-//   node --test octo/wwwroot/admin/tests/
+//   node --test app/wwwroot/admin/tests/
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

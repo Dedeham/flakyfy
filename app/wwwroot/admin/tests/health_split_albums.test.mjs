@@ -2,7 +2,7 @@
 // the join plans and Join button from `healthLines` to `renderHealthPreview`) over answers the
 // server could send.
 //
-//   node --test 'octo/wwwroot/admin/tests/*.test.mjs'
+//   node --test 'app/wwwroot/admin/tests/*.test.mjs'
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

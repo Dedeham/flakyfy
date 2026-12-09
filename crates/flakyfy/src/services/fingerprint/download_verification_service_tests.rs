@@ -633,6 +633,39 @@ fn a_tagged_isrc_confirms_when_acoust_id_could_not_say() {
 }
 
 #[test]
+fn a_catalog_isrc_that_is_the_asked_one_confirms_a_file_acoustid_could_not_settle() {
+    let no_entry = VerificationResult {
+        reason: InconclusiveReason::NoEntry,
+        ..Default::default()
+    };
+    let confirmed = DownloadVerificationService::with_catalog_isrc(no_entry.clone(), Some(ISRC), ISRC, true);
+    assert_eq!(confirmed.verdict, VerificationVerdict::Confirmed);
+    assert!(!confirmed.needs_review());
+    assert_eq!(
+        confirmed.evidence.as_deref(),
+        Some(format!("Mornye's catalog names the requested ISRC {ISRC}").as_str())
+    );
+    // Another code, no asked code, no catalog code or an unknown length: as before.
+    for (asked, catalog, length_known) in [
+        (Some(ISRC), "GBAYE0000001", true),
+        (None, ISRC, true),
+        (Some(ISRC), "", true),
+        (Some(ISRC), ISRC, false),
+    ] {
+        assert_eq!(
+            DownloadVerificationService::with_catalog_isrc(no_entry.clone(), asked, catalog, length_known),
+            no_entry
+        );
+    }
+    // A confident fingerprint of another recording is not overruled.
+    let mismatch = text_verdict();
+    assert_eq!(
+        DownloadVerificationService::with_catalog_isrc(mismatch.clone(), Some(ISRC), ISRC, true),
+        mismatch
+    );
+}
+
+#[test]
 fn a_tagged_isrc_never_overrules_a_confident_fingerprint() {
     let mismatch = text_verdict();
     assert_eq!(
@@ -1525,10 +1558,6 @@ fn confirmed_by_preview_turns_a_lone_link_into_a_confirmation_and_leaves_the_res
     // Every other verdict is left as it was.
     for other in [
         VerificationResult {
-            reason: InconclusiveReason::NoEntry,
-            ..Default::default()
-        },
-        VerificationResult {
             verdict: VerificationVerdict::Mismatch,
             recording_id: Some("rec".into()),
             ..Default::default()
@@ -1544,6 +1573,22 @@ fn confirmed_by_preview_turns_a_lone_link_into_a_confirmation_and_leaves_the_res
             other
         );
     }
+}
+
+#[test]
+fn confirmed_by_preview_confirms_a_file_acoustid_has_no_entry_for() {
+    let no_entry = VerificationResult {
+        reason: InconclusiveReason::NoEntry,
+        ..Default::default()
+    };
+    let confirmed = DownloadVerificationService::confirmed_by_preview(no_entry);
+    assert_eq!(confirmed.verdict, VerificationVerdict::Confirmed);
+    assert_eq!(confirmed.reason, InconclusiveReason::None);
+    assert_eq!(
+        confirmed.evidence.as_deref(),
+        Some("the song's YouTube stream agrees")
+    );
+    assert!(!confirmed.needs_review());
 }
 
 #[test]

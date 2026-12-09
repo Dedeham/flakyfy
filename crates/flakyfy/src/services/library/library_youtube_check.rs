@@ -15,17 +15,20 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use flakyfy_core::common::Clock;
+use flakyfy_core::fingerprint::heart_gate::{AcquisitionOrigin, HeardRecording};
+use flakyfy_core::fingerprint::keyless::KeylessSays;
 use flakyfy_core::fingerprint::verification::{InconclusiveReason, VerificationResult};
 use flakyfy_core::json::datetime;
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::settings::SettingsStore;
+use flakyfy_core::soulseek::soulseek_metadata_service::{RoutingKind, SoulseekRouting};
 use flakyfy_media::audio::AudioFingerprinter;
 use flakyfy_media::tags::TagFile;
 use futures::FutureExt;
@@ -36,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 use super::IReviewSweepVerifier;
+use super::library_action_policy::{LibraryActionPolicy, RunCaller};
 use super::library_identity_sweep::{IdentitySweepStore, stamp_of};
 use super::library_review_sweep_worker::{
     LibraryReviewSweepWorker, Outcome, PreviewWitness, Replacing, SweptFile,
@@ -46,6 +50,8 @@ use super::quality_upgrade_worker::compare_ordinal;
 use super::unsure_songs::{HeardVideo, RuleAction, UnsureReason, UnsureStore, videos_disagree};
 use crate::services::common::IAcquisitionActivity;
 use crate::services::family::{LibraryScope, ScopeResolver, ScopeView};
+use crate::services::fingerprint::DownloadVerificationService;
+use crate::services::fingerprint::download_verification_service::{KeylessAsk, KeylessRead, LabelSource};
 use crate::services::fingerprint::preview_check::{
     self, FILE_SECONDS, Heard, LENGTH_SLACK_SECONDS, PreviewFacts, PreviewFailure, PreviewRequest,
     PreviewSource,
@@ -91,6 +97,66 @@ pub enum Compared {
         /// The video it was compared with, kept when the check could not say.
         video: Option<Box<HeardVideo>>,
     },
+}
+
+/// What the catalog's clip (or the file's ISRC) says of one library file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogSays {
+    /// It is the song: settled, no question and no YouTube.
+    Song,
+    /// It is another song or another take: a Review question, nothing changed.
+    Another,
+    /// No clip, no ISRC answer or no way to ask: the YouTube comparison goes on.
+    Unknown,
+}
+
+/// The keyless clip and ISRC read a download is given, asked of a library file.
+#[async_trait]
+pub trait CatalogClipRead: Send + Sync {
+    async fn read(&self, path: &Path, song: &Song) -> CatalogSays;
+}
+
+#[async_trait]
+impl CatalogClipRead for DownloadVerificationService {
+    async fn read(&self, path: &Path, song: &Song) -> CatalogSays {
+        let Some(path) = path.to_str() else {
+            return CatalogSays::Unknown;
+        };
+        if !(self.keyless_shipped() || self.second_opinion_shipped()) {
+            return CatalogSays::Unknown;
+        }
+        let routing = SoulseekRouting {
+            kind: RoutingKind::Song,
+            artist: Some(song.artist.clone()),
+            title: Some(song.title.clone()),
+            album: (!song.album.is_empty()).then(|| song.album.clone()),
+            duration: song.duration,
+            isrc: song.isrc.clone(),
+            ..Default::default()
+        };
+        let r = HeardRecording {
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            names_only: true,
+            ..Default::default()
+        };
+        let read = self
+            .keyless_read(&KeylessAsk {
+                routing: &routing,
+                expected: song.duration.filter(|seconds| *seconds > 0),
+                r: &r,
+                // Nobody waits for a library song: the background lane.
+                origin: Some(AcquisitionOrigin::Replacement),
+                path,
+                labels: &LabelSource::TheFile,
+            })
+            .await;
+        match read {
+            KeylessRead::Says(KeylessSays::Song | KeylessSays::Isrc { .. }) => CatalogSays::Song,
+            KeylessRead::Says(KeylessSays::NotTheSong { .. }) => CatalogSays::Another,
+            KeylessRead::Says(KeylessSays::Neither) | KeylessRead::Wait(_) => CatalogSays::Unknown,
+        }
+    }
 }
 
 /// What the check asks of YouTube, behind a seam so tests need no shim and no fpcalc.
@@ -508,6 +574,8 @@ pub struct LibraryYoutubeCheck {
     store: Arc<YoutubeCheckStore>,
     notices: Arc<NoticeQueue>,
     checker: Arc<dyn YoutubeChecker>,
+    /// The catalog's clip, read before YouTube is asked; set once the service exists.
+    clip: OnceLock<Arc<dyn CatalogClipRead>>,
     activity: Arc<dyn IAcquisitionActivity>,
     settings: Arc<SettingsStore>,
     music_root: Box<dyn Fn() -> String + Send + Sync>,
@@ -581,6 +649,7 @@ impl LibraryYoutubeCheck {
             store,
             notices,
             checker,
+            clip: OnceLock::new(),
             activity,
             settings,
             music_root,
@@ -599,6 +668,11 @@ impl LibraryYoutubeCheck {
             stuck: Mutex::new((String::new(), 0)),
             hold: Mutex::new(("Idle".to_string(), None)),
         }
+    }
+
+    /// Hands over the clip reader once the verification service exists.
+    pub fn set_clip(&self, clip: Arc<dyn CatalogClipRead>) {
+        let _ = self.clip.set(clip);
     }
 
     pub fn with_library_scope(mut self, scope: ScopeResolver) -> Self {
@@ -770,7 +844,8 @@ impl LibraryYoutubeCheck {
         let current = self.settings.current();
         let actions = current.library_actions.clone();
         let per_hour = actions.effective_youtube_check_per_hour();
-        if !actions.enabled || !actions.review_enabled || per_hour == 0 {
+        let policy = LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, &actions);
+        if !policy.on() || !actions.review_enabled || per_hour == 0 {
             return self.hold(
                 "Off",
                 Some("Set how many songs an hour to check, with library actions and Review on."),
@@ -780,7 +855,8 @@ impl LibraryYoutubeCheck {
         if self.store.read(|s| s.paused) {
             return self.hold("Paused", Some("Paused from the dashboard."), Self::IDLE_CHECK);
         }
-        let Some(keeper) = LibraryReviewSweepWorker::keeper(&actions) else {
+        let admin = current.subsonic.admin_username.clone();
+        let Some(keeper) = policy.roster().and_then(|roster| roster.keeper(admin.as_deref())) else {
             return self.hold(
                 "Paused",
                 Some("Nobody is on the library actions allowlist to ask."),
@@ -916,6 +992,37 @@ impl LibraryYoutubeCheck {
                         acoustid_question = question;
                     }
                     self.lookup_misses.store(0, Ordering::SeqCst);
+                    // The catalog's clip first: a song it settles needs no YouTube.
+                    let says = match self.clip.get() {
+                        Some(clip) => {
+                            tokio::time::timeout(Self::CHECK_TIMEOUT, clip.read(Path::new(&full), &song))
+                                .await
+                                .unwrap_or(CatalogSays::Unknown)
+                        }
+                        None => CatalogSays::Unknown,
+                    };
+                    match says {
+                        CatalogSays::Song => return self.count_known(generation, target, false),
+                        CatalogSays::Another => {
+                            if generation != self.generation.load(Ordering::SeqCst) {
+                                return Duration::ZERO;
+                            }
+                            let asked = self.notices.add_finding(&full, Self::CLIP_FINDING)
+                                || self.notices.add_library_question(
+                                    keeper,
+                                    &full,
+                                    &song,
+                                    Self::CLIP_QUESTION,
+                                );
+                            self.store.update(|s| {
+                                s.cursor = target.to_string();
+                                s.done += 1;
+                                s.asked += i32::from(asked);
+                            });
+                            return self.hold("Running", None, interval);
+                        }
+                        CatalogSays::Unknown => {}
+                    }
                     let checked = self.checker.check(Path::new(&full), &song);
                     match tokio::time::timeout(Self::CHECK_TIMEOUT, checked).await {
                         Ok(answer) => answer,
@@ -1044,7 +1151,13 @@ impl LibraryYoutubeCheck {
                     // An open question AcoustID could not settle about this file hears it first.
                     asked = !replaced
                         && (self.notices.add_finding(&full, Self::FINDING)
-                            || self.notices.add_library_question(keeper, &full, &song, question));
+                            || self.notices.add_library_question_by(
+                                keeper,
+                                &full,
+                                &song,
+                                question,
+                                "youtube_check",
+                            ));
                     if asked {
                         info!(
                             "Asking {keeper} about '{} - {}' from the library: it sounds nothing like the song on YouTube ({bit_error:.3} of its bits differ)",
@@ -1080,6 +1193,10 @@ impl LibraryYoutubeCheck {
 
     /// What a library question about a song YouTube heard as another says.
     pub const QUESTION: &str = "Sounds nothing like the song on YouTube";
+    /// What a library question about a song the catalog's clip heard as another says.
+    pub const CLIP_QUESTION: &str = "The catalog's clip says another song";
+    /// What is added to an open question AcoustID could not settle, when the clip says another song.
+    pub const CLIP_FINDING: &str = "the catalog's clip says another song";
     /// What is added to an open question AcoustID could not settle.
     pub const FINDING: &str = "it sounds nothing like the song on YouTube";
 
@@ -1108,8 +1225,13 @@ impl LibraryYoutubeCheck {
             .record(target, &file.song, &stamp, video, self.clock.now());
         self.unsure.flush();
         let ask = || {
-            self.notices
-                .add_library_question(keeper, full, &file.song, Self::UNSURE_QUESTION)
+            self.notices.add_library_question_by(
+                keeper,
+                full,
+                &file.song,
+                Self::UNSURE_QUESTION,
+                "youtube_check",
+            )
         };
         match action {
             RuleAction::Wait | RuleAction::Settled => (false, false),
@@ -1298,7 +1420,9 @@ impl LibraryYoutubeCheck {
             no_copy: s.no_copy,
             known: s.known,
             open: self.notices.open_count(NoticeOrigin::LibrarySweep),
-            keeper: LibraryReviewSweepWorker::keeper(actions),
+            keeper: LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, actions)
+                .roster()
+                .and_then(|roster| roster.keeper(current.subsonic.admin_username.as_deref())),
             per_hour: actions.effective_youtube_check_per_hour(),
             started_utc: s.started_utc,
             finished_utc: s.finished_utc,

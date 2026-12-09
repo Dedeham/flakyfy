@@ -131,6 +131,23 @@ impl AcoustIdRecording {
     }
 
     pub fn join_credits(credits: &[AcoustIdCredit]) -> String {
+        // An artist credited twice (a repeated id, or a name that differs only in case or accents)
+        // is printed once, so "A feat. A" never reaches a tag.
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut seen_names = std::collections::HashSet::new();
+        let credits: Vec<&AcoustIdCredit> = credits
+            .iter()
+            .filter(|c| {
+                let new_id = c
+                    .artist_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                    .is_none_or(|id| seen_ids.insert(id.to_string()));
+                let key = crate::common::song_identity::SongIdentity::key(&c.name);
+                let new_name = key.is_empty() || seen_names.insert(key);
+                new_id && new_name
+            })
+            .collect();
         let mut builder = String::new();
         for (i, credit) in credits.iter().enumerate() {
             builder.push_str(&credit.name);

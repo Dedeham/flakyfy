@@ -62,6 +62,10 @@ use crate::services::common::IAcquisitionActivity;
 use crate::services::common::TopSongsService;
 use crate::services::common::album_gates::AlbumGates;
 use crate::services::cover_art::{AnimatedArt, ArtworkHints, HintedArtwork};
+use crate::services::discover::deezer_source::DeezerSource;
+use crate::services::discover::health::HealthStore;
+use crate::services::discover::trash::LiveTrash;
+use crate::services::discover::{DiscoverStore, DiscoverWeekly};
 use crate::services::family::LibraryWriteGate as FamilyWriteGate;
 use crate::services::family::family_playlist_store::FamilyKept;
 use crate::services::family::request_service::{
@@ -112,6 +116,7 @@ use crate::services::library::library_edit_service::{
     LibraryEditService, LibraryEditServices, LibraryRescan,
 };
 use crate::services::library::library_review_sweep_worker::SweepVerification;
+use crate::services::library::library_review_sweep_worker::{CatalogSweepClip, KeylessSweep};
 use crate::services::library::library_snapshot::{ScanMark, ScanProbe};
 use crate::services::library::library_tag_edits::TagEditJournal;
 use crate::services::library::library_write_gate::LibraryWriteGate;
@@ -406,6 +411,9 @@ pub struct AppInner {
     pub anonymous_status: crate::controllers::admin::system::AnonymousStatusCache,
     /// Mornye's row of the admin status, kept between answers.
     pub mornye_row: crate::controllers::admin::system::MornyeRowKeeper,
+    /// Whether Flakyfy can write to the music folder, kept between status reads and dropped when a
+    /// placement fails to land.
+    pub library_folder_check: Arc<crate::services::admin::library_folder_check::LibraryFolderCheck>,
     /// `RejectedPeerRegistry`: peer files that proved wrong, `rejected-peers.json` (flushed by
     /// a worker), with `Soulseek:RejectedPeerTtlDays` read live.
     pub rejected_peers: Arc<RejectedPeerRegistry>,
@@ -507,6 +515,8 @@ pub struct AppInner {
     pub last_fm_radio_refresh_worker: Arc<LastFmRadioRefreshWorker>,
     /// `RadioSourceSet`: every radio source (`IRadioSource`), asked together.
     pub radio_sources: Arc<RadioSourceSet>,
+    /// Discover Weekly: per-account lists and builds, and the source canary.
+    pub discover: Arc<DiscoverWeekly>,
     /// `SongRadioService`: getSimilarSongs over the sources; each request hands it its own
     /// resolver.
     pub song_radio: Arc<SongRadioService>,
@@ -625,6 +635,15 @@ pub struct AppInner {
     pub family_pool: Arc<FamilyPoolStore>,
     /// `listening/`: each person's completed plays, for their Listening page.
     pub listening: Arc<crate::services::listening::ListeningLog>,
+    /// `crash-reports/`: what the apps upload when they crash, grouped by signature.
+    pub crash_reports: Arc<crate::services::crash_reports::store::CrashStore>,
+    /// The server's own panics: the slot table and the group each location belongs to.
+    pub server_panics: Arc<crate::services::crash_reports::server_panic::ServerPanics>,
+    /// The server's own log file; read through [`AppState::log_file`].
+    log_file: parking_lot::RwLock<crate::logging::LogFile>,
+    /// How this Flakyfy is deployed, set once by `host::run` before the listener starts; read
+    /// through [`AppState::deploy_facts`].
+    pub deploy: Arc<std::sync::OnceLock<crate::services::admin::deploy_facts::DeployFacts>>,
     /// Flakyfy's admin calls to Navidrome for the family (accounts, libraries, players, scans).
     pub navidrome_admin: Arc<NavidromeAdmin>,
     /// Which library every song is in, read from Navidrome while Family is on.
@@ -720,14 +739,16 @@ pub(crate) fn rerun_holds_when_acoust_id_turns(
     }));
 }
 
-/// What AcoustID turning on or off runs. Off: every hold waiting for it goes through the
-/// catalog's clip. On: every hold the clip check left goes through the heard answer again, and
+/// What AcoustID turning on or off runs. Off: every hold waiting for AcoustID, kept as AcoustID being
+/// off, or not yet proven, goes through the catalog's clip, oldest first, one at a time
+/// ([`HeartAcquisitionCoordinator::recheck_after_acoust_id_off`]). On: every hold the clip check left
+/// goes through the heard answer again, and
 /// every hold a person waits on ("not yet proven" hearts, held album tracks: some were held
 /// because AcoustID could not be used) is checked again once, oldest first, at the lane's lowest
 /// place, as at Flakyfy's start.
 pub(crate) fn acoust_id_turned(coordinator: &Arc<HeartAcquisitionCoordinator>, on: bool) {
     if !on {
-        coordinator.resume_waiting(WaitingFor::AcoustId);
+        coordinator.recheck_after_acoust_id_off();
         return;
     }
     coordinator.resume_waiting(WaitingFor::AcoustIdOff);
@@ -741,6 +762,27 @@ pub(crate) fn acoust_id_turned(coordinator: &Arc<HeartAcquisitionCoordinator>, o
     coordinator.spawn_chain(Vec::new(), Vec::new(), async move {
         chain.recheck_at_start(keys).await
     });
+}
+
+/// AcoustID turning on starts the review sweep's keyed work again ([`LibraryReviewSweepWorker::acoust_id_turned_on`]).
+/// A second listener on the client, because the sweep is built after the heart's coordinator is
+/// wired. The sweep is held weakly, as the coordinator is.
+pub(crate) fn recheck_when_acoust_id_turns_on(
+    acoust_id: &AcoustIdClient,
+    sweep: &Arc<LibraryReviewSweepWorker>,
+) {
+    let sweep = Arc::downgrade(sweep);
+    acoust_id.subscribe_on(Arc::new(move |on: bool| {
+        if !on {
+            return;
+        }
+        let (Some(sweep), Ok(runtime)) = (sweep.upgrade(), tokio::runtime::Handle::try_current()) else {
+            return;
+        };
+        runtime.spawn(async move {
+            sweep.acoust_id_turned_on().await;
+        });
+    }));
 }
 
 /// Flakyfy's memory of the files it wrote: told where the library is, handed every still read of it,
@@ -1061,6 +1103,9 @@ struct Acquisition {
     external_search: Arc<ExternalSearchService>,
     family_pool_service: Arc<FamilyPool>,
     kept_rechecks: Arc<KeptRechecks>,
+    /// The catalog's clip, one for the heart's checks and the review sweep, so a clip fetched for one
+    /// is not fetched for the other.
+    catalog_clip: Arc<CatalogClip>,
 }
 
 impl Acquisition {
@@ -1187,6 +1232,7 @@ impl Acquisition {
                         last_fm: Some(integrations.last_fm.clone()),
                         picks: Some(stores.download_picks.clone()),
                         write_gate: Some(stores.library_write_gate.clone()),
+                        folder_check: Some(stores.library_folder_check.clone()),
                         lidarr_pending: Some(stores.lidarr_pending.clone()),
                         family: Some(navidrome.family_pool_service.clone() as Arc<dyn FamilyPlacement>),
                         arrivals: Some(stores.download_arrivals.clone()),
@@ -1314,19 +1360,26 @@ impl Acquisition {
         // The heart gate: what each person heard, the heard-master runner and the catalog's clip,
         // over the verification service every source's check point asks.
         let verification = downloads.tagging.download_verification.clone();
+        let catalog_clip = Arc::new(
+            CatalogClip::new(
+                clients.deezer_metadata.clone(),
+                stores.heard_samples.clone(),
+                stores.you_tube_resolver.clone(),
+            )
+            .with_music_brainz(Some(clients.music_brainz.clone())),
+        );
+        // A download kept on its sound alone (no AcoustID account) is re-checked once an account is
+        // connected: the review sweep keeps the note.
+        verification.on_keyless_landed(Arc::new({
+            let store = stores.review_sweep_store.clone();
+            move || store.note_keyless_landed()
+        }));
         if downloads.heart_gate {
             verification.use_heart(HeartParts {
                 registry: stores.external_id_registry.clone(),
                 samples: stores.heard_samples.clone(),
                 master: Arc::new(HeardMasterCheck::new(stores.heard_samples.clone())),
-                clip: Arc::new(
-                    CatalogClip::new(
-                        clients.deezer_metadata.clone(),
-                        stores.heard_samples.clone(),
-                        stores.you_tube_resolver.clone(),
-                    )
-                    .with_music_brainz(Some(clients.music_brainz.clone())),
-                ),
+                clip: catalog_clip.clone(),
                 catalog: clients.deezer_metadata.clone(),
                 holds: stores.soulseek_holds.clone(),
                 rejected: stores.rejected_peers.clone(),
@@ -1382,6 +1435,7 @@ impl Acquisition {
                         }],
                         &requester,
                         "recheck",
+                        None,
                     );
                 })
             }));
@@ -1646,6 +1700,7 @@ impl Acquisition {
             external_search,
             family_pool_service: navidrome.family_pool_service.clone(),
             kept_rechecks,
+            catalog_clip,
         }
     }
 
@@ -1679,7 +1734,13 @@ impl Acquisition {
                 stores.soulseek_holds.clone(),
                 self.heart_acquisition_coordinator.clone(),
             )
-            .with_heard(stores.heard_samples.clone()),
+            .with_heard(stores.heard_samples.clone())
+            // With no AcoustID account, its start pass checks the holds that wait for one by the
+            // catalog's clip.
+            .with_keyless_start({
+                let verification = Arc::clone(verification);
+                Arc::new(move || !verification.has_api_key())
+            }),
         );
         workers.register("SoulseekHoldResumer", move |stopping| {
             resumer.clone().run(stopping)
@@ -1937,6 +1998,7 @@ struct Stores {
     tag_edit_journal: Arc<TagEditJournal>,
     edit_written: Arc<EditWritten>,
     library_write_gate: LibraryWriteGate,
+    library_folder_check: Arc<crate::services::admin::library_folder_check::LibraryFolderCheck>,
     upgrade_queue: Arc<UpgradeQueue>,
     quality_upgrade_store: Arc<QualityUpgradeStore>,
     notice_queue: Arc<NoticeQueue>,
@@ -2102,6 +2164,7 @@ impl Stores {
             tag_edit_journal: Arc::new(TagEditJournal::new(Some(config_dir.join("tag-edits.json")))),
             edit_written: EditWritten::load(Some(config_dir.join("edit-written-v2.json"))),
             library_write_gate: LibraryWriteGate::new(),
+            library_folder_check: Arc::default(),
             upgrade_queue: Arc::new(UpgradeQueue::with_path(Some(config_dir.join("upgrades.json")))),
             quality_upgrade_store: Arc::new(QualityUpgradeStore::with_path(Some(
                 config_dir.join("quality-upgrade.json"),
@@ -2895,6 +2958,7 @@ struct Radio {
     warmup: Arc<LastFmRadioWarmupService>,
     refresh_worker: Arc<LastFmRadioRefreshWorker>,
     generated_playlists: Arc<GeneratedPlaylistService>,
+    discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
     song_radio: Arc<SongRadioService>,
     outcomes: Arc<RadioOutcomeStore>,
@@ -2972,7 +3036,10 @@ impl Radio {
                 Arc::new(YouTubeMusicClient::new(settings)),
                 settings.clone(),
             )),
-            Arc::new(ListenBrainzRadioSource::new(listen_brainz, settings.clone())),
+            Arc::new(ListenBrainzRadioSource::new(
+                listen_brainz.clone(),
+                settings.clone(),
+            )),
             Arc::new(SoundsAlikeRadioSource::new(sonic_store.clone(), settings.clone())),
         ];
         let sources = Arc::new(RadioSourceSet::new(
@@ -3072,6 +3139,19 @@ impl Radio {
                 })
             }),
         ));
+        // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
+        let discover = Arc::new(DiscoverWeekly::new(
+            Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+            Arc::new(HealthStore::new(Some(
+                config_dir.join("radio-source-health.json"),
+            ))),
+            settings.clone(),
+            DeezerSource::new(Arc::clone(deezer)),
+            Arc::new(YouTubeMusicClient::new(settings)),
+            listen_brainz.clone(),
+            integrations.last_fm.clone(),
+            stores.external_id_registry.clone(),
+        ));
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),
@@ -3084,9 +3164,11 @@ impl Radio {
             })
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
-            .with_last_fm(integrations.last_fm.clone()),
+            .with_last_fm(integrations.last_fm.clone())
+            .with_discover(discover.clone()),
         );
         Radio {
+            discover,
             state,
             refresh_queue,
             sessions,
@@ -3115,6 +3197,8 @@ impl Radio {
         workers.register("LastFmRadioRefreshWorker", move |stopping| {
             refresh.clone().run(stopping)
         });
+        let discover = self.discover.clone();
+        workers.register("DiscoverWeekly", move |stopping| discover.clone().run(stopping));
         let sonic = self.sonic_worker.clone();
         workers.register("SonicAnalysisWorker", move |stopping| sonic.clone().run(stopping));
         // The tempo of the profiles saved before tempos were kept, read once a start, while
@@ -3359,6 +3443,10 @@ pub struct TestServices {
     /// Deezer's API and its `/infos`. None wires no stand-in: a mock Deezer answers as Deezer and
     /// no test asks Apple.
     pub apple_catalog_base_url: Option<String>,
+    /// The clock the crash report store reads (the system's when `None`), so a test moves time.
+    pub crash_clock: Option<Clock>,
+    /// The server's log file (a file beside the test's config folder when `None`).
+    pub log_file: Option<crate::logging::LogFile>,
 }
 
 /// MusicBrainz at a test's mock server, paced for a test that runs in seconds.
@@ -3463,6 +3551,18 @@ impl LibraryJobs {
                 Clock::system(),
             )
             .with_library_scope(navidrome.library_scope.clone())
+            // Without an AcoustID account the sweep checks each song's sound against the catalog's
+            // clip, the same clip the downloads' checks use.
+            .with_keyless(KeylessSweep::new(
+                Arc::new(CatalogSweepClip::new(
+                    acquisition.catalog_clip.clone(),
+                    stores.heard_samples.clone(),
+                )),
+                {
+                    let acoust_id = clients.acoust_id.clone();
+                    Arc::new(move || acoust_id.is_on())
+                },
+            ))
             // The admin's marks are read with Flakyfy's admin sign-in and each Family member's with
             // their own. Anyone else on the server, or a member whose marks cannot be read, keeps
             // the song a question.
@@ -3486,6 +3586,7 @@ impl LibraryJobs {
                 )),
             ))),
         );
+        recheck_when_acoust_id_turns_on(&clients.acoust_id, &library_review_sweep_worker);
         // Walks the library once, when a person starts it, and keeps to the shared library. A song
         // AcoustID confirms, by the tag check's answer or the review sweep's lookup, is passed over.
         let resolver = navidrome.navidrome_song_path_resolver.clone();
@@ -3763,6 +3864,51 @@ async fn watch_for_family(state: std::sync::Weak<AppInner>, token: CancellationT
 }
 
 impl AppState {
+    /// How this Flakyfy is deployed, as `host::run` read it at startup, or an `other` install on
+    /// port 8080 for a state nothing set facts on.
+    pub fn deploy_facts(&self) -> crate::services::admin::deploy_facts::DeployFacts {
+        self.deploy
+            .get()
+            .cloned()
+            .unwrap_or_else(crate::services::admin::deploy_facts::DeployFacts::unset)
+    }
+
+    /// The server's own log file (the one `host::run` opened, or a test's).
+    pub fn log_file(&self) -> crate::logging::LogFile {
+        self.log_file.read().clone()
+    }
+
+    /// Hands the state the log file `logging::init` opened.
+    pub fn set_log_file(&self, log: crate::logging::LogFile) {
+        *self.log_file.write() = log;
+    }
+
+    /// Frees a server group's panic slots when the store drops the group, and (in `build` only)
+    /// registers the worker that reads the last notes while the server stops. The worker holds
+    /// the state weakly, so the supervisor inside the state never keeps the state alive.
+    fn wire_crash_reports(&self, with_worker: bool) {
+        use crate::services::crash_reports::server_panic::{IngestMode, register_stop_worker};
+        let panics = Arc::clone(&self.server_panics);
+        self.crash_reports
+            .set_removed_hook(Arc::new(move |removed| panics.release_removed(removed)));
+        if with_worker {
+            let weak = Arc::downgrade(&self.inner);
+            register_stop_worker(&self.workers, move || {
+                let weak = weak.clone();
+                async move {
+                    if let Some(inner) = weak.upgrade() {
+                        let state = AppState { inner };
+                        let _ = crate::controllers::crash_reports::panics::ingest_pending(
+                            &state,
+                            IngestMode::Stop,
+                        )
+                        .await;
+                    }
+                }
+            });
+        }
+    }
+
     /// Wait for lossless on play as the response builder froze it at startup: the one value rows,
     /// the stream path, native answers, the versions sheet and the heart coordinator read.
     pub fn serve_lossless(&self) -> bool {
@@ -3774,7 +3920,6 @@ impl AppState {
         use crate::services::prefetch::held_files::{AppSources, HeldFiles, HeldFilesParts};
         self.held_files
             .get_or_init(|| {
-                let acoust_id = self.acoust_id.clone();
                 Arc::new(HeldFiles::new(HeldFilesParts {
                     sources: Arc::new(AppSources {
                         prefetch: self.prefetch.clone(),
@@ -3785,7 +3930,6 @@ impl AppState {
                         write_gate: self.family_write_gate.clone(),
                     }),
                     settings: self.settings.clone(),
-                    acoust_id_on: Arc::new(move || acoust_id.is_on()),
                     lossless: self.serve_lossless(),
                 }))
             })
@@ -3825,7 +3969,7 @@ impl AppState {
         // `rows=` names the rows' own version: a release that changes what rows say changes it,
         // so every list's `changed` moves once.
         format!(
-            "rows=152;prefetch={};acoustid={};lossless={};wait={}",
+            "rows=153;prefetch={};acoustid={};lossless={};wait={}",
             settings.prefetch.enabled,
             self.acoust_id.is_on(),
             self.serve_lossless(),
@@ -4127,6 +4271,11 @@ impl AppState {
             &acquisition,
             &clients.music_brainz,
         );
+        radio.discover.use_trash(Arc::new(LiveTrash::new(
+            navidrome.navidrome_playlist_api.clone(),
+            library_actions.executor.clone(),
+            settings.clone(),
+        )));
         radio.register_workers(&workers);
         let prefetch = prefetch_service(
             &settings,
@@ -4181,6 +4330,9 @@ impl AppState {
         library_jobs
             .fingerprint_sweep_verifier
             .set_preview(stores.you_tube_resolver.clone() as Arc<dyn PreviewSource>);
+        library_jobs
+            .library_youtube_check
+            .set_clip(tagging.download_verification.clone());
         library_jobs
             .fingerprint_sweep_verifier
             .set_takes(stores.external_id_registry.clone());
@@ -4351,6 +4503,9 @@ impl AppState {
             Some(clients.music_brainz.clone()),
         );
         imports.register_workers(&workers);
+        // Discover Weekly picks are fetched through the import trickle, into the library.
+        radio.discover.use_queue(imports.trickle.queue());
+        imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
             &navidrome,
@@ -4454,6 +4609,7 @@ impl AppState {
             admin_role_check: admin_sign_in.role_check,
             anonymous_status: Default::default(),
             mornye_row: Default::default(),
+            library_folder_check: stores.library_folder_check.clone(),
             rejected_peers: stores.rejected_peers,
             release_check: stores.release_check,
             http: navidrome.http,
@@ -4522,6 +4678,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
@@ -4587,6 +4744,15 @@ impl AppState {
             family_write_gate: navidrome.family_write_gate.clone(),
             family_request_service: family_requests.service,
             family_events: family_requests.events,
+            crash_reports: Arc::new(crate::services::crash_reports::store::CrashStore::open(
+                config_dir.join("crash-reports"),
+                Clock::system(),
+            )),
+            server_panics: Arc::new(crate::services::crash_reports::server_panic::ServerPanics::new(
+                crate::services::crash_reports::server_panic::global_table(),
+            )),
+            log_file: parking_lot::RwLock::new(crate::logging::LogFile::off()),
+            deploy: Arc::new(std::sync::OnceLock::new()),
             family_started: AtomicBool::new(false),
             library_index_started: AtomicBool::new(false),
         };
@@ -4599,6 +4765,7 @@ impl AppState {
         state.wire_bpm();
         state.start_family();
         state.watch_family_switch();
+        state.wire_crash_reports(true);
         state
     }
 
@@ -4846,6 +5013,9 @@ impl AppState {
             .fingerprint_sweep_verifier
             .set_preview(stores.you_tube_resolver.clone() as Arc<dyn PreviewSource>);
         library_jobs
+            .library_youtube_check
+            .set_clip(tagging.download_verification.clone());
+        library_jobs
             .fingerprint_sweep_verifier
             .set_takes(stores.external_id_registry.clone());
         let library_snapshot = overrides.library_snapshot.clone().unwrap_or_else(|| {
@@ -5023,6 +5193,7 @@ impl AppState {
             admin_role_check: admin_sign_in.role_check,
             anonymous_status: Default::default(),
             mornye_row: Default::default(),
+            library_folder_check: stores.library_folder_check.clone(),
             rejected_peers: stores.rejected_peers,
             release_check: stores.release_check,
             http: navidrome.http,
@@ -5091,6 +5262,7 @@ impl AppState {
             last_fm_radio_streams: radio.streams,
             last_fm_radio_warmup: radio.warmup,
             last_fm_radio_refresh_worker: radio.refresh_worker,
+            discover: radio.discover.clone(),
             radio_sources: radio.sources,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
@@ -5156,6 +5328,20 @@ impl AppState {
             family_write_gate: navidrome.family_write_gate.clone(),
             family_request_service: family_requests.service,
             family_events: family_requests.events,
+            crash_reports: Arc::new(crate::services::crash_reports::store::CrashStore::open(
+                config_dir.join("crash-reports"),
+                overrides.crash_clock.clone().unwrap_or_else(Clock::system),
+            )),
+            server_panics: Arc::new(crate::services::crash_reports::server_panic::ServerPanics::new(
+                Arc::new(crate::services::crash_reports::server_panic::SlotTable::new()),
+            )),
+            log_file: parking_lot::RwLock::new(
+                overrides
+                    .log_file
+                    .clone()
+                    .unwrap_or_else(|| crate::logging::LogFile::at(config_dir.join("server.log"))),
+            ),
+            deploy: Arc::new(std::sync::OnceLock::new()),
             family_started: AtomicBool::new(false),
             library_index_started: AtomicBool::new(false),
         };
@@ -5166,6 +5352,7 @@ impl AppState {
         state.wire_family();
         state.wire_answers();
         state.wire_bpm();
+        state.wire_crash_reports(false);
         state
     }
 }
@@ -5384,13 +5571,27 @@ mod tests {
     }
 
     /// A held file no hold names (a hold that ended before its files went) is gone once the state
-    /// is built, before any worker runs.
+    /// is built, before any worker runs, when a live hold carries the folder's marker token; the
+    /// live hold's file stays.
     #[tokio::test]
     async fn held_files_no_hold_names_go_while_the_state_is_built() {
         let config = tempfile::tempdir().expect("a temp dir");
         let folder = crate::services::common::soulseek_hold_store::held_root(&config.path().join("music"))
             .join("Track_soulseek_x");
         std::fs::create_dir_all(&folder).expect("made");
+        let live = folder.join("live.flac");
+        std::fs::write(&live, b"x").expect("written");
+        let holds = SoulseekHoldStore::new(Some(config.path().join("soulseek-holds.json")));
+        holds.hold(crate::services::common::HeldAcquisition {
+            kind: crate::services::common::HeldKind::Track,
+            provider: "soulseek".into(),
+            external_id: "x".into(),
+            held_files: vec![live.to_string_lossy().into_owned()],
+            ..Default::default()
+        });
+        holds.stamps_done().await;
+        holds.stamp_now();
+        drop(holds);
         let stray = folder.join("stray.flac");
         std::fs::write(&stray, b"x").expect("written");
         let _state = AppState::for_tests_with(
@@ -5401,6 +5602,7 @@ mod tests {
             },
         );
         assert!(!stray.exists());
+        assert!(live.is_file(), "the live hold names it");
     }
 
     /// The sinks in send order, ntfy then Discord, and nothing from the notification, Last.fm or
@@ -5574,7 +5776,7 @@ mod tests {
         let state = AppState::for_tests(AppSettings::default());
         let own = chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).expect("the epoch");
         let songs = ["nd-1".to_string()];
-        // The first serve of this state's rule fingerprint (`rows=152;..`) stamps the rule; a list
+        // The first serve of this state's rule fingerprint (`rows=153;..`) stamps the rule; a list
         // with nothing else to move it serves exactly that.
         let rule_at = state.list_changed_at("alex", "l-0", own, &[]);
         assert_eq!(state.list_changed_at("alex", "l-1", own, &songs), rule_at);
@@ -5639,7 +5841,7 @@ mod tests {
         ));
         let off = state
             .library_action_executor
-            .apply(crate::services::library::LibraryActionRequest::new(
+            .apply_app(crate::services::library::LibraryActionRequest::app(
                 flakyfy_core::settings::LibraryAction::Delete,
                 "nd-1",
                 "alice",
@@ -5740,6 +5942,16 @@ mod tests {
         use crate::services::library::IReviewSweepVerifier;
         assert!(!state.fingerprint_sweep_verifier.is_ready());
         assert_eq!(state.upgrade_worker.running(), 0);
+    }
+
+    /// A download Flakyfy kept on its sound alone is told to the review sweep, which re-checks Flakyfy's
+    /// downloads once an account is connected.
+    #[tokio::test]
+    async fn a_download_kept_on_its_sound_alone_reaches_the_review_sweep() {
+        let state = AppState::for_tests(AppSettings::default());
+        assert!(!state.library_review_sweep_worker.keyless_landed());
+        state.download_verification.note_keyless_landed();
+        assert!(state.library_review_sweep_worker.keyless_landed());
     }
 
     /// With Family off nothing of it runs: no worker, no key file, no family file written.

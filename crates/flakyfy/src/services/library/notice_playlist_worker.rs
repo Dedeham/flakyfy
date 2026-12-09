@@ -16,8 +16,9 @@ use tracing::{debug, error, info, warn};
 
 use super::duplicate_fixer::duplicates_comment;
 use super::library_action_playlist_worker::PlaylistRow;
+use super::library_action_policy::{LibraryActionPolicy, RunCaller};
 use super::notice_queue::{NamedEnum, NoticeEntry, NoticeOrigin, NoticeQueue, NoticeState};
-use super::{LibraryReviewSweepWorker, NavidromePlaylistApi, NavidromeSongPathResolver};
+use super::{NavidromePlaylistApi, NavidromeSongPathResolver};
 use crate::services::fingerprint::acoust_id_client::SubmitEnd;
 use crate::services::fingerprint::{AcoustIdClient, MusicBrainzClient};
 use crate::services::subsonic::NavidromeIdentityService;
@@ -43,7 +44,11 @@ impl NoticeReconcile {
         if !settings.review_enabled || playlists.is_empty() {
             return;
         }
-        let Some(keeper) = LibraryReviewSweepWorker::keeper(settings) else {
+        let policy = LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, settings);
+        let Some(roster) = policy.roster() else {
+            return;
+        };
+        let Some(keeper) = roster.keeper(None) else {
             return;
         };
         let title = settings.notice_title(NoticeKind::Review);
@@ -59,9 +64,7 @@ impl NoticeReconcile {
             return;
         }
         queue.note_keeper_without_playlist(false);
-        let moved = queue.hand_over(&keeper, |user| {
-            settings.is_allowed(Some(user)) && has_review(user)
-        });
+        let moved = queue.hand_over(&keeper, |user| roster.lists(Some(user)) && has_review(user));
         if moved > 0 {
             info!("{moved} question(s) nobody could see went to {keeper}");
         }
@@ -252,9 +255,10 @@ impl NoticePlaylistWorker {
             let settings = self.settings.current().library_actions.clone();
             // Per-sweep catch is mandatory: one failed sweep must never stop the worker, so a
             // sweep that panics is caught here.
-            if settings.enabled && settings.notices_enabled() && self.identity.has_admin_identity() {
+            let policy = LibraryActionPolicy::for_run(&RunCaller::Unattended { as_user: None }, &settings);
+            if policy.on() && settings.notices_enabled() && self.identity.has_admin_identity() {
                 let sweep = tokio::select! {
-                    sweep = std::panic::AssertUnwindSafe(self.sweep(&settings)).catch_unwind() => sweep,
+                    sweep = std::panic::AssertUnwindSafe(self.sweep(&settings, &policy)).catch_unwind() => sweep,
                     _ = stopping.cancelled() => break,
                 };
                 match sweep {
@@ -272,24 +276,25 @@ impl NoticePlaylistWorker {
         Ok(())
     }
 
-    async fn sweep(&self, settings: &LibraryActionSettings) -> anyhow::Result<()> {
+    async fn sweep(
+        &self,
+        settings: &LibraryActionSettings,
+        policy: &LibraryActionPolicy,
+    ) -> anyhow::Result<()> {
         self.resolve_ids().await;
 
         let playlists = self.api.list_playlists().await;
         NoticeReconcile::hand_over(&self.queue, settings, &playlists);
-        for user in settings
-            .allowed_users
-            .iter()
-            .filter(|user| !dotnet::is_blank(user))
-        {
+        let people = policy.roster().map(|roster| roster.people()).unwrap_or_default();
+        for user in &people {
             for kind in settings.enabled_notice_kinds() {
-                if let Err(e) = self.reconcile(user.trim(), kind, settings, &playlists).await {
+                if let Err(e) = self.reconcile(user, kind, settings, &playlists, policy).await {
                     warn!("Could not update {} for {user}: {e}", kind.name());
                 }
             }
         }
 
-        self.submit_kept(settings).await?;
+        self.submit_kept(policy).await?;
         self.queue.flush();
         Ok(())
     }
@@ -320,6 +325,7 @@ impl NoticePlaylistWorker {
         kind: NoticeKind,
         settings: &LibraryActionSettings,
         playlists: &[PlaylistRow],
+        policy: &LibraryActionPolicy,
     ) -> Result<(), String> {
         let title = settings.notice_title(kind);
         // Created with the person's own credentials the next time they list their playlists.
@@ -329,7 +335,8 @@ impl NoticePlaylistWorker {
             return Ok(());
         };
         if kind == NoticeKind::Duplicates {
-            self.describe(&playlist.id, &duplicates_comment(settings)).await;
+            self.describe(&playlist.id, &duplicates_comment(settings, policy))
+                .await;
         }
 
         let tracks = self.api.list_tracks(&playlist.id).await;
@@ -383,9 +390,9 @@ impl NoticePlaylistWorker {
     /// run, never for a track AcoustID confidently called something else, only for the standard
     /// 120-second fingerprint AcoustID's own tools make, and only with one unambiguous recording.
     /// `Err` when MusicBrainz timed out or answered nonsense.
-    async fn submit_kept(&self, settings: &LibraryActionSettings) -> anyhow::Result<()> {
+    async fn submit_kept(&self, policy: &LibraryActionPolicy) -> anyhow::Result<()> {
         let soulseek = self.settings.current().soulseek.clone();
-        if !Self::may_submit(settings, &soulseek, self.acoust_id.submit_keys().is_some()) {
+        if !Self::may_submit(policy, &soulseek, self.acoust_id.submit_keys().is_some()) {
             return Ok(());
         }
 
@@ -455,8 +462,8 @@ impl NoticePlaylistWorker {
 
     /// Consent, keys to submit with (`has_keys`: an application key and a user key that goes with
     /// it, never with AcoustID `off`), and never in a dry run.
-    pub fn may_submit(settings: &LibraryActionSettings, soulseek: &SoulseekSettings, has_keys: bool) -> bool {
-        soulseek.submit_confirmed_fingerprints && !settings.dry_run && has_keys
+    pub fn may_submit(policy: &LibraryActionPolicy, soulseek: &SoulseekSettings, has_keys: bool) -> bool {
+        soulseek.submit_confirmed_fingerprints && !policy.rehearse() && has_keys
     }
 
     /// Only what AcoustID could not place: a track it confidently named as something else was

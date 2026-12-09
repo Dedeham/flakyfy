@@ -60,6 +60,8 @@
   --track-sec: -0.025em;
   --track-body: -0.01em;
   --sidebar-w: 248px;
+  /* The widest the page's column grows on a desktop screen; prose keeps its own ch limits. */
+  --content-max: 1440px;
   --subnav-h: 52px;
   --topbar-h: 56px;
 
@@ -311,13 +313,14 @@ h1[tabindex="-1"]:focus-visible { outline-offset: 4px; border-radius: var(--r-ro
 /* --- Content: one column no wider than reads well -------------- */
 .content {
   --content-pad: 32px;
-  --pad-inline: max(var(--content-pad), calc((100% - 1080px) / 2));
+  --pad-inline: max(var(--content-pad), calc((100% - var(--content-max)) / 2));
   padding: 0 0 calc(var(--dock-h, 0px) + 40px);
   width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .pane-group > section[data-pane] { padding: 32px var(--pad-inline) 0; }
+@media (min-width: 1400px) { .content { --content-pad: 48px; } }
 
 /* --- Tab strip: the sibling pages of the group on show ---------- */
 .pane-group { display: contents; }
@@ -400,7 +403,7 @@ h1[tabindex="-1"]:focus-visible { outline-offset: 4px; border-radius: var(--r-ro
   flex-direction: column;
   align-items: flex-start;
   gap: var(--s-m);
-  padding: 0 max(var(--content-pad, 32px), calc((100vw - var(--sidebar-w) - 1080px) / 2)) var(--s-xl);
+  padding: 0 max(var(--content-pad, 32px), calc((100vw - var(--sidebar-w) - var(--content-max)) / 2)) var(--s-xl);
   pointer-events: none;
 }
 .banner-dock > .notice { width: min(640px, 100%); margin: 0; background: var(--surface-2); border: 1px solid var(--hairline-strong); pointer-events: auto; }
@@ -963,6 +966,10 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 #lossy-list .skel-row { flex: 1 1 0; height: auto; }
 .setup-skel .skel-row { height: 68px; }
 @media (max-width: 760px) { .setup-skel .skel-row { height: 88px; } }
+/* The loaded list has a heading before its optional rows; the skeleton leaves the same gap. */
+@media (min-width: 1000px) { .setup-skel .skel-row:nth-child(5) { margin-top: 59px; } }
+/* Better quality: the queue and source lines arrive with the read; their room is kept. */
+.lossy-lines { min-height: 76px; }
 
 /* Restart-required chip */
 .restart-badge {
@@ -1048,6 +1055,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   align-items: center;
   gap: 10px;
   margin: var(--s-l) 0;
+  min-height: 40px; /* the address arrives after the first paint; its row keeps this height */
 }
 .callout-address code {
   min-width: 0;
@@ -2528,6 +2536,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   }
   .sidebar.nav-open .sidebar-footer .btn-block { width: auto; }
   .sidebar.nav-open:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 320px; }
+  .sidebar.nav-open:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 320px; }
   .sidebar.nav-open ~ .content .banner-dock { display: none; }
   .nav-group-item { height: 48px; }
   .content { --content-pad: 16px; }
@@ -2581,8 +2590,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   .nav-group-item .icon { width: 20px; height: 20px; }
   .group-flag { position: absolute; top: 6px; right: 8px; margin: 0; }
   .sidebar-footer { padding: var(--s-m); }
-  .sidebar .update-card { left: var(--s-m); right: var(--s-m); margin: 0 0 var(--s-m); padding: 0; background: none; }
-  .sidebar:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 60px; }
+  .sidebar .update-card { margin: 0 0 var(--s-m); padding: 0; background: none; }
   .sidebar .update-card-head, .sidebar .update-card-text, .sidebar .update-card-actions .link-btn { display: none; }
   .sidebar .update-card-actions { justify-content: center; }
   #update-banner-go { width: var(--hit); height: var(--hit); padding: 0; font-size: 0; border-radius: 50%; }
@@ -2643,10 +2651,10 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 
 /* -- Updates: the banner, the About card, and the release notes -- */
 .notice-update::before { background: var(--info); }
-/* Out of flow above the footer: its late arrival moves nothing. */
-.sidebar-footer { position: relative; }
-.update-card { position: absolute; left: var(--s-l); right: var(--s-l); bottom: 100%; margin: 0 0 var(--s-l); padding: 15px; border-radius: var(--r-card-in); background: var(--surface-2); }
-.sidebar:has(.update-card:not([hidden])) .sidebar-nav { padding-bottom: 150px; }
+/* In the footer's own flow: the menu above it scrolls and shrinks, so the card never covers it. */
+.sidebar-footer { flex: none; }
+.sidebar-nav { min-height: 0; }
+.update-card { margin: 0 0 var(--s-l); padding: 15px; border-radius: var(--r-card-in); background: var(--surface-2); }
 .update-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-m); font-size: var(--t-table); }
 .update-card-x { width: 28px; height: 28px; min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--mute); }
 .update-card-x:hover { background: var(--surface-3); color: var(--ink); }
@@ -2780,9 +2788,16 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   letter-spacing: -0.02em;
   color: var(--ink);
   overflow-wrap: anywhere;
+  /* Two lines held from first paint, so a long title never pushes the page down. */
+  min-height: 2.3em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
-.now-sub { font-size: var(--t-body); color: var(--text-secondary); overflow-wrap: anywhere; }
-.now-chips { min-width: 0; display: flex; flex-wrap: wrap; gap: var(--s-m); padding-top: var(--s-xs); }
+.now-sub { font-size: var(--t-body); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.5em; }
+/* Chips and covers keep their row from first paint, so the card is as tall before its song as after. */
+.now-chips { min-width: 0; min-height: calc(var(--t-label) * 1.5 + 10px + var(--s-xs)); display: flex; flex-wrap: wrap; gap: var(--s-m); padding-top: var(--s-xs); }
 .now-chip {
   padding: 5px 12px;
   border-radius: var(--r-pill);
@@ -2792,8 +2807,8 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   font-variant-numeric: tabular-nums;
 }
 .now-chip.format { color: var(--accent); font-weight: 500; }
-.now-recent { flex: 0 1 auto; display: flex; flex-direction: column; gap: var(--s-l); min-width: 0; }
-.now-covers { display: flex; flex-wrap: wrap; gap: var(--s-l); }
+.now-recent { visibility: hidden; flex: 0 1 auto; display: flex; flex-direction: column; gap: var(--s-l); min-width: 0; }
+.now-covers { display: flex; flex-wrap: wrap; gap: var(--s-l); min-height: 56px; }
 .now-cover {
   width: 56px;
   height: 56px;
@@ -2805,6 +2820,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 }
 .now-cover img { width: 100%; height: 100%; object-fit: cover; }
 .now-cover:focus-visible { outline-offset: 4px; }
+.now-card.has-song .now-recent { visibility: visible; }
 .now-all { align-self: flex-start; font-weight: 500; text-decoration: none; }
 @media (max-width: 760px) {
   .now-card { padding: var(--s-xl); min-height: calc(120px + 2 * var(--s-xl)); }
@@ -3183,3 +3199,14 @@ section:is([data-pane="imports"], [data-pane="health"], [data-pane="lossy"], [da
 /* Listening draws its charts from --accent-rgb, which listening.js sets from the playing cover on
    <html>. The dashboard has one accent (blue, for links and focus), so the charts stay white here. */
 section[data-pane="listening"] { --accent-rgb: 255 255 255; }
+
+/* Why songs are in Review: filled only when asked for, and it holds its height from the first paint of
+   the loading line, so the table arriving moves nothing below it. */
+#review-why { padding: 0 var(--s-xl); }
+#review-why:empty { display: none; }
+#review-why:not(:empty) { min-height: 260px; padding-bottom: var(--s-xl); }
+.review-why-chips { display: flex; flex-wrap: wrap; gap: var(--s-sm, 6px); margin-bottom: var(--s-md, 12px); }
+.review-why-chips .chip { cursor: pointer; }
+.review-why-chips .chip[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+#review-why .config-table { max-height: 380px; overflow-y: auto; }
+.review-why-row { grid-template-columns: 2fr 1.2fr 1fr 1fr 1.4fr 1.2fr; }

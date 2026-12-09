@@ -1,0 +1,16 @@
+/* The Radio page's Discover Weekly and source health. Every late block reserves its height,
+   so nothing moves when the answers arrive. */
+.src-row { align-items: center; }
+.src-row .set-info { min-height: 4.5rem; }
+.src-err, .src-samples { min-height: 1.25em; overflow-wrap: anywhere; }
+.src-pill {
+  display: inline-block; min-width: 6.5rem; text-align: center; padding: 0.15rem 0.6rem;
+  border-radius: var(--r-pill); background: var(--surface-2); font-size: 0.85em;
+}
+.src-pill[data-state="ok"] { color: var(--ok, #6fcf97); }
+.src-pill[data-state="degraded"], .src-pill[data-state="rested"] { color: var(--warn, #f2c94c); }
+.dw-accounts-wrap { min-height: 9rem; overflow-x: auto; }
+.dw-accounts-wrap table { width: 100%; }
+.dw-picker { display: flex; gap: var(--s-m, 0.75rem); flex-wrap: wrap; align-items: center; }
+.dw-picker select { min-width: 12rem; }
+.dw-preview { height: 14rem; overflow-y: auto; margin: 0; padding-left: 1.5rem; }

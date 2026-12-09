@@ -2505,6 +2505,7 @@ impl BaseDownloadService {
                             .as_deref()
                             .map(|v| format!("Check: {:?}", v.verdict))
                     }),
+                    version: flakyfy_core::VERSION.to_string(),
                     at: round_trip(&Utc::now()),
                     account: options
                         .requested_by

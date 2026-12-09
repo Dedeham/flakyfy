@@ -7,3 +7,13 @@
 .acc-picker { display: flex; gap: var(--s-m, 0.75rem); flex-wrap: wrap; align-items: center; }
 .acc-picker select { min-width: 12rem; }
 #acc-summary { min-height: 1.25em; }
+/* The extra blocks have a fixed height and scroll inside, so a long answer moves nothing. */
+.acc-intro { margin: 0 0 var(--s-m, 0.75rem); }
+.acc-scroll { height: 13rem; overflow: auto; min-width: 0; max-width: 100%; }
+.acc-scroll.tall { height: 17rem; }
+.acc-scroll table { width: 100%; }
+.acc-scroll th[scope="row"] { text-align: left; font-weight: 600; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-scroll td { font-variant-numeric: tabular-nums; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-scroll td.acc-bar { min-width: 6rem; padding: 0; background: linear-gradient(to right, var(--accent, #c0504d) var(--pct, 0%), transparent var(--pct, 0%)); background-size: 100% 0.5rem; background-repeat: no-repeat; background-position: left center; }
+#acc-unrated { min-height: 2.5em; }
+.set-card, .set-row { min-width: 0; }

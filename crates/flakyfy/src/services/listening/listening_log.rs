@@ -406,7 +406,7 @@ impl ListeningLog {
                 details: p.details.clone(),
             })
             .collect();
-        now.sort_by(|a, b| b.started.cmp(&a.started));
+        now.sort_by_key(|c| std::cmp::Reverse(c.started));
         now
     }
 

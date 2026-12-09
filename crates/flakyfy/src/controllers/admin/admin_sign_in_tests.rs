@@ -1767,13 +1767,13 @@ async fn listening_now_is_the_admins_alone() {
         get(&factory.app, "/api/admin/listening/now").await.status,
         StatusCode::UNAUTHORIZED
     );
-    // A listener's own app is not the admin: nobody else's play is theirs to see.
+    // A listener's own app is not let in: the gate lists the app routes, and this is not one.
     let own = get(
         &factory.app,
         "/api/admin/listening/now?u=listener&p=pw&v=1.16.1&c=test",
     )
     .await;
-    assert_eq!(own.status, StatusCode::FORBIDDEN);
+    assert_eq!(own.status, StatusCode::UNAUTHORIZED);
     let cookie = cookie_of(&factory.sign_in("admin", "pw").await);
     let all = get_cookie(&factory.app, "/api/admin/listening/now", &cookie).await;
     assert_eq!(all.status, StatusCode::OK, "{}", all.text());

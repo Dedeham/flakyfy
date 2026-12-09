@@ -888,6 +888,7 @@ impl SoulseekDownloadService {
                         verdict.apply_tags_to(&mut download.song);
                         download.song.verification = Some(Box::new(verdict));
                         download.fetched_video = Some(video_id.clone());
+                        download.fetched_from = Some("YouTube".to_string());
                         return Ok(path);
                     }
                     FileJudged::Hold(held) => return Err(held.into()),
@@ -2520,6 +2521,7 @@ impl SoulseekDownloadService {
                         )),
                         verdict.heard(),
                     );
+                    download.fetched_from = Some("Soulseek".to_string());
                     return Ok(accept(&mut download.song, local_path, hit, verdict, None));
                 }
 
@@ -2642,6 +2644,7 @@ impl SoulseekDownloadService {
                     )),
                 );
                 let estimate = kept.spectrum.estimate.clone();
+                download.fetched_from = Some("Soulseek".to_string());
                 return Ok(accept(
                     &mut download.song,
                     kept.path,

@@ -203,7 +203,12 @@ mod tests {
         store.note_fetched("a", "one|1", "1");
         store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
         store.note_fetched("a", "two|2", "2");
-        store.record_build("b", 2, vec![pick("two|2", "deezer"), pick("x|x", "deezer")], Utc::now());
+        store.record_build(
+            "b",
+            2,
+            vec![pick("two|2", "deezer"), pick("x|x", "deezer")],
+            Utc::now(),
+        );
         store.note_fetched("b", "x|x", "3");
         let ids = store.fetched_ids();
         assert!(ids.contains("1") && ids.contains("2") && ids.contains("3") && ids.len() == 3);

@@ -1147,3 +1147,15 @@ fn the_pin_hook_hears_each_new_pin_outside_the_registrys_locks() {
     assert!(registry.remember_hit(&two, "v2", &StreamFacts::default()));
     assert_eq!(*told.lock(), [one, two]);
 }
+
+#[test]
+fn forgetting_a_songs_refused_videos_leaves_other_songs_alone() {
+    let registry = ExternalIdRegistry::new(None::<&str>);
+    registry.refuse_song_video("KILLY", "Killamonjaro", "summer-cem");
+    registry.refuse_song_video("Other", "Song", "other-video");
+
+    assert!(registry.forget_refused_videos("KILLY", "Killamonjaro"));
+    assert!(!registry.forget_refused_videos("KILLY", "Killamonjaro"));
+    assert!(registry.refusals_for(&song("KILLY", "Killamonjaro")).is_empty());
+    assert_eq!(registry.refusals_for(&song("Other", "Song")), ["other-video"]);
+}

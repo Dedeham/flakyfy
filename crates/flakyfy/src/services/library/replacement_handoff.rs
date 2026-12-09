@@ -16,6 +16,9 @@ pub type OnRevealed = Arc<dyn Fn(&str) + Send + Sync>;
 /// Navidrome rather than arriving as a new song.
 pub struct ReplacementHandoff {
     pub original_path: String,
+    /// Whether the new file's cover is weighed against the original's. False for a Wrong song or
+    /// Wrong version, where the original's picture may be the wrong one.
+    pub keep_old_cover: bool,
     pub identity: KeptIdentity,
 
     /// Called once the replacement is tagged and still out of the scanner's sight.
@@ -51,6 +54,7 @@ impl ReplacementHandoff {
     ) -> Self {
         ReplacementHandoff {
             original_path: original_path.into(),
+            keep_old_cover: true,
             identity,
             before_reveal,
             revealed_path: Mutex::new(None),

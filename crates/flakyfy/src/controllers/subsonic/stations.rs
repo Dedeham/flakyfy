@@ -100,7 +100,7 @@ async fn station_songs(state: &AppState, req: Request, aborted: &RequestAborted)
             .get_user(&username)
             .stations
             .into_iter()
-            .find(|station| station.id == id && replaced_by_discover_weekly(state, station))
+            .find(|station| station.id == id && replaced_by_discover_weekly(state, &username, station))
         {
             return builder
                 .create_station_songs_response(format, &old, &[])

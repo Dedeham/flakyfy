@@ -111,9 +111,9 @@ mod by_name {
         s.serialize_str(value.name())
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>, T: NamedEnum + Default>(d: D) -> Result<T, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: NamedEnum>(d: D) -> Result<T, D::Error> {
         struct V<T>(std::marker::PhantomData<T>);
-        impl<T: NamedEnum + Default> Visitor<'_> for V<T> {
+        impl<T: NamedEnum> Visitor<'_> for V<T> {
             type Value = T;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str("an enum name or number")
@@ -128,15 +128,14 @@ mod by_name {
                 }
                 match trimmed.parse::<i64>() {
                     Ok(number) => self.visit_i64(number),
-                    // A name a newer release wrote: the default, so a downgrade keeps every question.
-                    Err(_) => Ok(T::default()),
+                    Err(_) => Err(E::custom(format!("The JSON value '{text}' is not a member"))),
                 }
             }
             fn visit_i64<E: Error>(self, number: i64) -> Result<T, E> {
-                Ok(usize::try_from(number)
+                usize::try_from(number)
                     .ok()
                     .and_then(|i| T::ALL.get(i).copied())
-                    .unwrap_or_default())
+                    .ok_or_else(|| E::custom(format!("no member is numbered {number}")))
             }
             fn visit_u64<E: Error>(self, number: u64) -> Result<T, E> {
                 self.visit_i64(i64::try_from(number).unwrap_or(i64::MAX))
@@ -1391,14 +1390,30 @@ impl NoticeQueue {
                 return Ok(());
             }
             let text = state_file::read_all_text(path)?;
-            let Some(loaded) = serde_json::from_str::<Option<Vec<NoticeEntry>>>(&text)? else {
+            let Some(loaded) = serde_json::from_str::<Option<Vec<serde_json::Value>>>(&text)? else {
                 return Ok(());
             };
             let mut entries = self.entries.lock();
-            for entry in loaded {
-                if !entry.key.is_empty() {
-                    entries.set(entry.key.clone(), entry);
+            let mut skipped = 0;
+            for value in loaded {
+                // One entry a newer release wrote (an unknown name) is skipped, not the whole file.
+                match serde_json::from_value::<NoticeEntry>(value) {
+                    Ok(entry) if !entry.key.is_empty() => {
+                        entries.set(entry.key.clone(), entry);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        warn!("a notice queue entry could not be read ({e}); skipped");
+                        skipped += 1;
+                    }
                 }
+            }
+            if skipped > 0 {
+                // The file is rewritten without them, so a copy keeps what was skipped.
+                let ticks = flakyfy_core::library::generated_playlist_service::dotnet_ticks(Utc::now());
+                let mut copy = path.as_os_str().to_owned();
+                copy.push(format!(".skipped-{ticks}"));
+                let _ = std::fs::copy(path, PathBuf::from(copy));
             }
             Self::trim(&mut entries);
             Ok(())

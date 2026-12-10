@@ -95,10 +95,12 @@
 @container (min-width: 641px) { #ignored-ratings-list .genre-change-row { grid-template-columns: 0.9fr 1.4fr 0.9fr 2.6fr; } }
 @container (max-width: 640px) { #library-action-list:not(:empty) { display: block; } }
 @container (max-width: 640px) { #library-action-list > .library-action-row { grid-template-columns: minmax(0, 1fr) 132px; row-gap: var(--s-m); } }
-@container (max-width: 640px) { #library-action-list > .library-action-row > .source-copy { grid-column: 1; grid-row: 1; } }
-@container (max-width: 640px) { #library-action-list > .library-action-row > .source-kind-switch { grid-column: 2; grid-row: 1; justify-self: end; align-self: start; } }
-@container (max-width: 640px) { #library-action-list > .library-action-row > input { grid-column: 1; grid-row: 2; } }
-@container (max-width: 640px) { #library-action-list > .library-action-row > select { grid-column: 2; grid-row: 2; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row > .source-copy { display: contents; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row .source-title { grid-column: 1; grid-row: 1; align-self: center; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row .source-detail { grid-column: 1 / -1; grid-row: 2; margin-top: -6px; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row > .source-kind-switch { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row > input { grid-column: 1; grid-row: 3; } }
+@container (max-width: 640px) { #library-action-list > .library-action-row > select { grid-column: 2; grid-row: 3; } }
 @container (max-width: 640px) { .lib-actions-head { display: none; } }
 .dl-tagging > summary, .dl-log > summary { display: inline-flex; align-items: center; gap: var(--s-m); font-size: var(--t-label); color: var(--text-muted); cursor: pointer; padding: 4px 0; list-style: none; }
 .dl-tagging > summary::-webkit-details-marker, .dl-log > summary::-webkit-details-marker { display: none; }

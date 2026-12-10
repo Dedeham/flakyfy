@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 
+use crate::common::song_identity::SongIdentity;
+
 /// One song a source suggests, with its score (source weight times how close its seed is).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -29,6 +31,19 @@ pub fn song_key(artist: &str, title: &str) -> String {
             .to_lowercase()
     };
     format!("{}|{}", clean(artist), clean(title))
+}
+
+/// [`song_key`] of the whole credit, then of each artist in it: "Dardan & Azet - Vermisse" and
+/// "Dardan - Vermisse" share `dardan|vermisse`, so the same song under a shorter credit is known.
+pub fn song_keys(artist: &str, title: &str) -> Vec<String> {
+    let mut keys = vec![song_key(artist, title)];
+    for name in SongIdentity::parse_artists(artist).names {
+        let key = song_key(&name, title);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
 }
 
 /// A live, remix, karaoke, slowed, sped up or cover title is not a Discover Weekly song.
@@ -76,17 +91,19 @@ pub fn pick(
     let mut per: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::new();
     for c in candidates {
-        let key = song_key(&c.artist, &c.title);
+        let keys = song_keys(&c.artist, &c.title);
+        let hit = |set: &HashSet<String>| keys.iter().any(|key| set.contains(key));
         let artist = c.artist.trim().to_lowercase();
         if out.len() >= size
             || is_noise(&c.title)
-            || exclude.known.contains(&key)
-            || exclude.history.contains(&key)
+            || hit(&exclude.known)
+            || hit(&exclude.history)
             || exclude.banned_artists.contains(&artist)
-            || !seen.insert(key)
+            || hit(&seen)
         {
             continue;
         }
+        seen.extend(keys);
         let n = per.entry(artist).or_insert(0);
         if *n >= per_artist {
             continue;
@@ -210,6 +227,27 @@ mod tests {
         let got = pick(list, &ex, 1, 5);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].title, "3");
+    }
+
+    #[test]
+    fn a_song_known_under_a_longer_or_shorter_credit_is_left_out() {
+        let mut ex = Exclude::default();
+        ex.known.extend(song_keys("Dardan & Azet", "Vermisse"));
+        ex.known.extend(song_keys("Bonez MC", "Capri Sun"));
+        let list = vec![
+            c("Dardan", "Vermisse", 3.0),
+            c("Bonez MC feat. RAF Camora", "Capri Sun", 2.0),
+            c("Dardan", "Niemals", 1.0),
+        ];
+        let got = pick(list, &ex, 10, 5);
+        let names: Vec<_> = got.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(names, ["Niemals"]);
+    }
+
+    #[test]
+    fn one_song_under_two_credits_is_picked_once() {
+        let list = vec![c("Dardan & Azet", "Vermisse", 2.0), c("Dardan", "Vermisse", 1.0)];
+        assert_eq!(pick(list, &Exclude::default(), 10, 5).len(), 1);
     }
 
     #[test]

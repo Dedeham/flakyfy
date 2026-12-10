@@ -674,6 +674,9 @@ mod tests {
     #[test]
     fn known_songs_are_the_librarys_artist_and_title() {
         let song = Node::parse(r#"{"artist":"A","title":"T (Live)"}"#).unwrap();
-        assert!(known_keys(&[song]).contains(&song_key("A", "T")));
+        let known = known_keys(&[song]);
+        assert!(known.contains(&song_keys("A", "T (Live)")[0]));
+        // A live recording in the library leaves the studio one unknown.
+        assert!(!known.contains(&song_keys("A", "T")[0]));
     }
 }

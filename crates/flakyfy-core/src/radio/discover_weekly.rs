@@ -33,12 +33,22 @@ pub fn song_key(artist: &str, title: &str) -> String {
     format!("{}|{}", clean(artist), clean(title))
 }
 
-/// [`song_key`] of the whole credit, then of each artist in it: "Dardan & Azet - Vermisse" and
-/// "Dardan - Vermisse" share `dardan|vermisse`, so the same song under a shorter credit is known.
+/// The keys a song counts as known by: [`SongIdentity::match_key`] of the whole credit, then of
+/// each artist in it. "Dardan & Azet - Vermisse" and "Dardan - Vermisse (Remastered)" share one;
+/// "Vermisse (Acoustic)" is another recording and has its own.
 pub fn song_keys(artist: &str, title: &str) -> Vec<String> {
-    let mut keys = vec![song_key(artist, title)];
+    per_artist(artist, title, SongIdentity::match_key)
+}
+
+/// [`song_key`] of the whole credit and of each artist: how earlier lists are remembered.
+fn history_keys(artist: &str, title: &str) -> Vec<String> {
+    per_artist(artist, title, song_key)
+}
+
+fn per_artist(artist: &str, title: &str, key: fn(&str, &str) -> String) -> Vec<String> {
+    let mut keys = vec![key(artist, title)];
     for name in SongIdentity::parse_artists(artist).names {
-        let key = song_key(&name, title);
+        let key = key(&name, title);
         if !keys.contains(&key) {
             keys.push(key);
         }
@@ -91,19 +101,23 @@ pub fn pick(
     let mut per: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::new();
     for c in candidates {
-        let keys = song_keys(&c.artist, &c.title);
-        let hit = |set: &HashSet<String>| keys.iter().any(|key| set.contains(key));
+        let known = song_keys(&c.artist, &c.title);
+        let remembered = history_keys(&c.artist, &c.title);
+        let hit = |keys: &[String], set: &HashSet<String>| keys.iter().any(|key| set.contains(key));
         let artist = c.artist.trim().to_lowercase();
+        // A list is remembered by `song_key`, so a week never holds two songs that share one.
         if out.len() >= size
             || is_noise(&c.title)
-            || hit(&exclude.known)
-            || hit(&exclude.history)
+            || hit(&known, &exclude.known)
+            || hit(&remembered, &exclude.history)
             || exclude.banned_artists.contains(&artist)
-            || hit(&seen)
+            || hit(&known, &seen)
+            || hit(&remembered, &seen)
         {
             continue;
         }
-        seen.extend(keys);
+        seen.extend(known);
+        seen.extend(remembered);
         let n = per.entry(artist).or_insert(0);
         if *n >= per_artist {
             continue;
@@ -214,7 +228,7 @@ mod tests {
     #[test]
     fn size_known_banned_and_history_are_left_out() {
         let mut ex = Exclude::default();
-        ex.known.insert(song_key("A", "1"));
+        ex.known.extend(song_keys("A", "1"));
         ex.history.insert(song_key("A", "2"));
         ex.banned_artists.insert("b".into());
         let list = vec![
@@ -242,6 +256,20 @@ mod tests {
         let got = pick(list, &ex, 10, 5);
         let names: Vec<_> = got.iter().map(|g| g.title.as_str()).collect();
         assert_eq!(names, ["Niemals"]);
+    }
+
+    #[test]
+    fn only_another_master_of_a_known_song_counts_as_known() {
+        let mut ex = Exclude::default();
+        ex.known.extend(song_keys("Dardan", "Vermisse"));
+        let list = vec![
+            c("Dardan", "Vermisse - Single Version", 4.0),
+            c("Dardan", "Vermisse (Remastered 2021)", 3.0),
+            c("Dardan", "Vermisse (Acoustic)", 2.0),
+        ];
+        let got = pick(list, &ex, 10, 5);
+        let names: Vec<_> = got.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(names, ["Vermisse (Acoustic)"]);
     }
 
     #[test]

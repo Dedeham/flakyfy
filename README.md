@@ -35,7 +35,7 @@ It runs on [Navidrome](https://www.navidrome.org/), the open-source music server
 
 ## Admin dashboard
 
-Flakyfy's own web page for every setting. Open `http://<your-host>:5274/admin` and sign in with a Navidrome admin account (see [Signing in](#signing-in)). With `ADMIN_PORT=5275` it moves to `http://<your-host>:5275/admin`.
+Flakyfy's own web page for every setting. Open `http://<your-host>:5274/admin` and sign in with a Navidrome admin account (see [Signing in](#signing-in)). With `ADMIN_PORT=5275` it moves to `http://<your-host>:5275/admin`; also uncomment the matching `ports` line in `docker-compose.yml` (see [A port of its own](#signing-in)).
 
 ![The Status page of the Flakyfy dashboard: setup steps, where to point your apps, and every service it depends on](docs/images/dashboard/status.webp)
 
@@ -148,7 +148,9 @@ When it finishes:
 
 Your apps talk to Flakyfy. Flakyfy adds search, radio and the songs you don't have, streamed from YouTube, and passes everything else to Navidrome, so any Subsonic app works unchanged. Downloads land in the music folder Navidrome reads, and Flakyfy asks it to rescan.
 
-On the starter stack Navidrome runs from the same `docker-compose.yml`, turned on by `COMPOSE_PROFILES=navidrome` in `.env`. To set it up by hand instead of with the installer, copy `.env.example` to `.env`, fill in its starter stack section, and run `docker compose up -d`.
+On the starter stack Navidrome runs from the same `docker-compose.yml`, turned on by `COMPOSE_PROFILES=navidrome` in `.env`. To set it up by hand instead of with the installer, copy `.env.example` to `.env`, fill in its starter stack section, and set `DOWNLOAD_PATH` to a music folder you own (left alone, Docker creates `./downloads` owned by root). Then either fill in a Soulseek login or set `SLSKD_ENABLED=false` (the installer does this when you give none), and run `docker compose up -d`.
+
+Flakyfy, Navidrome and slskd run as root in their containers, so the files in the download, config and Navidrome data folders belong to root.
 
 </details>
 

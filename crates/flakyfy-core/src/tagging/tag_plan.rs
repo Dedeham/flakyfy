@@ -544,9 +544,24 @@ impl TagPlan {
     /// What goes into the fetched-songs log and the dashboard: the top candidates and
     /// their biggest penalties, the field table, the notes and the timings.
     pub fn to_report(&self) -> TagReport {
+        // The same release found through several recordings (AcoustID often names a few for one
+        // file) shows once: ranked is best first, so the first of each is the best. Only the
+        // listing is deduplicated; the choice is untouched.
+        let mut seen = std::collections::HashSet::new();
         let candidates = self
             .ranked
             .iter()
+            .filter(|scored| {
+                let c = &scored.candidate;
+                seen.insert((
+                    c.source.name().to_string(),
+                    c.album_title().unwrap_or("").trim().to_lowercase(),
+                    c.release_date
+                        .clone()
+                        .or_else(|| c.group_first_release_date.clone()),
+                    c.kind_text(),
+                ))
+            })
             .take(5)
             .map(|scored| {
                 let mut penalties: Vec<&BreakdownPart> =

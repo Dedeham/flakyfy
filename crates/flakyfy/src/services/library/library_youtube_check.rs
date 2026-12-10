@@ -151,10 +151,19 @@ impl CatalogClipRead for DownloadVerificationService {
                 labels: &LabelSource::TheFile,
             })
             .await;
-        match read {
-            KeylessRead::Says(KeylessSays::Song | KeylessSays::Isrc { .. }) => CatalogSays::Song,
-            KeylessRead::Says(KeylessSays::NotTheSong { .. }) => CatalogSays::Another,
-            KeylessRead::Says(KeylessSays::Neither) | KeylessRead::Wait(_) => CatalogSays::Unknown,
+        catalog_says(read)
+    }
+}
+
+/// What a read settles for a library file. An ISRC tag alone is no sound (a ripper's copied or wrong
+/// tag passes it with just the length), and this check exists to find wrong audio: only the clip
+/// settles a song, an ISRC match goes on to the YouTube comparison.
+fn catalog_says(read: KeylessRead) -> CatalogSays {
+    match read {
+        KeylessRead::Says(KeylessSays::Song) => CatalogSays::Song,
+        KeylessRead::Says(KeylessSays::NotTheSong { .. }) => CatalogSays::Another,
+        KeylessRead::Says(KeylessSays::Isrc { .. } | KeylessSays::Neither) | KeylessRead::Wait(_) => {
+            CatalogSays::Unknown
         }
     }
 }

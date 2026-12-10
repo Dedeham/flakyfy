@@ -34,8 +34,8 @@ pub trait TrashLibrary: Send + Sync {
 }
 
 /// The library songs of `previous` to trash: the ones Discover Weekly fetched that are still in
-/// the library (`present`, the ids of this refresh's walk) and that nobody hearted and no playlist
-/// holds.
+/// the library (`present`, the ids of this refresh's walk) and that nobody hearted (`hearted`, library
+/// song ids, never name keys: tags change a name) and no playlist holds.
 pub fn plan(
     previous: &[Pick],
     present: &HashSet<String>,
@@ -46,9 +46,9 @@ pub fn plan(
         .iter()
         .filter_map(|pick| Some((pick, pick.library_id.as_ref()?)))
         .filter(|(_, id)| present.contains(*id))
-        .filter(|(pick, id)| {
+        .filter(|(_, id)| {
             should_trash(Use {
-                hearted: hearted.contains(&pick.key),
+                hearted: hearted.contains(*id),
                 in_playlist: playlisted.contains(*id),
                 played: false,
                 was_in_library: false,
@@ -237,9 +237,17 @@ mod tests {
         let store = store_with_old_list();
         let previous = store.get("anna").previous;
         let present = set(&["1", "2", "3", "4"]);
-        let plan = plan(&previous, &present, &set(&["a|hearted"]), &set(&["2"]));
+        let plan = plan(&previous, &present, &set(&["1"]), &set(&["2"]));
         // Only the played-only download goes; a pick that was never fetched is never touched.
         assert_eq!(plan, ["3"]);
+    }
+
+    #[test]
+    fn a_starred_song_is_kept_even_when_its_tags_name_it_differently_than_the_pick() {
+        // The pick's key comes from the Deezer name; the library song carries other tags.
+        let previous = [fetched("artist|song", Some("9"))];
+        let plan = plan(&previous, &set(&["9"]), &set(&["9"]), &set(&[]));
+        assert!(plan.is_empty());
     }
 
     #[tokio::test]
@@ -248,7 +256,7 @@ mod tests {
         let library = Fake::new(Some(HashSet::new()));
         let present = set(&["1", "2", "3"]);
         // The refresh 24 hours or more after the new list reads this heart just now.
-        let hearts = set(&["c|played only"]);
+        let hearts = set(&["3"]);
         let now = Utc::now() + TimeDelta::days(1);
         assert_eq!(
             trash_previous(&store, &library, "anna", &present, &hearts, now).await,

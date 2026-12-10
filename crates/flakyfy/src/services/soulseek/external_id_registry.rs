@@ -1646,6 +1646,19 @@ impl ExternalIdRegistry {
         }
     }
 
+    /// Forgets every video refused for `artist - title` (they never expire), for a song asked
+    /// for again. True when there were any.
+    pub fn forget_refused_videos(&self, artist: &str, title: &str) -> bool {
+        let Some(key) = Self::song_key(artist, title) else {
+            return false;
+        };
+        let gone = self.refused.lock().shift_remove(&key).is_some();
+        if gone {
+            self.refused_dirty.store(true, Ordering::SeqCst);
+        }
+        gone
+    }
+
     /// Records `video` as another recording than `artist - title`, for every routing of the song
     /// now and later. True when it was not recorded yet.
     pub fn refuse_song_video(&self, artist: &str, title: &str, video: &str) -> bool {

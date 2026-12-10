@@ -334,6 +334,32 @@ fn load_a_corrupt_file_is_kept_aside_and_the_queue_starts_empty() {
     assert_eq!(aside.len(), 1, "{aside:?}");
 }
 
+/// An entry with a name from a newer release is skipped (and the file copied aside), not the whole
+/// queue; the strict enum reading stays.
+#[test]
+fn an_entry_a_newer_release_wrote_is_skipped_and_the_others_load() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("notice-queue.json");
+    std::fs::write(
+        &path,
+        r#"[{"Key":"k1","Username":"alice","Kind":"FromTheFuture"},
+            {"Key":"k2","Username":"bob","State":"Waiting"}]"#,
+    )
+    .expect("written");
+
+    let queue = NoticeQueue::with_path(Some(path));
+
+    assert_eq!(queue.recent(200).len(), 1);
+    let copies = std::fs::read_dir(dir.path())
+        .expect("listed")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.file_name().to_string_lossy().contains(".skipped-"))
+        })
+        .count();
+    assert_eq!(copies, 1);
+}
+
 // ---- The state file and the words --------------------------------------------------------
 
 fn fixture(name: &str) -> PathBuf {
@@ -916,4 +942,63 @@ fn an_old_queue_file_loads_and_the_debug_fields_are_saved_only_when_set() {
     assert_eq!(back.source.as_deref(), Some("YouTube"));
     assert_eq!(back.preview_bit_error, Some(0.4));
     assert_eq!(back.raised_by.as_deref(), Some("download"));
+}
+
+/// A Wrong song replacement that is doubtful too is asked about again, once, even at the same path.
+#[test]
+fn a_replaced_file_that_is_doubtful_again_is_asked_again_once() {
+    let queue = NoticeQueue::new();
+    asked(&queue, "alice", "/music/a.flac", "nd1");
+
+    queue.mark_acted("nd1");
+    assert!(queue.add_review(
+        "alice",
+        "/music/a.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+    assert!(!queue.add_review(
+        "alice",
+        "/music/a.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+
+    let entry = only(&queue, "alice");
+    assert_eq!(entry.state, NoticeState::Waiting);
+    assert!(entry.navidrome_id.is_none());
+}
+
+/// The replacement is placed while the old question is still open: retiring it lets the new
+/// file's question in, and the old file's later Acted does not touch it.
+#[test]
+fn retire_path_lets_the_replacement_be_asked_while_the_old_question_is_open() {
+    let queue = NoticeQueue::new();
+    asked(&queue, "alice", "/music/a.flac", "nd1");
+
+    queue.retire_path("/music/a.flac");
+    assert!(queue.add_review(
+        "alice",
+        "/music/a.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+    queue.mark_acted("nd1");
+
+    assert_eq!(only(&queue, "alice").state, NoticeState::Waiting);
+}
+
+#[test]
+fn an_answered_question_is_not_reopened_by_the_same_file() {
+    let queue = NoticeQueue::new();
+    asked(&queue, "alice", "/music/a.flac", "nd1");
+    queue.mark_kept("alice", "nd1");
+
+    assert!(!queue.add_review(
+        "alice",
+        "/music/a.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+    assert_eq!(only(&queue, "alice").state, NoticeState::Kept);
 }

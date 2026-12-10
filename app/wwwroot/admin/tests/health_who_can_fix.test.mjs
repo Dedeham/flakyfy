@@ -83,7 +83,7 @@ test('on a fixable check the hand line follows the notes and closes the card as 
     healthVersionSection: () => '',
   };
   vm.createContext(context);
-  vm.runInContext(`${block}\n${source.slice(sectionStart, sectionEnd)}\nglobalThis.section = healthSection;`, context);
+  vm.runInContext(`${source.slice(source.indexOf('// ── Library health: what each button does'), source.indexOf('// ── end Library health'))}\n${block}\n${source.slice(sectionStart, sectionEnd)}\nglobalThis.section = healthSection;`, context);
   const shown = context.section({
     check: 'duplicates', title: 'Second copies', countLabel: '3 songs', meaning: 'Same song twice.',
     fixMeaning: 'Keeps the best copy.', handLine: 'By hand: Remove the others.',

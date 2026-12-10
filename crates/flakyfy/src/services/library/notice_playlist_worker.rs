@@ -339,7 +339,8 @@ impl NoticePlaylistWorker {
                 .await;
         }
 
-        let tracks = self.api.list_tracks(&playlist.id).await;
+        // A failed read says nothing about what the person removed, so it dismisses nothing.
+        let tracks = self.api.list_tracks(&playlist.id).await?;
         let present: HashSet<String> = tracks.iter().map(|track| track.media_file_id.clone()).collect();
         let plan = NoticeReconcile::plan(
             &self.queue.for_user(user, kind),

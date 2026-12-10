@@ -3838,3 +3838,19 @@ textarea.set-input.layout-template {
   white-space: nowrap;
 }
 .imp-switch-cell > .set-save-error { order: 2; flex: 1 0 100%; margin-top: 0; font-size: 12px; }
+
+/* What each Library health button does, said beside it. Words carry the meaning; colour only helps. */
+.health-act { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 220px; vertical-align: top; }
+.health-effects { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.health-effect { display: flex; align-items: flex-start; gap: 6px; font-size: var(--t-meta); color: var(--text-muted); line-height: 1.35; min-height: 2.7em; }
+.health-act .health-effect { flex-direction: column; gap: 2px; }
+.health-effects .health-effect { min-height: 0; }
+.health-pill { flex: none; display: inline-block; padding: 0 7px; height: 18px; line-height: 18px; border-radius: 9px; border: 1px solid currentColor; font-size: var(--t-label); font-weight: 600; white-space: nowrap; color: var(--text-muted); }
+.health-pill-download { color: #8ab4ff; }
+.health-pill-files { color: #ffb86b; }
+.health-nav-group { display: block; margin: 10px 0 2px; padding: 0 10px; font-size: var(--t-label); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.health-nav-group:first-child { margin-top: 0; }
+.health-why > summary { cursor: pointer; list-style: none; }
+.health-why > summary::-webkit-details-marker { display: none; }
+.health-why-open { color: rgb(var(--accent-rgb)); text-decoration: underline; }
+.health-why > summary:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: 2px; }

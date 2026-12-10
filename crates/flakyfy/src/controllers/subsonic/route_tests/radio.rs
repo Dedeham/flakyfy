@@ -1989,6 +1989,16 @@ fn set_discover_weekly(fixture: &RadioFixture, enabled: bool) {
     fixture.state.settings.set(settings);
 }
 
+/// Gives alice a Discover Weekly list, the thing that replaces her Discovery Radio.
+fn give_alice_a_list(fixture: &RadioFixture) {
+    fixture.state.discover.store.record_build(
+        "alice",
+        1,
+        vec![crate::services::discover::Pick::default()],
+        chrono::Utc::now(),
+    );
+}
+
 #[tokio::test]
 async fn discovery_radio_is_offered_only_while_discover_weekly_is_off() {
     let fixture = RadioFixture::new(Options::default()).await;
@@ -1997,6 +2007,9 @@ async fn discovery_radio_is_offered_only_while_discover_weekly_is_off() {
     warm(&fixture).await;
     assert!(discovery_offered(&fixture).await);
     set_discover_weekly(&fixture, true);
+    // On, but no list for alice yet: she keeps Discovery Radio.
+    assert!(discovery_offered(&fixture).await);
+    give_alice_a_list(&fixture);
     assert!(!discovery_offered(&fixture).await);
     set_discover_weekly(&fixture, false);
     assert!(discovery_offered(&fixture).await);
@@ -2008,6 +2021,7 @@ async fn the_old_discovery_station_id_answers_empty_while_discover_weekly_replac
     fixture.install_station("");
     fixture.install_second_station();
     set_discover_weekly(&fixture, true);
+    give_alice_a_list(&fixture);
     let id = station_id("alice", "discovery");
     let body = get_string(
         &fixture.app,

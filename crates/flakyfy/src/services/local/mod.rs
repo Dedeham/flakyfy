@@ -1,5 +1,6 @@
 //! `Services/Local`.
 
+pub mod accuracy_store;
 pub mod download_history_service;
 pub mod i_local_library_service;
 pub mod local_library_service;

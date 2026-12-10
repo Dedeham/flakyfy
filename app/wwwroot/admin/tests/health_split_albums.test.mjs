@@ -19,6 +19,7 @@ function slice(from, to) {
 }
 
 const fixesBlock = slice("// What a check offers: its fix-all button", '// Who can fix a check');
+const actBlock = slice('// ── Library health: what each button does', '// ── end Library health');
 const plansBlock = slice('function healthLines(', 'function renderHealthPreview(');
 
 function load(can = {}) {
@@ -29,7 +30,7 @@ function load(can = {}) {
   };
   vm.createContext(context);
   vm.runInContext(
-    `${fixesBlock}\n${plansBlock}\nglobalThis.fixes = healthFixes; globalThis.plans = healthAlbumPlans; globalThis.joinButton = healthJoinButton;`,
+    `${actBlock}\n${fixesBlock}\n${plansBlock}\nglobalThis.fixes = healthFixes; globalThis.plans = healthAlbumPlans; globalThis.joinButton = healthJoinButton;`,
     context
   );
   return context;

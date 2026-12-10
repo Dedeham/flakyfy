@@ -12,6 +12,7 @@
 //! from its few open endpoints. The endpoints that read files also need a Navidrome admin's own
 //! sign-in, never the recovery code ([`plumbing::BrowseUser`]).
 
+pub mod accuracy;
 pub mod acoustid;
 pub mod activity;
 pub mod ambient;
@@ -71,6 +72,7 @@ pub fn admin_controller_routes() -> RouteSet {
         .route("/api/admin/lastfm/scrobble", get(lastfm::get_last_fm_scrobbling))
         // Listening.
         .route("/api/admin/listening", get(listening::get_listening))
+        .route("/api/admin/listening/now", get(listening::get_now))
         .route("/api/admin/listening/clear", post(listening::clear_listening))
         .route("/api/admin/lastfm/check", post(lastfm::check_last_fm_credentials))
         .route(
@@ -198,6 +200,7 @@ pub fn library_and_job_routes() -> RouteSet {
         .merge(explicit_backfill::routes())
         .merge(lyrics_admin::routes())
         .merge(update::routes())
+        .merge(accuracy::routes())
         .merge(downloads::routes())
         .merge(song_versions::routes())
         .merge(soulseek_sharing::routes())

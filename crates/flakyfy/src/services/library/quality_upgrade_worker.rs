@@ -715,14 +715,10 @@ impl QualityUpgradeWorker {
             pick.artist, pick.title, pick.suffix
         );
         let user = policy.user().unwrap_or_default().to_string();
-        let outcome = match (seams.apply)(LibraryActionRequest::new(
-            LibraryAction::BetterQuality,
-            &pick.id,
-            user,
-            policy.clone(),
-        ))
-        .await
-        {
+        let mut request =
+            LibraryActionRequest::new(LibraryAction::BetterQuality, &pick.id, user, policy.clone());
+        request.keeps_questions = true;
+        let outcome = match (seams.apply)(request).await {
             Ok(outcome) => outcome,
             Err(e) => LibraryActionOutcome::new(LibraryActionState::Failed, Some(e.to_string())),
         };

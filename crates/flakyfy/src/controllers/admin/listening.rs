@@ -1,7 +1,8 @@
 //! The dashboard's Listening page: everyone's plays, or one person's, and clearing them.
 
 use axum::extract::{RawQuery, State};
-use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use serde_json::json;
 use tracing::info;
@@ -91,6 +92,44 @@ pub async fn get_listening(
             "The listening log could not be read.",
         ),
     }
+}
+
+/// `GET /api/admin/listening/now`: what each account is playing right now, as the apps
+/// report it (a now-playing scrobble). For the dashboard and a Navidrome admin's app only.
+pub async fn get_now(State(state): State<AppState>, caller: Caller) -> Response {
+    match scope_of(caller_of(&caller)) {
+        Ok(Scope::Everyone) => {}
+        Ok(Scope::Only(_)) => return error_json(StatusCode::FORBIDDEN, SIGN_IN_FOR_LISTENING),
+        Err(words) => return error_json(StatusCode::FORBIDDEN, words),
+    }
+    let now: Vec<_> = state
+        .listening
+        .current()
+        .into_iter()
+        .map(|play| {
+            json!({
+                "user": play.user,
+                "songId": play.song_id,
+                "title": play.details.title,
+                "artist": play.details.artist,
+                "album": play.details.album,
+                "coverId": play.details.cover_id,
+                "client": play.details.client,
+                "platform": play.details.platform,
+                "startedUtc": play.started,
+                "length": play.length,
+            })
+        })
+        .collect();
+    let mut response = ok(&json!({
+        "now": now,
+        "serverUtc": state.listening.now(),
+        "recording": state.listening.recording(),
+    }));
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// `POST /api/admin/listening/clear[?user=]`: removes one person's plays, or everyone's.

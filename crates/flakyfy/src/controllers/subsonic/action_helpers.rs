@@ -402,9 +402,12 @@ fn collect_playlist_names(element: &XElement, names: &mut Vec<String>) {
 // Radio stations, as the controller exposes them.
 // -------------------------------------------------------------------------------------
 
-/// The Discovery Radio station, while Discover Weekly is on: it is not offered then.
-pub fn replaced_by_discover_weekly(state: &AppState, station: &LastFmRadioStation) -> bool {
-    station.kind == LastFmRadioStationKind::Discovery && state.discover.enabled()
+/// The Discovery Radio station, for an account that has a Discover Weekly list while it is on: it
+/// is not offered then. An account without a list (never built, or every build failed) keeps it.
+pub fn replaced_by_discover_weekly(state: &AppState, username: &str, station: &LastFmRadioStation) -> bool {
+    station.kind == LastFmRadioStationKind::Discovery
+        && state.discover.enabled()
+        && !state.discover.store.get(username).list.is_empty()
 }
 
 pub fn visible_stations(state: &AppState, username: &str) -> Vec<LastFmRadioStation> {
@@ -419,7 +422,7 @@ pub fn visible_stations(state: &AppState, username: &str) -> Vec<LastFmRadioStat
         .stations
         .into_iter()
         // Discover Weekly replaces the Discovery Radio station while it is on.
-        .filter(|station| !(replaced_by_discover_weekly(state, station)))
+        .filter(|station| !(replaced_by_discover_weekly(state, username, station)))
         .filter(|station| {
             if station.personalized {
                 personalized_station_visible(state, station)
@@ -1061,6 +1064,26 @@ pub fn pairs(parameters: &IndexMap<String, String>) -> impl Iterator<Item = (&st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_radio_is_replaced_only_for_an_account_with_a_discover_weekly_list() {
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.discover_weekly.enabled = true;
+        let state = AppState::for_tests(settings);
+        let station = LastFmRadioStation {
+            kind: LastFmRadioStationKind::Discovery,
+            ..Default::default()
+        };
+        assert!(!replaced_by_discover_weekly(&state, "anna", &station));
+        state.discover.store.record_build(
+            "anna",
+            1,
+            vec![crate::services::discover::store::Pick::default()],
+            chrono::Utc::now(),
+        );
+        assert!(replaced_by_discover_weekly(&state, "anna", &station));
+        assert!(!replaced_by_discover_weekly(&state, "bob", &station));
+    }
 
     #[test]
     fn int_try_parse_allows_white_space_and_a_sign_within_32_bits() {

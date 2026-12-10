@@ -609,3 +609,53 @@ fn an_app_that_runs_on_one_platform_names_it() {
     // substreamer runs on both, so its own name says nothing.
     assert_eq!(platform_of("okhttp/4.12.0", "substreamer8"), UNKNOWN_PLATFORM);
 }
+
+#[test]
+fn what_is_playing_now_ends_with_the_song_and_a_later_song_is_not_described_as_the_earlier() {
+    let f = Fixture::new();
+    assert!(f.log.current().is_empty());
+    f.now_playing("a");
+    let details = NowDetails {
+        title: "Song a".into(),
+        client: "Octo".into(),
+        ..Default::default()
+    };
+    f.log.describe_current("winters", "a", details.clone());
+    // Naming another song changes nothing.
+    f.log.describe_current("winters", "b", NowDetails::default());
+    let now = f.log.current();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].user, "winters");
+    assert_eq!(now[0].details.title, "Song a");
+    // The same person playing the next song replaces the entry.
+    f.advance(TimeDelta::seconds(30));
+    f.now_playing("b");
+    assert_eq!(
+        f.log
+            .current()
+            .iter()
+            .map(|c| c.song_id.as_str())
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+    assert!(f.log.current()[0].details.title.is_empty());
+    // With no length said, the play runs out after the cap.
+    f.advance(UNTIMED_CAP);
+    assert!(f.log.current().is_empty());
+    // A play with a known length ends with it.
+    f.completed("c", Some(100), Some(f.now()));
+    assert_eq!(f.log.current().len(), 1);
+    f.advance(TimeDelta::seconds(101));
+    assert!(f.log.current().is_empty());
+    // Clearing the history clears what is playing.
+    f.now_playing("d");
+    f.log.clear(None);
+    assert!(f.log.current().is_empty());
+    // Not while recording is off.
+    f.now_playing("e");
+    f.set(ListeningSettings {
+        enabled: false,
+        ..Default::default()
+    });
+    assert!(f.log.current().is_empty());
+}

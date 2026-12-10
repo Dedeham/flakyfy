@@ -442,8 +442,10 @@ impl NoticeQueue {
     }
 
     /// Ask `username` about a download verification could not settle. A file already asked
-    /// about is never asked about again, in any state, which is what stops a dismissal from
-    /// being undone by the next download of the same file.
+    /// about is not asked about again, which is what stops a dismissal from being undone by the
+    /// next download of the same file. The one exception is a question an action settled
+    /// (Acted): the file there was replaced, so a replacement that is doubtful too is asked
+    /// about once more.
     pub fn add_review(
         &self,
         username: &str,
@@ -602,7 +604,10 @@ impl NoticeQueue {
         let key = Self::review_key(username, local_path);
         {
             let mut entries = self.entries.lock();
-            if entries.contains_key(&key) {
+            if entries
+                .get(&key)
+                .is_some_and(|old| old.state != NoticeState::Acted || origin != NoticeOrigin::Download)
+            {
                 return false;
             }
             let sweep = origin == NoticeOrigin::LibrarySweep;
@@ -1039,6 +1044,23 @@ impl NoticeQueue {
         mine.into_iter().next()
     }
 
+    /// A file at `local_path` was just replaced by another: every open Review question about
+    /// it is about the old file, so it is Acted on, and the new file is asked about afresh.
+    pub fn retire_path(&self, local_path: &str) {
+        let now = Utc::now();
+        {
+            let mut entries = self.entries.lock();
+            for entry in entries.values_mut() {
+                if entry.kind == NoticeKind::Review && entry.is_open() && entry.local_path == local_path {
+                    entry.state = NoticeState::Acted;
+                    entry.resolved_utc = Some(now);
+                    entry.fingerprint = None;
+                }
+            }
+        }
+        self.mark_dirty();
+    }
+
     /// An action ran on this track, so every open question about it is answered, for everyone:
     /// the file it was about has gone or changed. The rest of a duplicate group it belonged to
     /// is no longer the group Flakyfy asked about, so those questions expire, and the next scan
@@ -1390,14 +1412,30 @@ impl NoticeQueue {
                 return Ok(());
             }
             let text = state_file::read_all_text(path)?;
-            let Some(loaded) = serde_json::from_str::<Option<Vec<NoticeEntry>>>(&text)? else {
+            let Some(loaded) = serde_json::from_str::<Option<Vec<serde_json::Value>>>(&text)? else {
                 return Ok(());
             };
             let mut entries = self.entries.lock();
-            for entry in loaded {
-                if !entry.key.is_empty() {
-                    entries.set(entry.key.clone(), entry);
+            let mut skipped = 0;
+            for value in loaded {
+                // One entry a newer release wrote (an unknown name) is skipped, not the whole file.
+                match serde_json::from_value::<NoticeEntry>(value) {
+                    Ok(entry) if !entry.key.is_empty() => {
+                        entries.set(entry.key.clone(), entry);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        warn!("a notice queue entry could not be read ({e}); skipped");
+                        skipped += 1;
+                    }
                 }
+            }
+            if skipped > 0 {
+                // The file is rewritten without them, so a copy keeps what was skipped.
+                let ticks = flakyfy_core::library::generated_playlist_service::dotnet_ticks(Utc::now());
+                let mut copy = path.as_os_str().to_owned();
+                copy.push(format!(".skipped-{ticks}"));
+                let _ = std::fs::copy(path, PathBuf::from(copy));
             }
             Self::trim(&mut entries);
             Ok(())
@@ -1518,5 +1556,9 @@ impl crate::services::common::base_download_service::ReviewQueue for NoticeQueue
             NoticeOrigin::Download,
             Some(asker),
         )
+    }
+
+    fn retire_path(&self, local_path: &str) {
+        NoticeQueue::retire_path(self, local_path);
     }
 }

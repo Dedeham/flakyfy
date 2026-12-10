@@ -8,6 +8,9 @@ use reqwest::Method;
 use serde_json::Value;
 use tracing::warn;
 
+/// Tracks read from one playlist; a playlist this long is not read whole, so it is not trusted.
+const TRACK_READ_CAP: usize = 5000;
+
 use super::library_action_playlist_worker::{self as playlist_worker, PlaylistRow, PlaylistTrackRow};
 use super::navidrome_song_walk::{
     NAVIDROME_HAD_AN_ERROR, PageFailure, RawPage, WalkEnd, WalkFailure, WalkStep, read_page, walk,
@@ -85,19 +88,26 @@ impl NavidromePlaylistApi {
         }
     }
 
-    pub async fn list_tracks(&self, playlist_id: &str) -> Vec<PlaylistTrackRow> {
+    /// The playlist's tracks, or why they could not be read. A failed read is not an empty
+    /// playlist, and a playlist too long to read whole is not a complete one either.
+    pub async fn list_tracks(&self, playlist_id: &str) -> Result<Vec<PlaylistTrackRow>, String> {
         let call = Call::get(format!(
-            "{}/api/playlist/{}/tracks?_start=0&_end=500",
+            "{}/api/playlist/{}/tracks?_start=0&_end={TRACK_READ_CAP}",
             self.base_url(),
             escape_data_string(playlist_id)
         ));
         match self.read_json(call).await {
-            Ok(Some(root)) => playlist_worker::parse_tracks(&root),
-            Ok(None) => Vec::new(),
-            Err(message) => {
-                warn!("Could not list tracks in playlist {playlist_id}: {message}");
-                Vec::new()
+            Ok(Some(root)) => {
+                let tracks = playlist_worker::parse_tracks(&root);
+                if tracks.len() >= TRACK_READ_CAP {
+                    return Err(format!(
+                        "playlist {playlist_id} has more than {TRACK_READ_CAP} tracks"
+                    ));
+                }
+                Ok(tracks)
             }
+            Ok(None) => Err(format!("Navidrome did not answer for playlist {playlist_id}")),
+            Err(message) => Err(message),
         }
     }
 
@@ -1011,6 +1021,35 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_track_read_is_an_error_not_an_empty_playlist() {
+        let server = MockServer::start().await;
+        login(&server, &["jwt"]).await;
+        Mock::given(method("GET"))
+            .and(path("/api/playlist/p1/tracks"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        assert!(api(&server.uri()).list_tracks("p1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_playlist_read_up_to_the_cap_is_not_trusted_as_whole() {
+        let server = MockServer::start().await;
+        login(&server, &["jwt"]).await;
+        let rows: Vec<_> = (0..TRACK_READ_CAP)
+            .map(|n| serde_json::json!({ "id": n.to_string(), "mediaFileId": format!("m{n}") }))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/api/playlist/p1/tracks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(rows))
+            .mount(&server)
+            .await;
+
+        assert!(api(&server.uri()).list_tracks("p1").await.is_err());
     }
 
     #[tokio::test]

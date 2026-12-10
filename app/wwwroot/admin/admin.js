@@ -4905,7 +4905,7 @@ const libraryActionLabels = {
   Keep: 'The song is right, so stop asking. Removes nothing',
   WrongLyrics: 'Look for other lyrics, and never show these again',
   WrongCover: 'Look for another cover, and never use this one again',
-  FixDuplicates: 'Fix every copy of the song, as Library health does. Needs Delete on',
+  FixDuplicates: 'Fix every copy of the song, as Library health does. Needs Delete turned on',
   CheckVersion: 'Check the file is the version its tags say. Changes nothing',
 };
 

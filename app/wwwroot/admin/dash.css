@@ -2181,6 +2181,26 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 .acq-menu-people { display: flex; flex-wrap: wrap; gap: var(--s-s); }
 .acq-card.has-log { grid-column: 1 / -1; flex-wrap: wrap; align-items: flex-start; }
 .acq-log { flex: 1 1 100%; min-width: 0; padding-top: var(--s-s); border-top: 1px solid var(--hairline); }
+/* In progress: a summary line, asker chips, and queued songs as one-line rows. */
+.acq-summary, .acq-chips, .acq-group, .acq-queue { grid-column: 1 / -1; min-width: 0; }
+.acq-summary { font-size: var(--t-label); color: var(--text-muted); }
+.acq-chips { display: flex; flex-wrap: wrap; gap: var(--s-s); }
+.acq-chip { font: inherit; font-size: var(--t-label); color: var(--text-muted); background: var(--nest); border: 1px solid var(--hairline); border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer; }
+.acq-chip span { opacity: 0.7; }
+.acq-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-3); }
+.acq-group { margin: var(--s-s) 0 0; font-size: var(--t-label); font-weight: 600; color: var(--text-muted); }
+.acq-queue { background: var(--nest); border-radius: var(--r-panel); padding: 0 var(--s-l); }
+.acq-q, .acq-more > summary { border-top: 1px solid var(--hairline); }
+.acq-queue > :first-child { border-top: 0; }
+.acq-q > summary { display: flex; align-items: baseline; gap: var(--s-m); padding: 10px 0; cursor: pointer; list-style: none; min-width: 0; }
+.acq-q > summary::-webkit-details-marker, .acq-more > summary::-webkit-details-marker { display: none; }
+.acq-q-pos { flex: none; min-width: 2.5em; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.acq-q-title { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acq-q-sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-label); color: var(--text-muted); }
+.acq-q-body { padding: 0 0 var(--s-m) 0; }
+.acq-more > summary { padding: 10px 0; cursor: pointer; color: var(--text-muted); font-size: var(--t-label); }
+.acq-more > summary:focus-visible, .acq-q > summary:focus-visible, .acq-chip:focus-visible { outline: 2px solid var(--ink-3); outline-offset: 2px; }
+@media (max-width: 760px) { .acq-q > summary { flex-wrap: wrap; } .acq-q-title { max-width: calc(100% - 3.5em); } .acq-q-sub { flex-basis: 100%; padding-left: calc(2.5em + var(--s-m)); } }
 .dl-log > summary { list-style-position: inside; }
 .dl-find { width: var(--h-s); height: var(--h-s); }
 .dl-find .icon { width: 15px; height: 15px; }

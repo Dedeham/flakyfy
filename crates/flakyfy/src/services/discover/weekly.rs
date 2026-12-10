@@ -11,7 +11,7 @@ use flakyfy_core::charts::top_songs::CatalogTrack;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists::{self, TopArtist};
 use flakyfy_core::library::generated_playlist_service::{int_of, str_of};
-use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, pick, song_key, week_index};
+use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, pick, song_key, song_keys, week_index};
 use flakyfy_core::settings::SettingsStore;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -103,12 +103,12 @@ pub fn fetched_listener(store: Arc<DiscoverStore>) -> FinishedListener {
     })
 }
 
-/// The keys of every song the account's library holds.
+/// The keys of every song the account's library holds, one per artist of its credit too.
 pub fn known_keys(library: &[Node]) -> std::collections::HashSet<String> {
     library
         .iter()
-        .map(|song| {
-            song_key(
+        .flat_map(|song| {
+            song_keys(
                 str_of(song, "artist").unwrap_or(""),
                 str_of(song, "title").unwrap_or(""),
             )

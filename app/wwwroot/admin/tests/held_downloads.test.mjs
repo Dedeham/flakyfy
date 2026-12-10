@@ -345,7 +345,7 @@ test('an album row offers no Find songs in any state; a song row does', () => {
 
 // The In progress list drawn from `rows` as the admin API answers them, with the cards' real
 // actions and Keep anyway menus. Answers each card's markup by its title.
-async function inProgress(rows, said = saidLine()) {
+async function inProgress(rows, said = saidLine(), extra = {}) {
   const wrap = element({ hidden: true });
   const list = element();
   const context = {
@@ -367,6 +367,7 @@ async function inProgress(rows, said = saidLine()) {
     loadFetched: () => {},
     setTimeout: () => 0,
     clearTimeout: () => {},
+    ...extra,
   };
   vm.createContext(context);
   for (const block of [menusBlock, actionsBlock, inProgressBlock]) vm.runInContext(block, context);
@@ -737,4 +738,52 @@ test('a removable row draws its Remove menu, with or without Keep anyway, and ke
   assert.ok(cards.Yesterday.includes('data-acq-menu="keep"') && cards.Yesterday.includes('data-acq-menu="remove"'));
   assert.ok(cards.Yesterday.includes('<span class="dl-badge waiting">Waiting</span>'));
   assert.ok(!cards['Help!'].includes('data-acq-menu'));
+});
+
+const queuedRows = (n, who = i => (i % 2 ? 'vion' : 'jeff')) => Array.from({ length: n }, (_, i) => ({
+  id: `q${i}`, key: `soulseek:q${i}`, title: `Song ${i}`, artist: 'Artist', state: 'queued', ahead: n - 1 - i, requestedBy: [who(i)],
+}));
+
+test('In progress groups: Needs you, then Downloading, then Queued, with a count line', async () => {
+  const rows = [
+    ...queuedRows(2),
+    { id: 'd', key: 'k:d', title: 'Going', state: 'downloading', progress: 0.5 },
+    { id: 'f', key: 'k:f', title: 'Broke', state: 'failed', error: 'no' },
+  ];
+  const { list } = await inProgress(rows);
+  const html = list.innerHTML;
+  const at = word => html.indexOf(`acq-group">${word}`);
+  assert.ok(at('Needs you') > 0 && at('Needs you') < at('Downloading') && at('Downloading') < at('Queued (2)'));
+  assert.ok(html.includes('1 downloading · 2 queued · 1 needs you'));
+});
+
+test('queued rows are compact, next-up first, five shown and the rest behind a details', async () => {
+  const { list } = await inProgress(queuedRows(8));
+  const html = list.innerHTML;
+  assert.ok(!html.includes('acq-card'), 'a queued row is no card');
+  const nums = [...html.matchAll(/acq-q-pos">#(\d+)</g)].map(m => Number(m[1]));
+  assert.deepEqual(nums, [1, 2, 3, 4, 5, 6, 7, 8]);
+  const [shown, more] = html.split('<details class="acq-more"');
+  assert.equal((shown.match(/<details class="acq-q/g) || []).length, 5);
+  assert.ok(more.includes('Show all 8 queued'));
+  assert.ok(html.includes('data-dlog-toggle'), 'a queued row still offers its log');
+});
+
+test('five queued or fewer have no Show all', async () => {
+  const { list } = await inProgress(queuedRows(5));
+  assert.ok(!list.innerHTML.includes('acq-more'));
+});
+
+test('asker chips filter the list and the choice is remembered', async () => {
+  const store = new Map([['acqAsker', 'vion'], ['acqQueueOpen', '1']]);
+  const sessionStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+  const { list } = await inProgress(queuedRows(12), saidLine(), { sessionStorage });
+  const html = list.innerHTML;
+  assert.ok(html.includes('data-acq-who="vion" aria-pressed="true"'));
+  assert.ok(html.includes('data-acq-who="" aria-pressed="false"'));
+  assert.ok(html.includes('Queued (6)'));
+  assert.ok(!html.includes('Song 0<'), 'only vion rows remain');
+  assert.ok(html.includes('acq-more'), 'details exist');
+  const one = await inProgress(queuedRows(3, () => 'jeff'));
+  assert.ok(!one.list.innerHTML.includes('acq-chip'), 'one asker needs no chips');
 });

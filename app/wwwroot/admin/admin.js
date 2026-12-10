@@ -9171,34 +9171,7 @@ for (const ended of ['pointerup', 'pointercancel']) document.addEventListener?.(
 // A button let go outside the window is only seen when the pointer is back with none held.
 document.addEventListener?.('pointermove', event => { if (event.buttons === 0) acqPressEnded(); });
 globalThis.addEventListener?.('blur', acqPressEnded);
-async function loadAcquisitions() {
-  const wrap = document.getElementById('acq-wrap');
-  const list = document.getElementById('acq-list');
-  if (!wrap || !list) return;
-  clearTimeout(acqTimer);
-  let rows = [];
-  try {
-    const r = await api('/api/admin/acquisitions', { cache: 'no-store' });
-    // A done row whose kept copy still waits for Lidarr is still waiting, so it stays.
-    if (r.ok) rows = ((await r.json()).acquisitions || []).filter(a => a.state !== 'done' || a.waitsAside);
-  } catch { /* the log below still loads */ }
-  if (acqPressing) {
-    acqDrawOwed = true;
-    return;
-  }
-
-  const moving = new Set(rows.filter(a => a.state !== 'failed').map(a => a.id));
-  // Something that was moving and no longer is has most likely just landed in the log.
-  const landed = [...acqMoving].some(id => !moving.has(id));
-  acqMoving = moving;
-  // What each card's Remove question says of its row is read from here, by key.
-  acqRows.clear();
-  for (const a of rows) if (a.key) acqRows.set(a.key, a);
-
-  list.hidden = rows.length === 0;
-  acqFitWrap();
-  const focused = dlogFocusKey(list);
-  list.innerHTML = rows.map(a => {
+function acqCard(a) {
     const pct = typeof a.progress === 'number' ? Math.round(a.progress * 100) : null;
     const failed = a.state === 'failed';
     // A row that offers its holder menu has stopped and waits for a person, whatever its state.
@@ -9243,7 +9216,86 @@ async function loadAcquisitions() {
       </div>
       ${acqLog(a)}
     </div>`;
-  }).join('');
+  }
+
+const ACQ_SHOWN = 5;
+const acqStore = (key, value) => {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    if (value === undefined) return sessionStorage.getItem(key);
+    if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
+  } catch { /* storage may be off: the choice is then not remembered */ }
+  return null;
+};
+const acqAskers = a => (Array.isArray(a.requestedBy) ? a.requestedBy.filter(Boolean) : []);
+const acqRowsOpen = new Set();
+// One queued song on one line: its place, title and who asked. Opening it shows what a card offers.
+function acqQueueRow(a) {
+  const open = dlogIsOpen(a.key) || acqRowsOpen.has(a.key);
+  const sub = [a.artist, acqAskers(a).join(', '), relTime(a.startedAt)].filter(Boolean).join(' · ');
+  return `<details class="acq-q${dlogIsOpen(a.key) ? ' has-log' : ''}" data-acq-key="${escapeHtml(a.key || '')}"${open ? ' open' : ''}>
+    <summary><span class="acq-q-pos">#${(a.ahead || 0) + 1}</span><span class="acq-q-title">${escapeHtml(a.title || '?')}</span><span class="acq-q-sub">${escapeHtml(sub)}</span></summary>
+    <div class="acq-q-body">${acqActions(a)}</div>${acqLog(a)}
+  </details>`;
+}
+// The whole In progress list in one pass: summary and asker chips, then Needs you, Downloading and
+// Queued. A row that is waiting for a person, or failed, stays a full card.
+function acqListHtml(all) {
+  const names = [...new Set(all.flatMap(acqAskers))].sort();
+  let who = acqStore('acqAsker');
+  if (!names.includes(who)) who = null;
+  const rows = who ? all.filter(a => acqAskers(a).includes(who)) : all;
+  const needs = rows.filter(a => a.state === 'failed' || acqOffersKeep(a));
+  const rest = rows.filter(a => !needs.includes(a));
+  const queued = rest.filter(a => a.state === 'queued')
+    .sort((x, y) => (x.ahead ?? Infinity) - (y.ahead ?? Infinity));
+  const going = rest.filter(a => a.state !== 'queued');
+  const counts = [[going.length, 'downloading'], [queued.length, 'queued'], [needs.length, 'needs you']]
+    .filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(' · ');
+  const chip = (label, n, value) => `<button type="button" class="acq-chip" data-acq-who="${escapeHtml(value)}" aria-pressed="${(who || '') === value}">${escapeHtml(label)}${n === null ? '' : ` <span>${n}</span>`}</button>`;
+  const chips = names.length > 1
+    ? `<div class="acq-chips">${chip('All', null, '')}${names.map(n => chip(n, all.filter(a => acqAskers(a).includes(n)).length, n)).join('')}</div>`
+    : '';
+  const group = (title, html) => (html ? `<h4 class="acq-group">${title}</h4>${html}` : '');
+  const open = acqStore('acqQueueOpen') === '1';
+  const q = queued.map(acqQueueRow);
+  const queuedHtml = q.length
+    ? `<div class="acq-queue">${q.slice(0, ACQ_SHOWN).join('')}${q.length > ACQ_SHOWN
+      ? `<details class="acq-more"${open ? ' open' : ''}><summary>Show all ${q.length} queued</summary>${q.slice(ACQ_SHOWN).join('')}</details>` : ''}</div>`
+    : '';
+  return `<div class="acq-summary" role="status">${escapeHtml(counts)}</div>${chips}`
+    + group('Needs you', needs.map(acqCard).join(''))
+    + group('Downloading', going.map(acqCard).join(''))
+    + group(`Queued (${queued.length})`, queuedHtml);
+}
+async function loadAcquisitions() {
+  const wrap = document.getElementById('acq-wrap');
+  const list = document.getElementById('acq-list');
+  if (!wrap || !list) return;
+  clearTimeout(acqTimer);
+  let rows = [];
+  try {
+    const r = await api('/api/admin/acquisitions', { cache: 'no-store' });
+    // A done row whose kept copy still waits for Lidarr is still waiting, so it stays.
+    if (r.ok) rows = ((await r.json()).acquisitions || []).filter(a => a.state !== 'done' || a.waitsAside);
+  } catch { /* the log below still loads */ }
+  if (acqPressing) {
+    acqDrawOwed = true;
+    return;
+  }
+
+  const moving = new Set(rows.filter(a => a.state !== 'failed').map(a => a.id));
+  // Something that was moving and no longer is has most likely just landed in the log.
+  const landed = [...acqMoving].some(id => !moving.has(id));
+  acqMoving = moving;
+  // What each card's Remove question says of its row is read from here, by key.
+  acqRows.clear();
+  for (const a of rows) if (a.key) acqRows.set(a.key, a);
+
+  list.hidden = rows.length === 0;
+  acqFitWrap();
+  const focused = dlogFocusKey(list);
+  list.innerHTML = acqListHtml(rows);
   dlogAfterRender(list, focused);
 
   const open = document.querySelector('section[data-pane="fetched"]')?.classList.contains('active');
@@ -9915,7 +9967,7 @@ document.getElementById('acq-list')?.addEventListener('click', event => {
   const toggle = event.target.closest('[data-dlog-toggle]');
   if (!toggle) return;
   const key = toggle.dataset.dlogToggle;
-  const card = toggle.closest('.acq-card');
+  const card = toggle.closest('.acq-card, .acq-q');
   if (dlog.open.has(key)) {
     dlog.open.delete(key);
     card?.classList.remove('has-log');
@@ -10132,11 +10184,19 @@ async function acqMenuAct(button) {
 }
 
 document.getElementById('acq-list')?.addEventListener('toggle', event => {
-  if (event.target.matches?.('details.acq-menu')) acqMenuToggled(event.target);
+  const t = event.target;
+  if (t.matches?.('details.acq-menu')) acqMenuToggled(t);
+  else if (t.matches?.('details.acq-more')) acqStore('acqQueueOpen', t.open ? '1' : '0');
+  else if (t.matches?.('details.acq-q')) acqRowsOpen[t.open ? 'add' : 'delete'](t.dataset.acqKey);
 }, true);
 document.getElementById('acq-list')?.addEventListener('click', event => {
   const button = event.target.closest?.('[data-acq-act]');
   if (button && !button.disabled) acqMenuAct(button);
+  const chip = event.target.closest?.('[data-acq-who]');
+  if (chip) {
+    acqStore('acqAsker', chip.dataset.acqWho || null);
+    loadAcquisitions();
+  }
 });
 
 // Fetched songs: the log folds under the row, read when it is first opened.

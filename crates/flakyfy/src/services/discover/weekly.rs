@@ -57,19 +57,15 @@ pub fn seed_score(artist: &TopArtist) -> f64 {
     1.0 + 3.0 * f64::from(artist.hearts) + 0.5 * f64::from(artist.plays.clamp(0, 20))
 }
 
-/// The keys of the songs the walk's account hearted or gave five stars.
+/// The library ids of the songs the walk's account hearted or gave five stars. Ids, not name
+/// keys: a song's tags can differ from the name Discover Weekly picked it by.
 pub fn hearts_of(library: &[Node]) -> HashSet<String> {
     library
         .iter()
         .filter(|song| {
             str_of(song, "starred").is_some_and(|at| !at.is_empty()) || int_of(song, "userRating") >= 5
         })
-        .map(|song| {
-            song_key(
-                str_of(song, "artist").unwrap_or(""),
-                str_of(song, "title").unwrap_or(""),
-            )
-        })
+        .filter_map(|song| str_of(song, "id").map(str::to_string))
         .collect()
 }
 
@@ -181,24 +177,18 @@ impl DiscoverWeekly {
         trash_previous(&self.store, trash.as_ref(), user, &present, &hearted, now).await;
     }
 
-    /// Notes which listed songs the account hearted (or gave five stars), as its walk shows.
+    /// Notes which Discover Weekly downloads (of any account's lists) the account hearted or gave
+    /// five stars, as its walk shows: one account's heart keeps a song another account was given.
     pub fn note_walk(&self, user: &str, library: &[Node]) {
-        let state = self.store.get(user);
-        let listed: HashSet<&str> = state
-            .list
-            .iter()
-            .chain(state.previous.iter())
-            .map(|pick| pick.key.as_str())
-            .collect();
+        let listed = self.store.fetched_ids();
         if listed.is_empty() {
             return;
         }
         let mut hearted: Vec<String> = hearts_of(library)
             .into_iter()
-            .filter(|key| listed.contains(key.as_str()))
+            .filter(|id| listed.contains(id))
             .collect();
         hearted.sort();
-        hearted.dedup();
         self.store.note_hearted(user, hearted);
     }
 
@@ -665,6 +655,20 @@ mod tests {
         let list = store.get("anna").list;
         assert_eq!(list[0].library_id.as_deref(), Some("7"));
         assert_eq!(list[1].library_id, None);
+    }
+
+    #[test]
+    fn hearts_are_the_ids_of_starred_or_five_star_songs_whatever_their_tags_say() {
+        let songs: Vec<Node> = [
+            r#"{"id":"1","artist":"A","title":"T - Remastered","starred":"2026-01-01T00:00:00Z"}"#,
+            r#"{"id":"2","artist":"B","title":"U","userRating":5}"#,
+            r#"{"id":"3","artist":"C","title":"V","userRating":4}"#,
+        ]
+        .iter()
+        .map(|json| Node::parse(json).unwrap())
+        .collect();
+        let hearted = hearts_of(&songs);
+        assert!(hearted.contains("1") && hearted.contains("2") && !hearted.contains("3"));
     }
 
     #[test]

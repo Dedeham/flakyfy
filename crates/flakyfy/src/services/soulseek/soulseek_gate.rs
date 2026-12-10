@@ -616,6 +616,9 @@ fn keyless_isrc(kept: VerificationResult, recording: String) -> VerificationResu
     }
 }
 
+/// The start of the evidence a clip that heard another song or version leaves on a kept file.
+const CLIP_SAYS_ANOTHER: &str = "the catalog's clip says another";
+
 /// The deny and refusal words for a keyless refusal.
 fn not_the_song_words(version: Option<&str>) -> String {
     match version {
@@ -669,11 +672,12 @@ pub(super) fn keyless_lands(
     }
 }
 
-/// A file AcoustID (with a key) has no entry for: the one verdict the catalog's clip and ISRC
-/// are asked about as a second opinion.
+/// A file AcoustID (with a key) has no entry for, or could not be asked about (an outage, a rate
+/// limit, a refused key): the verdicts the catalog's clip and ISRC are asked about as a second
+/// opinion, so a wrong file never passes unchecked just because the lookup failed.
 pub(super) fn is_no_entry(verdict: &VerificationResult) -> bool {
-    verdict.verdict == VerificationVerdict::Inconclusive
-        && verdict.reason == flakyfy_core::fingerprint::InconclusiveReason::NoEntry
+    use flakyfy_core::fingerprint::InconclusiveReason::{LookupFailed, NoEntry};
+    verdict.verdict == VerificationVerdict::Inconclusive && matches!(verdict.reason, NoEntry | LookupFailed)
 }
 
 /// What the catalog's clip and ISRC add to a NoEntry verdict of an install with a key: the clip
@@ -691,8 +695,11 @@ pub(super) fn second_opinion_lands(read: KeylessRead, kept: VerificationResult) 
             keyless_isrc(kept, recording),
             "its ISRC names the song's recording",
         ),
-        KeylessRead::Says(KeylessSays::NotTheSong { .. }) => VerificationResult {
-            evidence: Some("the catalog's clip says another song".to_string()),
+        KeylessRead::Says(KeylessSays::NotTheSong { version }) => VerificationResult {
+            evidence: Some(match version {
+                Some(title) => format!("{CLIP_SAYS_ANOTHER} version: {title}"),
+                None => format!("{CLIP_SAYS_ANOTHER} song"),
+            }),
             ..kept
         },
         KeylessRead::Says(KeylessSays::Neither) | KeylessRead::Wait(_) => kept,
@@ -720,6 +727,20 @@ pub(super) fn keyless_r(
 /// The downloads log's line for a file the keyless step confirmed. A file kept unproven is
 /// logged by `log_unproven`.
 pub(super) fn keyless_note(base: &BaseDownloadService, track_key: &str, kept: &VerificationResult) {
+    if let Some(said) = kept
+        .evidence
+        .as_deref()
+        .filter(|e| e.starts_with(CLIP_SAYS_ANOTHER))
+    {
+        // Kept without a Review question (none asked or none possible): leave the trace.
+        base.log_step(
+            track_key,
+            acquisition_event_kinds::CHECK,
+            "The catalog's clip heard another song",
+            Some(&format!("The file was kept; {said}")),
+        );
+        return;
+    }
     if kept.verdict != VerificationVerdict::Confirmed {
         return;
     }
@@ -977,6 +998,11 @@ impl SoulseekDownloadService {
                 .await;
             if let (AcquisitionOrigin::AlbumHeart, Some((title, seconds))) = (gate.origin, &album_file) {
                 check.verdict = album_track_verdict(gate, &check, &download.song, title.as_deref(), *seconds);
+            }
+            if let GateVerdict::Accept { by, .. } = &check.verdict
+                && download.accepted.is_none()
+            {
+                download.accepted = Some(format!("{} gate: {by:?}", gate.origin.name()));
             }
             let (text, detail) = gate_words(gate, &check.verdict);
             base.log_step_heard(
@@ -2133,7 +2159,7 @@ pub(crate) fn move_to_hold(base: &BaseDownloadService, song: &Song, path: &str) 
     std::fs::create_dir_all(&folder).ok()?;
     let target = folder.join(format!("{}-{}", new_guid(), file_name(path)));
     if std::fs::rename(path, &target).is_err() {
-        std::fs::copy(path, &target).ok()?;
+        super::copy_whole(Path::new(path), &target).ok()?;
         let _ = std::fs::remove_file(path);
     }
     Some(target.to_string_lossy().to_string())
@@ -2281,6 +2307,31 @@ mod keyless_lands_tests {
         assert_eq!(isrc.recording_id.as_deref(), Some("rec-1"));
     }
 
+    fn lookup_failed() -> VerificationResult {
+        VerificationResult {
+            reason: flakyfy_core::fingerprint::InconclusiveReason::LookupFailed,
+            ..no_entry()
+        }
+    }
+
+    #[test]
+    fn a_failed_acoustid_lookup_gets_the_same_second_opinion_as_no_entry() {
+        assert!(is_no_entry(&lookup_failed()));
+        let song = second_opinion_lands(KeylessRead::Says(KeylessSays::Song), lookup_failed());
+        assert_eq!(song.verdict, VerificationVerdict::Confirmed);
+        let other = second_opinion_lands(
+            KeylessRead::Says(KeylessSays::NotTheSong { version: None }),
+            lookup_failed(),
+        );
+        assert_eq!(other.verdict, VerificationVerdict::Inconclusive);
+        assert_eq!(
+            other.evidence.as_deref(),
+            Some("the catalog's clip says another song")
+        );
+        let nothing = second_opinion_lands(KeylessRead::Says(KeylessSays::Neither), lookup_failed());
+        assert_eq!(nothing, lookup_failed());
+    }
+
     #[test]
     fn a_clip_that_says_another_song_never_refuses_a_file_with_a_key_it_is_kept_and_said() {
         let read = KeylessRead::Says(KeylessSays::NotTheSong { version: None });
@@ -2295,6 +2346,17 @@ mod keyless_lands_tests {
             kept.evidence.as_deref(),
             Some("the catalog's clip says another song")
         );
+    }
+
+    #[test]
+    fn a_clip_that_heard_another_version_names_it_in_the_evidence() {
+        let read = KeylessRead::Says(KeylessSays::NotTheSong {
+            version: Some("Live at Hall".into()),
+        });
+        let kept = second_opinion_lands(read, no_entry());
+        let said = kept.evidence.as_deref().unwrap();
+        assert!(said.starts_with(CLIP_SAYS_ANOTHER), "{said}");
+        assert!(said.contains("Live at Hall"), "{said}");
     }
 
     #[test]

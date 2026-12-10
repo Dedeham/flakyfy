@@ -1768,7 +1768,7 @@ async fn learn_from_scrobbles(
             let ended = state.listening.now_playing(&username, song_id, Utc::now());
             listening::write_settled(state.listening.clone(), state.last_fm.clone(), ended);
         }
-        if !completed && !last_fm_takes {
+        if !completed && !last_fm_takes && !listening {
             continue;
         }
         // A client that sends the same completed play again is not playing it again.
@@ -1806,6 +1806,22 @@ async fn learn_from_scrobbles(
             song.duration,
         );
         if !completed {
+            if listening {
+                let client = call.param_opt("c").unwrap_or("");
+                let user_agent = call.header("user-agent").unwrap_or_default();
+                state.listening.describe_current(
+                    &username,
+                    song_id,
+                    listening::NowDetails {
+                        title: song.title.clone(),
+                        artist: song.artist.clone(),
+                        album: song.album.clone(),
+                        cover_id: details.cover_art.clone().unwrap_or_else(|| song.id.clone()),
+                        client: client.to_string(),
+                        platform: listening::platform_of(&user_agent, client).to_string(),
+                    },
+                );
+            }
             if last_fm_takes {
                 state.last_fm_scrobbles.now_playing(&username, track);
             }

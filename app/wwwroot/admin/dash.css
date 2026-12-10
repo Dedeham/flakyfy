@@ -2694,6 +2694,9 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 }
 .update-command .btn { flex: 0 0 auto; }
 .info-card p.update-fine { font-size: var(--t-meta); color: var(--text-muted); }
+/* A long command inside a sentence wraps over several lines: as inline code its frame would cover
+   the lines around it, so it stands on its own lines as one box. */
+#update-image-command { display: block; width: fit-content; max-width: 100%; margin-top: 6px; overflow-wrap: anywhere; }
 #update-card { scroll-margin-top: var(--s-xl); }
 #update-card:focus:not(:focus-visible) { outline: none; }
 #update-card.is-pointed { animation: card-pointed 1.8s var(--ease) forwards; }

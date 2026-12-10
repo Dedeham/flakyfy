@@ -4363,3 +4363,19 @@ async fn a_resumed_holds_files_on_a_share_that_is_away_hold_again_with_every_fil
     assert!(walk.slskd.searches().is_empty(), "{:?}", walk.slskd.searches());
     assert!(std::path::Path::new(&path).is_file());
 }
+
+#[test]
+fn a_copy_that_fails_leaves_no_half_file_but_keeps_a_target_that_was_there() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let target = dir.path().join("half.flac");
+    let full = || {
+        std::fs::write(&target, b"half").expect("partial written");
+        Err(std::io::Error::other("no space left on device"))
+    };
+    assert!(super::copy_cleaning(&target, full).is_err());
+    assert!(!target.exists(), "the partial copy is removed");
+
+    std::fs::write(&target, b"old").expect("a file already there");
+    assert!(super::copy_cleaning(&target, || Err(std::io::Error::other("no space left"))).is_err());
+    assert_eq!(std::fs::read(&target).expect("kept"), b"old");
+}

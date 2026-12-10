@@ -259,6 +259,13 @@ async fn the_list_leaves_logs_out_and_the_log_route_reads_the_saved_one_or_the_l
         .await
         .json();
     assert_eq!(none["kept"], "none");
+    // An entry that is no longer listed is told apart from one whose log was let go.
+    assert_eq!(none["why"], "forgotten");
+    let no_time = dash
+        .get(token, "/api/admin/downloads/log?key=soulseek:gone")
+        .await
+        .json();
+    assert_eq!(no_time["why"], "unknown");
 }
 
 #[tokio::test]

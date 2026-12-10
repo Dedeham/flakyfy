@@ -195,10 +195,14 @@ impl LibraryActionPlaylistWorker {
         stopping: &CancellationToken,
         owner: &LibraryActionPolicy,
     ) -> i32 {
-        let tracks = self.api.list_tracks(&playlist.id).await;
-        if tracks.is_empty() {
-            return 0;
-        }
+        let tracks = match self.api.list_tracks(&playlist.id).await {
+            Ok(tracks) if !tracks.is_empty() => tracks,
+            Ok(_) => return 0,
+            Err(message) => {
+                warn!("Could not list tracks in playlist {}: {message}", playlist.id);
+                return 0;
+            }
+        };
 
         let mut consumed: Vec<String> = Vec::new();
         let mut applied = 0;
@@ -258,7 +262,9 @@ impl LibraryActionPlaylistWorker {
     /// is skipped rather than deleting whatever now sits at its old position. The delete is one
     /// bulk call because two sequential single deletes renumber between them.
     async fn remove_tracks(&self, playlist_id: &str, media_file_ids: &[String]) {
-        let current = self.api.list_tracks(playlist_id).await;
+        let Ok(current) = self.api.list_tracks(playlist_id).await else {
+            return;
+        };
         let positions: Vec<String> = current
             .into_iter()
             .filter(|track| media_file_ids.contains(&track.media_file_id))

@@ -348,7 +348,7 @@ impl SoulseekDownloadService {
         let local = combine(&job_dir, file_name(&import.path));
         if std::fs::rename(&import.path, &local).is_err() {
             // Another volume: copied, then the import removed.
-            std::fs::copy(&import.path, &local)?;
+            copy_whole(Path::new(&import.path), Path::new(&local))?;
             std::fs::remove_file(&import.path)?;
         }
         BaseDownloadService::try_remove_empty_parents(
@@ -888,6 +888,7 @@ impl SoulseekDownloadService {
                         verdict.apply_tags_to(&mut download.song);
                         download.song.verification = Some(Box::new(verdict));
                         download.fetched_video = Some(video_id.clone());
+                        download.fetched_from = Some("YouTube".to_string());
                         return Ok(path);
                     }
                     FileJudged::Hold(held) => return Err(held.into()),
@@ -2520,6 +2521,7 @@ impl SoulseekDownloadService {
                         )),
                         verdict.heard(),
                     );
+                    download.fetched_from = Some("Soulseek".to_string());
                     return Ok(accept(&mut download.song, local_path, hit, verdict, None));
                 }
 
@@ -2642,6 +2644,7 @@ impl SoulseekDownloadService {
                     )),
                 );
                 let estimate = kept.spectrum.estimate.clone();
+                download.fetched_from = Some("Soulseek".to_string());
                 return Ok(accept(
                     &mut download.song,
                     kept.path,
@@ -4334,6 +4337,24 @@ fn discard_rejected_download(path: &str, attempt_started_utc: DateTime<Utc>) {
     }
 }
 
+/// A copy that never leaves half a file: when it fails (a full disk), the partial target it made is
+/// removed, so nothing later takes it for the song. A target that was already there stays.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<u64> {
+    copy_cleaning(to, || std::fs::copy(from, to))
+}
+
+fn copy_cleaning(to: &Path, copy: impl FnOnce() -> std::io::Result<u64>) -> std::io::Result<u64> {
+    let existed = to.exists();
+    let copied = copy();
+    if let Err(e) = &copied {
+        warn!("Could not copy to {}: {e}", to.display());
+        if !existed {
+            let _ = std::fs::remove_file(to);
+        }
+    }
+    copied
+}
+
 /// A refused file moved back to `back` (where it waits as a track of its album), else removed;
 /// swept with the job folders when neither can be done now.
 fn give_back_or_remove(path: &str, back: Option<&str>) {
@@ -4347,7 +4368,7 @@ fn give_back_or_remove(path: &str, back: Option<&str>) {
             let _ = std::fs::create_dir_all(folder);
         }
         let moved = std::fs::rename(path, back).is_ok()
-            || (std::fs::copy(path, back).is_ok() && std::fs::remove_file(path).is_ok());
+            || (copy_whole(Path::new(path), Path::new(back)).is_ok() && std::fs::remove_file(path).is_ok());
         if moved {
             info!("Gave the refused {path} back to {back}");
             return;

@@ -1052,6 +1052,33 @@ fn report_carries_the_top_candidates_their_penalties_and_the_fields() {
     assert_eq!(back.fields["album"].value.as_deref(), Some("Mezzanine"));
 }
 
+#[test]
+fn report_lists_a_release_found_through_several_recordings_once_the_best_scored() {
+    let (evidence, mut candidates) = fixture_a();
+    // The same Mezzanine release again, through a second recording with a slightly other title.
+    let mut again = candidates[2].clone();
+    again.recording_title = "Teardrop (2011 Remaster)".into();
+    candidates.push(again);
+    let plan = ReleaseChooser::choose(&evidence, &candidates, &MatchingSettings::default(), THIS_YEAR);
+
+    let report = plan.to_report();
+
+    assert_eq!(report.candidates.len(), 3, "{:?}", report.candidates);
+    let mezzanine: Vec<_> = report
+        .candidates
+        .iter()
+        .filter(|c| c.album == "Mezzanine")
+        .collect();
+    assert_eq!(mezzanine.len(), 1);
+    assert!(
+        report
+            .candidates
+            .windows(2)
+            .all(|w| w[0].distance <= w[1].distance),
+        "still best first"
+    );
+}
+
 // ---- the tag plan's own rules -----------------------------------------------------------
 
 #[test]

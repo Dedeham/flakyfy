@@ -978,3 +978,17 @@ async fn no_answer_from_navidrome_leaves_the_replacements_entry_as_it_was() {
     assert_eq!(answered, Some(true));
     assert_eq!(identity_entry(&journal).history_kept, Some(true));
 }
+
+#[test]
+fn a_busy_answer_does_not_consume_the_request() {
+    let busy = LibraryActionOutcome::said(LibraryActionState::Skipped, LibraryActionExecutor::BUSY_TEXT);
+    assert!(!busy.consumed());
+    assert!(LibraryActionOutcome::said(LibraryActionState::Skipped, "Delete is off").consumed());
+}
+
+#[test]
+fn only_a_wrong_song_or_wrong_version_drops_the_old_cover() {
+    assert!(!keeps_old_cover(LibraryAction::WrongSong));
+    assert!(!keeps_old_cover(LibraryAction::WrongVersion));
+    assert!(keeps_old_cover(LibraryAction::BetterQuality));
+}

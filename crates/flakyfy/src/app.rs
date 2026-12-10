@@ -349,6 +349,8 @@ pub struct AppInner {
     pub fetched_covers: Arc<crate::services::admin::FetchedCovers>,
     /// `DownloadHistoryService`: the fetched-songs log, `downloads-history.json` beside settings.json.
     pub download_history: Arc<DownloadHistoryService>,
+    /// `AccuracyStore`: where each file came from and how it fared, `accuracy.json`.
+    pub accuracy: Arc<crate::services::local::accuracy_store::AccuracyStore>,
     /// `DownloadConcurrency`: how many downloads transfer at once.
     pub download_concurrency: Arc<DownloadConcurrency>,
     /// `DownloadPicks`: copies picked in Find songs, waiting for their download.
@@ -1241,6 +1243,7 @@ impl Acquisition {
                         album_gates: Some(album_gates.clone()),
                         id_registry: Some(stores.external_id_registry.clone()),
                         lengths: clients.lengths.clone(),
+                        accuracy: Some(stores.accuracy.clone()),
                     },
                     SoulseekDownloadParts {
                         slskd: downloads.soulseek_client.clone(),
@@ -1964,6 +1967,7 @@ impl AdminSignIn {
 /// of settings.json).
 struct Stores {
     download_history: Arc<DownloadHistoryService>,
+    accuracy: Arc<crate::services::local::accuracy_store::AccuracyStore>,
     /// Told of every outside song whose file lands in the music folder.
     download_arrivals: Arc<DownloadArrivals>,
     /// The files downloads placed lately that the library server may not list yet,
@@ -2120,6 +2124,9 @@ impl Stores {
         notice_queue.fill_askers(|path, asked_at| download_history.entry_for_path_by(path, asked_at));
         Stores {
             download_history,
+            accuracy: Arc::new(crate::services::local::accuracy_store::AccuracyStore::new(
+                config_dir.join("accuracy.json"),
+            )),
             download_arrivals: Arc::new(DownloadArrivals::default()),
             recent_placements: Arc::new(crate::services::common::recent_placements::RecentPlacements::new(
                 Some(config_dir.join("recent-placements.json")),
@@ -3269,6 +3276,7 @@ impl LibraryActions {
         executor.use_kept_rechecks(acquisition.kept_rechecks.clone());
         executor.use_master(Arc::new(HeardMasterCheck::new(stores.heard_samples.clone())));
         executor.use_edit_written(stores.edit_written.clone());
+        executor.use_accuracy(stores.accuracy.clone());
         let rating_worker = Arc::new(LibraryActionRatingWorker::new(
             executor.clone(),
             navidrome.subsonic_proxy.clone(),
@@ -4578,6 +4586,7 @@ impl AppState {
                 crate::controllers::subsonic::places::places_file(&config_dir),
             )),
             lifetime,
+            accuracy: stores.accuracy,
             download_history: stores.download_history,
             download_concurrency: stores.download_concurrency,
             download_picks: stores.download_picks,
@@ -5162,6 +5171,7 @@ impl AppState {
             update_host: Arc::new(UpdateHost::new(config_dir.join("update"), Clock::system())),
             places: Arc::new(PlaceIndex::new(config_dir.join("places.bin"))),
             lifetime,
+            accuracy: stores.accuracy,
             download_history: stores.download_history,
             download_concurrency: stores.download_concurrency,
             download_picks: stores.download_picks,

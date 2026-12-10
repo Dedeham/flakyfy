@@ -52,6 +52,7 @@ use crate::services::fingerprint::heard_master_check::{HeardAudio, HeardMasterCh
 use crate::services::fingerprint::same_recording::same_recording;
 use crate::services::library::library_tag_edits::{self, song_tag_fields};
 use crate::services::library::replacement_handoff::ArrivedTags;
+use crate::services::local::accuracy_store::{AccuracyStore, Outcome as AccuracyOutcome};
 use crate::services::local::{ILocalLibraryService, LocalSongMapping};
 use crate::services::lyrics::{LyricsChoiceService, LyricsService, LyricsSidecarWriter};
 use crate::services::soulseek::soulseek_link::{OFFLINE_TEXT, SoulseekLinkState};
@@ -182,6 +183,15 @@ pub(crate) fn denied_source(
     })
 }
 
+/// The start of the reason a person's Wrong song report refuses a file with.
+const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
+
+/// Whether a replacement for `action` keeps the cover of the file it replaces. A Wrong song or
+/// Wrong version replaces a file that may carry the wrong picture, so its own cover is chosen.
+pub(crate) fn keeps_old_cover(action: LibraryAction) -> bool {
+    !matches!(action, LibraryAction::WrongSong | LibraryAction::WrongVersion)
+}
+
 /// Told the provider and external id of the replacement download the moment it is queued, so the
 /// upgrade queue can follow that download's progress.
 pub type OnReplacementQueued = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -208,6 +218,9 @@ pub struct LibraryActionRequest {
     /// song's version apart by sound: the copy is fetched as it is, and refused only when it is
     /// the very master of the song's file.
     pub picked: bool,
+    /// The weekly upgrade: it swaps the file for a better copy of the same recording, so it
+    /// answers no Review question about it (the question follows the file instead).
+    pub keeps_questions: bool,
     /// The name the action's record is written under (Library actions history, the dashboard's
     /// trash and the apps' getLibraryTrash read it). The allowlist and every other gate still
     /// read `username`.
@@ -234,6 +247,7 @@ impl LibraryActionRequest {
             only_source: None,
             anyway: None,
             picked: false,
+            keeps_questions: false,
             journal_name: JournalName::Asker,
             policy,
         }
@@ -323,7 +337,7 @@ impl LibraryActionOutcome {
         matches!(
             self.state,
             LibraryActionState::Applied | LibraryActionState::Skipped
-        )
+        ) && self.detail.as_deref() != Some(LibraryActionExecutor::BUSY_TEXT)
     }
 }
 
@@ -503,6 +517,8 @@ pub struct LibraryActionExecutor {
     identities: OnceLock<Arc<dyn ReplacementIdentity>>,
     /// Told of each file whose title is written in place.
     edit_written: OnceLock<Arc<EditWritten>>,
+    /// Where a verdict is counted against the file's source.
+    accuracy: OnceLock<Arc<AccuracyStore>>,
     /// What the last Check version requests found, newest first.
     version_checks: Mutex<std::collections::VecDeque<String>>,
 }
@@ -706,6 +722,7 @@ impl LibraryActionExecutor {
             version_checker: OnceLock::new(),
             identities: OnceLock::new(),
             edit_written: OnceLock::new(),
+            accuracy: OnceLock::new(),
             version_checks: Mutex::new(std::collections::VecDeque::new()),
             seams: Mutex::new(ExecutorSeams::default()),
         }
@@ -728,6 +745,11 @@ impl LibraryActionExecutor {
     /// Notes every file whose title is written in place in `written`. Once only.
     pub fn use_edit_written(&self, written: Arc<EditWritten>) {
         let _ = self.edit_written.set(written);
+    }
+
+    /// Counts every Wrong song, Wrong version and Keep in `store`. Once only.
+    pub fn use_accuracy(&self, store: Arc<AccuracyStore>) {
+        let _ = self.accuracy.set(store);
     }
 
     /// Judges every Better quality of a file a heart kept by that heart's own gate, and reads what
@@ -830,7 +852,37 @@ impl LibraryActionExecutor {
         LibraryActionOutcome::said(answer.state, answer.detail)
     }
 
+    /// Applies the action, then counts a Wrong song, Wrong version or Keep that took effect
+    /// against the provenance of the file it was about.
     pub async fn apply(
+        self: &Arc<Self>,
+        request: LibraryActionRequest,
+    ) -> anyhow::Result<LibraryActionOutcome> {
+        let verdict = match request.action {
+            LibraryAction::WrongSong => Some(AccuracyOutcome::WrongSong),
+            LibraryAction::WrongVersion => Some(AccuracyOutcome::WrongVersion),
+            LibraryAction::Keep => Some(AccuracyOutcome::Kept),
+            _ => None,
+        };
+        // Found before the action runs: a replacement puts another file where the original was.
+        let counted = match (verdict, self.accuracy.get()) {
+            (Some(verdict), Some(store)) if request.policy.on() => self
+                .resolver
+                .resolve(&request.navidrome_id)
+                .await
+                .map(|file| (Arc::clone(store), file.absolute_path, verdict)),
+            _ => None,
+        };
+        let outcome = self.apply_uncounted(request).await?;
+        if outcome.state == LibraryActionState::Applied
+            && let Some((store, path, verdict)) = counted
+        {
+            store.judge(&path, verdict);
+        }
+        Ok(outcome)
+    }
+
+    async fn apply_uncounted(
         self: &Arc<Self>,
         request: LibraryActionRequest,
     ) -> anyhow::Result<LibraryActionOutcome> {
@@ -1456,14 +1508,20 @@ impl LibraryActionExecutor {
             None,
             None,
         );
+        let arrived = replaced.as_ref().and_then(|r| r.arrived.clone());
+        let new_path = replaced.and_then(|r| r.new_path);
         if outcome.state == LibraryActionState::Applied
             && let Some(notices) = &self.notices
         {
-            notices.mark_acted(&request.navidrome_id);
+            if request.keeps_questions {
+                if let Some(new_path) = new_path.as_deref().filter(|new| *new != resolved.absolute_path) {
+                    notices.move_paths(&resolved.absolute_path, new_path);
+                }
+            } else {
+                notices.mark_acted(&request.navidrome_id);
+            }
         }
         self.journal.flush();
-        let arrived = replaced.as_ref().and_then(|r| r.arrived.clone());
-        let new_path = replaced.and_then(|r| r.new_path);
         // Off this call, which the rating and playlist workers wait on: it can take ten minutes.
         if outcome.state == LibraryActionState::Applied
             && let Some(new_path) = new_path.clone()
@@ -1649,6 +1707,31 @@ impl LibraryActionExecutor {
             )
             .await;
 
+        // Asked again for the same song: what a check refused for it before, and the videos
+        // refused for it, no longer keep the right file out. What a person reported stays.
+        if matches!(
+            request.action,
+            LibraryAction::WrongSong | LibraryAction::WrongVersion
+        ) {
+            let lifted = self
+                .rejected_peers
+                .forget_checks_for_song(&scope, REPORTED_WRONG_SONG);
+            let videos = self.ids.forget_refused_videos(
+                routing.artist.as_deref().unwrap_or_default(),
+                routing.title.as_deref().unwrap_or_default(),
+            );
+            if lifted > 0 || videos {
+                info!(
+                    "Library action {}: {lifted} refused file(s){} forgotten for '{} - {}', asked for again",
+                    action_name(request.action),
+                    if videos { " and its refused videos" } else { "" },
+                    original.artist,
+                    original.title
+                );
+            }
+        }
+        // Before the search, so the file the person called wrong is not picked again, and kept
+        // when no replacement is found: that file is still the wrong song. Put back lifts it.
         if request.action == LibraryAction::WrongSong
             && let Some(denied) = self.blacklist_source(original, request, &scope).await
         {
@@ -2567,7 +2650,7 @@ impl LibraryActionExecutor {
             scope,
             peer,
             file,
-            &format!("reported as the wrong song by {}", request.username),
+            &format!("{REPORTED_WRONG_SONG}{}", request.username),
             &format!("{} - {}", original.artist, original.title),
         )
     }
@@ -2717,7 +2800,9 @@ impl Admission {
         });
         let revealing = self.clone();
         let revealed: OnRevealed = Arc::new(move |path: &str| revealing.revealed(path));
-        LibraryActionExecutor::handoff_for(&self.original, identity, admit, Some(revealed))
+        let mut handoff = LibraryActionExecutor::handoff_for(&self.original, identity, admit, Some(revealed));
+        handoff.keep_old_cover = keeps_old_cover(self.action);
+        handoff
     }
 
     /// Judges the new file and, only when it passes, moves the original out. Called by the
@@ -2785,10 +2870,14 @@ impl Admission {
         if changed {
             return Ok(Some("found the original changed while it was downloading".into()));
         }
-        let moved =
-            executor
-                .quarantine
-                .move_file(&self.original, &self.music_root, self.action, &self.username);
+        // A Wrong song takes the wrong song's lyrics with it, so the new file looks its own up.
+        let moved = executor.quarantine.move_file_with_sidecars(
+            &self.original,
+            &self.music_root,
+            self.action,
+            &self.username,
+            self.action == LibraryAction::WrongSong,
+        );
         if !moved.moved {
             return Ok(Some(format!(
                 "could not take the original's place ({})",

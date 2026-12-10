@@ -641,6 +641,32 @@ impl RejectedPeerRegistry {
         lifted
     }
 
+    /// Lifts every refusal for the song `scope` names whose reason does not start with `keep`
+    /// (the ones a person reported stay). For a song asked for again, so a file a check refused
+    /// wrongly does not stay out for the rest of the TTL. Written at once; says how many went.
+    pub fn forget_checks_for_song(&self, scope: &SongScope, keep: &str) -> usize {
+        let removed = {
+            let mut lru = self.lru.lock();
+            let keys: Vec<String> = lru
+                .by_key
+                .iter()
+                .filter(|(_, (entry, _))| {
+                    entry.for_one_song() && !entry.reason.starts_with(keep) && entry.refuses_for(Some(scope))
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in &keys {
+                lru.forget(key);
+            }
+            keys.len()
+        };
+        if removed > 0 {
+            self.dirty.store(true, Ordering::SeqCst);
+            self.flush();
+        }
+        removed
+    }
+
     /// The recovery lever for a wrong denial. Flushes synchronously rather than waiting for
     /// the timer: a user who clears the list and immediately restarts the container must not
     /// get every entry back, which is what "cleared" would otherwise mean for ten seconds.
@@ -1316,5 +1342,31 @@ mod tests {
         *now.lock() = start + TimeDelta::days(30);
         assert!(!registry.is_denied(Some("peer1"), Some(FILE1)));
         assert_eq!(registry.count(), 0);
+    }
+
+    /// A song asked for again forgets what a check refused for it, never what a person reported,
+    /// and never another song's refusals.
+    #[test]
+    fn forget_checks_for_song_keeps_reports_and_other_songs() {
+        let registry = RejectedPeerRegistry::in_memory();
+        let scope = SongScope::of("soulseek", "id-1", "A", "B", None, Some(200));
+        let other = SongScope::of("soulseek", "id-2", "C", "D", None, Some(180));
+        registry.deny_for_song(&scope, Some("p1"), Some(FILE1), "is another recording", "A - B");
+        registry.deny_for_song(
+            &scope,
+            Some("p2"),
+            Some(FILE1),
+            "reported as the wrong song by me",
+            "A - B",
+        );
+        registry.deny_for_song(&other, Some("p3"), Some(FILE1), "is another recording", "C - D");
+
+        assert_eq!(
+            registry.forget_checks_for_song(&scope, "reported as the wrong song by "),
+            1
+        );
+        assert!(!registry.is_denied_for_song(Some(&scope), Some("p1"), Some(FILE1)));
+        assert!(registry.is_denied_for_song(Some(&scope), Some("p2"), Some(FILE1)));
+        assert!(registry.is_denied_for_song(Some(&other), Some("p3"), Some(FILE1)));
     }
 }

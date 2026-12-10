@@ -442,6 +442,11 @@ grep -qx 'COMPOSE_PROFILES=' "$work/flakyfy/.env" && grep -qx 'SPOTIFLAC_ENABLED
   && grep -qx 'docker compose --profile spotiflac rm -sf spotiflac' "$work/docker.log" \
   && pass "Mornye no takes its profile, its switch and its container away" || fail "Mornye no: $(grep -E 'COMPOSE_PROFILES|SPOTIFLAC_ENABLED' "$work/flakyfy/.env" | paste -sd ' ' -)"
 
+# README says ./install.sh: a clone must hold it executable (outside a git checkout there is no mode to read).
+if mode="$(git -C "$here" ls-files -s -- install.sh 2>/dev/null)" && [ -n "$mode" ]; then
+  case "$mode" in 100755*) pass "install.sh is executable in git, so ./install.sh runs after a clone" ;; *) fail "install.sh is not executable in git: $mode" ;; esac
+fi
+
 echo
 [ "$failures" = 0 ] && echo "All installer tests passed." || echo "$failures installer test(s) failed."
 [ "$failures" = 0 ]

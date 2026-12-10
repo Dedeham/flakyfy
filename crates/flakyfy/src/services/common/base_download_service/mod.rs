@@ -13,6 +13,7 @@
 
 mod library_sibling;
 mod placement;
+mod same_recording;
 mod tagging;
 
 #[cfg(test)]
@@ -978,6 +979,10 @@ pub struct BaseDownloadService {
     album_walks: Mutex<HashMap<String, RunningWalk>>,
     /// One permit: one download at a time inside the lock.
     download_lock: Semaphore,
+    /// The recordings placed lately, by MusicBrainz id, with when and where: the library server
+    /// lists a new file only after a scan, and this is what the next download of the same
+    /// recording is checked against meanwhile.
+    placed_recordings: Mutex<HashMap<String, (std::time::Instant, String)>>,
 
     identifier: OnceLock<Arc<ReleaseIdentifier>>,
 
@@ -1083,6 +1088,7 @@ impl BaseDownloadService {
             next_hold: AtomicU64::new(1),
             album_walks: Mutex::new(HashMap::new()),
             download_lock: Semaphore::new(1),
+            placed_recordings: Mutex::new(HashMap::new()),
             identifier: OnceLock::new(),
             library_sources: OnceLock::new(),
             disc_count_wait: Mutex::new(Self::DISC_COUNT_WAIT),
@@ -2202,6 +2208,46 @@ impl BaseDownloadService {
             ));
         }
         self.apply_loudness(&mut song, loudness, &landed_path).await;
+        // The fingerprint may name a recording the library already holds under other artist
+        // names (a re-upload under a fake artist): the same bar as the check before the
+        // download, but by the recording, and not for a download that exists to be a second copy.
+        if !is_cache
+            && options.replacement.is_none()
+            && !options.upgrade_search
+            && !options.place.keep_anyway
+            && (self.settings.current().subsonic.skip_owned_songs || options.prefetch)
+            && let Some(held) = self
+                .recording_already_held(&song, &requested.artist, &landed_path)
+                .await
+        {
+            info!(
+                "'{} - {}' is the same recording as {held}, already in your library; discarding the new copy",
+                song.artist, song.title
+            );
+            let _ = std::fs::remove_file(&landed_path);
+            self.track(|t| {
+                t.log(
+                    external_provider,
+                    external_id,
+                    acquisition_event_kinds::LIBRARY,
+                    "The same recording is already in your library, so no second copy",
+                    None,
+                )
+            });
+            self.track(|t| {
+                t.already_in_library(
+                    external_provider,
+                    external_id,
+                    Some(&song.artist),
+                    Some(&song.title),
+                    Some(&held),
+                )
+            });
+            if let Some(record) = record.as_ref() {
+                record.complete(&held, tokio::time::Instant::now());
+            }
+            return Ok(held);
+        }
         self.learn_disc_count(
             &mut song,
             &requested,
@@ -2437,6 +2483,9 @@ impl BaseDownloadService {
                 .as_ref()
                 .and_then(|grouping| grouping.album_id.as_deref());
             self.note_placed(values, &local_path, scope, album_id);
+        }
+        if !is_cache && options.replacement.is_none() {
+            self.note_recording_placed(&song, &local_path);
         }
 
         if let Some(record) = record.as_ref() {

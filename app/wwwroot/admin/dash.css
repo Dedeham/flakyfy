@@ -932,12 +932,19 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   animation: pane-in var(--t-card) var(--ease);
 }
 .inline-note.error { color: var(--bad); }
+/* The answer after an action in the In progress part takes the room of the heading's own words and
+ * shows only while it has something to say, so nothing under it moves. */
+#acq-wrap .set-head { display: grid; grid-template-columns: minmax(0, 1fr); }
+#acq-wrap .set-desc { grid-area: 2 / 1; transition: opacity var(--t-card) var(--ease); }
+#acq-wrap .set-head:has(> .acq-said.on) > .set-desc { opacity: 0; visibility: hidden; transition: none; }
+.acq-said { grid-area: 2 / 1; align-self: start; margin: var(--s-2xs) 0 0; visibility: hidden; animation: none; scroll-margin-top: 96px; }
+.acq-said.on { visibility: visible; animation: pane-in var(--t-card) var(--ease); }
 .inline-note.info .icon { color: var(--text-secondary); }
 .set-ctrl > .inline-note, .set-row > .inline-note { margin: 0; }
 .genre-preset-actions + .inline-note, .detect-list + .inline-note, .config-table + .inline-note { display: flex; }
 
 /* Loading, empty and failed: an icon and a sentence, the same everywhere. */
-.state {
+.state:not(.dl-badge) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -949,7 +956,7 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
   line-height: 1.5;
   text-align: center;
 }
-.state .icon { width: 20px; height: 20px; flex-shrink: 0; }
+.state:not(.dl-badge) .icon { width: 20px; height: 20px; flex-shrink: 0; }
 .state-empty .icon { color: var(--mute); }
 .state-error { color: var(--bad); }
 .state-error .icon { color: var(--bad); }

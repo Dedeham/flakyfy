@@ -125,6 +125,13 @@ impl AcquisitionWorker {
     }
 
     async fn run_one(&self, request: Arc<AcquisitionRequest>) {
+        // A panic after the download (joiners, family settle) unwinds this task: the claim would
+        // stay held and the completion never set. The guard ends both then; on the normal paths
+        // both are already done and it changes nothing.
+        let _ends = EndsOnUnwind {
+            queue: &self.queue,
+            request: &request,
+        };
         // Per-item catch is mandatory: one failure must not stop the worker. A panic in the
         // download path is caught too, so the claim and the waiters are still settled.
         //

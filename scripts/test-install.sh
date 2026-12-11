@@ -109,11 +109,13 @@ images() {
 expect_images() { # name, wanted images line
   [ "$(images)" = "$2" ] && pass "$1" || fail "$1: $(images) (want $2)"
 }
-# A setting's value as Compose reads it: the last line wins, surrounding quotes come off.
+# A setting's value as Compose reads it: the last line wins, a surrounding pair of quotes comes off.
 value_of() {
   local line
   line="$(tr -d '\r' < "$1" | grep "^$2=" | tail -n 1)" || return 1
-  line="${line#*=}"; line="${line%\"}"; echo "${line#\"}"
+  line="${line#*=}"
+  case "$line" in \"*\" | \'*\') line="${line:1:${#line}-2}" ;; esac
+  echo "$line"
 }
 pass() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; failures=$((failures + 1)); }
@@ -408,7 +410,7 @@ grep -qx 'SLSKD_ENABLED=true' "$work/flakyfy/.env" && grep -qx 'DOWNLOAD_SOURCE=
 fresh
 known_navidrome
 run_with "${BEFORE_SOULSEEK[@]}" "" "" "" "akey123"
-grep -q 'From January 1, 2027 AcoustID needs your own free key' "$work/out.log" && grep -qx 'ACOUSTID_USER_KEY="akey123"' "$work/flakyfy/.env" \
+grep -q 'From January 1, 2027 AcoustID needs your own free key' "$work/out.log" && grep -qx "ACOUSTID_USER_KEY='akey123'" "$work/flakyfy/.env" \
   && pass "a typed AcoustID user key is written" || fail "AcoustID key: $(grep ACOUSTID_USER_KEY "$work/flakyfy/.env")"
 fresh
 known_navidrome "DOWNLOAD_SOURCE=YouTube" "ACOUSTID_USER_KEY=kept"
@@ -426,7 +428,7 @@ known_navidrome
 run_with "${BEFORE_SOULSEEK[@]}" "" "y" "https://registry.example/index.json"
 grep -q 'about 2 GB' "$work/out.log" && grep -qx 'COMPOSE_PROFILES=spotiflac' "$work/flakyfy/.env" \
   && grep -qx 'SPOTIFLAC_ENABLED=true' "$work/flakyfy/.env" && grep -qx 'SPOTIFLAC_URL=http://spotiflac:8000' "$work/flakyfy/.env" \
-  && grep -qx 'SPOTIFLAC_REGISTRIES="https://registry.example/index.json"' "$work/flakyfy/.env" \
+  && grep -qx "SPOTIFLAC_REGISTRIES='https://registry.example/index.json'" "$work/flakyfy/.env" \
   && [ -n "$(value_of "$work/flakyfy/.env" SPOTIFLAC_WEB_TOKEN)" ] \
   && grep -qx 'DOWNLOAD_SOURCE=SoulseekThenYouTube' "$work/flakyfy/.env" && grep -qx 'SLSKD_ENABLED=false' "$work/flakyfy/.env" \
   && pass "Mornye yes with no Soulseek login: Mornye alone, then YouTube" || fail "Mornye yes: $(grep -E 'COMPOSE_PROFILES|SPOTIFLAC|DOWNLOAD_SOURCE|SLSKD_ENABLED' "$work/flakyfy/.env" | paste -sd ' ' -)"
@@ -441,6 +443,33 @@ run_with "${BEFORE_SOULSEEK[@]}" "" "" "" "n"
 grep -qx 'COMPOSE_PROFILES=' "$work/flakyfy/.env" && grep -qx 'SPOTIFLAC_ENABLED=false' "$work/flakyfy/.env" \
   && grep -qx 'docker compose --profile spotiflac rm -sf spotiflac' "$work/docker.log" \
   && pass "Mornye no takes its profile, its switch and its container away" || fail "Mornye no: $(grep -E 'COMPOSE_PROFILES|SPOTIFLAC_ENABLED' "$work/flakyfy/.env" | paste -sd ' ' -)"
+
+# README says ./install.sh: a clone must hold it executable (outside a git checkout there is no mode to read).
+if mode="$(git -C "$here" ls-files -s -- ../install.sh 2>/dev/null)" && [ -n "$mode" ]; then
+  case "$mode" in 100755*) pass "install.sh is executable in git, so ./install.sh runs after a clone" ;; *) fail "install.sh is not executable in git: $mode" ;; esac
+fi
+
+# Secrets are written in single quotes, which Compose reads literally: $, " and \ survive.
+tricky='pa$word"x\y'
+fresh
+known_navidrome "SLSKD_SOULSEEK_USERNAME=someone"
+run_with "${BEFORE_SOULSEEK[@]}" "" "$tricky"
+grep -qxF "SLSKD_SOULSEEK_PASSWORD='$tricky'" "$work/flakyfy/.env" \
+  && pass "a password with a dollar sign, a double quote and a backslash is written in single quotes" \
+  || fail "tricky password: $(grep SLSKD_SOULSEEK_PASSWORD "$work/flakyfy/.env")"
+run
+grep -qxF "SLSKD_SOULSEEK_PASSWORD='$tricky'" "$work/flakyfy/.env" \
+  && pass "that password reads back unchanged on a re-run" || fail "re-run changed it: $(grep SLSKD_SOULSEEK_PASSWORD "$work/flakyfy/.env")"
+fresh
+known_navidrome "SLSKD_SOULSEEK_USERNAME=someone" 'SLSKD_SOULSEEK_PASSWORD="old pass"'
+run
+grep -qxF "SLSKD_SOULSEEK_PASSWORD='old pass'" "$work/flakyfy/.env" \
+  && pass "an older double-quoted password still reads back" || fail "old quoting: $(grep SLSKD_SOULSEEK_PASSWORD "$work/flakyfy/.env")"
+fresh
+known_navidrome "SLSKD_SOULSEEK_USERNAME=someone"
+run_with "${BEFORE_SOULSEEK[@]}" "" "it's" "fine"
+{ grep -q "single quote" "$work/out.log" && grep -qxF "SLSKD_SOULSEEK_PASSWORD='fine'" "$work/flakyfy/.env"; } \
+  && pass "a value with a single quote is refused and asked again" || fail "single quote not refused: $(grep SLSKD_SOULSEEK_PASSWORD "$work/flakyfy/.env")"
 
 echo
 [ "$failures" = 0 ] && echo "All installer tests passed." || echo "$failures installer test(s) failed."

@@ -530,6 +530,17 @@ fn a_save_leaves_out_songs_rated_one_star_or_found_unplayable_meanwhile() {
     assert_eq!(titles(&saved.reserve), ["Spare"]);
 }
 
+/// A one star that was a command, carried out and put back to 0, no longer keeps the song off the radio.
+#[test]
+fn lifting_a_ban_by_song_id_lets_the_song_back() {
+    let fixture = StateFixture::new(None, None);
+    assert!(fixture.store.set_radio_ban("alice", "id-1", "A", "Rated", true));
+    assert!(!fixture.store.lift_radio_ban_by_id("alice", "id-2"));
+    assert!(fixture.store.lift_radio_ban_by_id("alice", "id-1"));
+    assert!(fixture.store.get_user("alice").radio_bans.is_empty());
+    assert!(!fixture.store.lift_radio_ban_by_id("alice", "id-1"));
+}
+
 /// A song held out because it would not play comes back once its time is up.
 #[test]
 fn a_song_whose_hold_has_passed_is_saved() {

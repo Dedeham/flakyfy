@@ -5,14 +5,15 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use flakyfy_core::settings::{AppSettings, GeneratedPlaylistSettings, SubsonicSettings};
+use flakyfy_core::settings::{AppSettings, GeneratedPlaylistSettings, RadioSourceSettings, SubsonicSettings};
 use serde_json::Value;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::test_app::{app, get};
-use crate::app::AppState;
+use crate::app::{AppState, TestServices};
 use crate::http::pipeline::App;
+use crate::services::test_support::{Matching, Routes};
 
 const AUTH: &str = "u=alice&t=token&s=salt&v=1.16.1&c=test";
 
@@ -103,31 +104,73 @@ impl Respond for GroupsNavidrome {
     }
 }
 
-async fn groups_app() -> (MockServer, App) {
+/// A Deezer that relates every seed to one neighbour with two songs, so Discover Weekly is made
+/// from this answer and not from the live api.deezer.com.
+async fn deezer() -> MockServer {
+    Routes::new(
+        vec![
+            (
+                "/search/artist",
+                vec![r#"{"data":[{"id":5,"name":"Seed","nb_album":3,"nb_fan":9}]}"#],
+            ),
+            (
+                "/artist/5/related",
+                vec![r#"{"data":[{"id":8,"name":"Neighbour","nb_album":2,"nb_fan":4}]}"#],
+            ),
+            (
+                "/artist/8/top",
+                vec![
+                    r#"{"data":[
+      {"id":1,"title":"First","readable":true,"duration":200,"artist":{"id":8,"name":"Neighbour"},"album":{"id":2,"title":"Rec"}},
+      {"id":2,"title":"Second","readable":true,"duration":190,"artist":{"id":8,"name":"Neighbour"},"album":{"id":2,"title":"Rec"}}
+    ]}"#,
+                ],
+            ),
+        ],
+        Matching::IgnoreCase,
+    )
+    .serve()
+    .await
+}
+
+/// The app, with the two mock servers it asks (kept so they keep answering).
+async fn groups_app() -> ((MockServer, MockServer), App) {
     let server = MockServer::builder().start().await;
     Mock::given(any())
         .respond_with(GroupsNavidrome)
         .mount(&server)
         .await;
-    let state = AppState::for_tests(AppSettings {
-        subsonic: SubsonicSettings {
-            url: Some(server.uri()),
-            auto_detect_download_path: false,
+    let deezer = deezer().await;
+    let state = AppState::for_tests_with(
+        AppSettings {
+            subsonic: SubsonicSettings {
+                url: Some(server.uri()),
+                auto_detect_download_path: false,
+                ..Default::default()
+            },
+            generated_playlists: GeneratedPlaylistSettings {
+                enabled: true,
+                years: true,
+                artists: true,
+                artist_count: 1,
+                new_releases: false,
+                popular_now: false,
+                charts: String::new(),
+                ..Default::default()
+            },
+            // Only the mock Deezer answers: no other source is asked over the network.
+            radio_sources: RadioSourceSettings {
+                you_tube_music: false,
+                ..Default::default()
+            },
             ..Default::default()
         },
-        generated_playlists: GeneratedPlaylistSettings {
-            enabled: true,
-            years: true,
-            artists: true,
-            artist_count: 1,
-            new_releases: false,
-            popular_now: false,
-            charts: String::new(),
+        TestServices {
+            deezer_base_url: Some(deezer.uri()),
             ..Default::default()
         },
-        ..Default::default()
-    });
-    (server, app(&state))
+    );
+    ((server, deezer), app(&state))
 }
 
 /// The Flakyfy rows of getPlaylists as (name, octoGroup, octoList), once the mixes are counted.

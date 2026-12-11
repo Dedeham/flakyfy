@@ -338,6 +338,26 @@ impl LastFmRadioStateStore {
         true
     }
 
+    /// Lifts the ban on one song id, for when its one star was a command that has been carried out
+    /// and the rating put back to 0. Returns whether a ban was lifted.
+    pub fn lift_radio_ban_by_id(&self, username: &str, song_id: &str) -> bool {
+        if dotnet::is_blank(username) || song_id.is_empty() {
+            return false;
+        }
+        let mut guard = self.state.lock();
+        let state = self.load_locked(&mut guard);
+        let Some(user) = state.get_mut(&user_key(username)) else {
+            return false;
+        };
+        let before = user.radio_bans.len();
+        user.radio_bans.retain(|ban| ban.song_id != song_id);
+        if user.radio_bans.len() == before {
+            return false;
+        }
+        self.save_locked(state);
+        true
+    }
+
     /// The keys of the songs this user rated one star, without copying the rest of their state.
     pub fn radio_ban_keys(&self, username: &str) -> IgnoreCaseKeys {
         let mut guard = self.state.lock();

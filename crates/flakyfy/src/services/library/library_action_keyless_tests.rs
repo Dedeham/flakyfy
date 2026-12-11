@@ -703,3 +703,27 @@ async fn a_keyed_wrong_song_the_original_of_which_acoustid_cannot_settle_is_held
     let other = rig.staged("Other.mp3", &varied(3, 1200));
     assert_eq!(admission.admit(&other).await.expect("ran"), None);
 }
+
+/// The outside songs forgotten before a download that then failed are linked to the original
+/// again, once; a later call has nothing left to restore.
+#[tokio::test]
+async fn a_failed_replacement_gives_the_original_its_forgotten_mappings_back() {
+    let rig = rig(false, true).await;
+    let admission = rig.admission(&rig.request(SONG)).await;
+    admission.forgotten.lock().push(LocalSongMapping {
+        external_provider: "deezer".into(),
+        external_id: "dz-1".into(),
+        local_path: "/elsewhere/Song.flac".into(),
+        ..Default::default()
+    });
+    assert!(rig.actions.library.get_mappings().await.is_empty());
+
+    admission.restore_forgotten().await;
+    admission.restore_forgotten().await;
+
+    let mappings = rig.actions.library.get_mappings().await;
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].external_id, "dz-1");
+    assert_eq!(mappings[0].local_path, rig.original.absolute_path);
+    assert!(admission.forgotten.lock().is_empty());
+}

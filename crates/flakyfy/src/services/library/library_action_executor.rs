@@ -1953,22 +1953,14 @@ impl LibraryActionExecutor {
         .await;
 
         let quarantine_path = || admission.quarantine_path.lock().clone();
+        // Every way out but a finished swap leaves the original's outside songs as they were.
+        if attempt.is_err() {
+            admission.restore_forgotten().await;
+        }
         let replacement = match attempt {
             Ok(replacement) => replacement.unwrap_or_default(),
             Err(e) if e.downcast_ref::<KeptUpgradeWaits>().is_some() => {
                 // Nothing moved: the kept file stays as it is, with the outside songs it had.
-                let forgotten = std::mem::take(&mut *admission.forgotten.lock());
-                if !forgotten.is_empty()
-                    && let Err(e) = self
-                        .library
-                        .restore_mappings(&forgotten, &original.absolute_path)
-                        .await
-                {
-                    warn!(
-                        "The outside songs of {} could not be linked to it again: {e}",
-                        original.absolute_path
-                    );
-                }
                 info!(
                     "Library action {}: the copy for the kept {} could not be judged now; it waits for the next check",
                     action_name(request.action),
@@ -2074,6 +2066,7 @@ impl LibraryActionExecutor {
             match admission.admit(&replacement).await {
                 Ok(None) => {}
                 Ok(Some(late)) => {
+                    admission.restore_forgotten().await;
                     self.log_refused(request, original, &late);
                     if !replacement.is_empty() {
                         try_delete(&replacement);
@@ -2082,6 +2075,7 @@ impl LibraryActionExecutor {
                 }
                 Err(e) => {
                     // Any other failure after the download.
+                    admission.restore_forgotten().await;
                     return match quarantine_path() {
                         None => Replaced::failed(format!(
                             "Could not find a replacement ({e}), so nothing changed.{}",
@@ -2915,6 +2909,24 @@ impl Admission {
             executor.quarantine.record_mappings(trashed, &forgotten);
         }
         Ok(None)
+    }
+
+    /// Links the original to the outside songs forgotten before a download that failed. Whatever
+    /// `admit` took for the quarantine is no longer here, so a finished swap restores nothing.
+    async fn restore_forgotten(&self) {
+        let forgotten = std::mem::take(&mut *self.forgotten.lock());
+        if !forgotten.is_empty()
+            && let Err(e) = self
+                .executor
+                .library
+                .restore_mappings(&forgotten, &self.original.absolute_path)
+                .await
+        {
+            warn!(
+                "The outside songs of {} could not be linked to it again: {e}",
+                self.original.absolute_path
+            );
+        }
     }
 
     /// Written the moment the replacement is in the original's place, so a restart after it

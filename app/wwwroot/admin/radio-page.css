@@ -3,12 +3,15 @@
 .src-row { align-items: center; }
 .src-row .set-info { min-height: 4.5rem; }
 .src-err, .src-samples { min-height: 1.25em; overflow-wrap: anywhere; }
+/* A source's state as a small pill, the dashboard's badge look; one tone per data-state. */
 .src-pill {
-  display: inline-block; min-width: 6.5rem; text-align: center; padding: 0.15rem 0.6rem;
-  border-radius: var(--r-pill); background: var(--surface-2); font-size: 0.85em;
+  display: inline-block; flex: none; min-width: 6rem; text-align: center; white-space: nowrap;
+  height: 20px; line-height: 20px; padding: 0 9px; border-radius: var(--r-pill);
+  font-size: 10.5px; font-weight: 500; background: var(--badge-bg); color: var(--badge-ink, var(--text-muted));
 }
-.src-pill[data-state="ok"] { color: var(--ok, #6fcf97); }
-.src-pill[data-state="degraded"], .src-pill[data-state="rested"] { color: var(--warn, #f2c94c); }
+.src-pill[data-state="ok"] { background: var(--good-wash); color: var(--good); }
+.src-pill[data-state="degraded"], .src-pill[data-state="rested"] { background: var(--badge-bg); color: var(--warn); }
+.src-pill[data-state="unset"], .src-pill[data-state="off"], .src-pill[data-state="unknown"] { color: var(--text-muted); }
 .dw-accounts-wrap { min-height: 9rem; overflow-x: auto; }
 .dw-accounts-wrap table { width: 100%; }
 .dw-picker { display: flex; gap: var(--s-m, 0.75rem); flex-wrap: wrap; align-items: center; }

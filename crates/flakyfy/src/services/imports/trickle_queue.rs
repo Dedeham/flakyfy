@@ -349,16 +349,10 @@ impl TrickleQueue {
         if !checking && !running {
             return;
         }
-        // Another song may be checked meanwhile: its pacing is not ours to touch.
-        let other_checking = state.checking.is_some() && !checking;
         if checking {
             state.checking = None;
         }
-        let restored = if other_checking {
-            state.last_start
-        } else {
-            state.start_before.take()
-        };
+        let restored = state.start_before.take();
         let Some(job) = state.jobs.get_mut(&id) else {
             return;
         };

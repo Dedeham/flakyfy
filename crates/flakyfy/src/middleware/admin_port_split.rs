@@ -1,11 +1,12 @@
 //! The admin port split: with `Admin:Port` set, the dashboard and the admin API answer
 //! only on that port and everything else only on Flakyfy's main port. A proxy or a port-forward can
 //! then expose the main port for music apps while the admin port stays on this machine or the
-//! home network.
+//! home network. The Family pages are on the main port only, so the admin port sends a request for
+//! one there (the dashboard's "Open Family" button) to the same host on the main port.
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
@@ -20,16 +21,58 @@ pub struct LocalPort(pub u16);
 /// Whether a path is the logo under `/Assets` or the pages' font under `/fonts`, which both
 /// ports serve: the dashboard and the Family pages draw with them.
 fn is_shared_path(path: &str) -> bool {
-    ["/Assets", "/fonts"].iter().any(|prefix| {
-        path.len() >= prefix.len()
-            && path[..prefix.len()].eq_ignore_ascii_case(prefix)
-            && (path.len() == prefix.len() || path.as_bytes()[prefix.len()] == b'/')
-    })
+    ["/Assets", "/fonts"]
+        .iter()
+        .any(|prefix| has_prefix(path, prefix))
+}
+
+/// Whether `path` is `prefix` or lies under it, ignoring ASCII case.
+fn has_prefix(path: &str, prefix: &str) -> bool {
+    path.len() >= prefix.len()
+        && path[..prefix.len()].eq_ignore_ascii_case(prefix)
+        && (path.len() == prefix.len() || path.as_bytes()[prefix.len()] == b'/')
+}
+
+/// The hostname of a Host header value, without its port and only when it is safe to put in a
+/// `Location` header: letters, digits, `.` and `-`, or a bracketed IPv6 address (kept with its brackets).
+fn redirect_host(host: &str) -> Option<&str> {
+    if let Some(bracketed) = host.strip_prefix('[') {
+        let (inner, rest) = bracketed.split_once(']')?;
+        let ok = !inner.is_empty()
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+            && (rest.is_empty() || rest.starts_with(':'));
+        return ok.then_some(&host[..inner.len() + 2]);
+    }
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    (!name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+    .then_some(name)
+}
+
+/// What the layer needs to know: the dashboard's port (0: no split) and Flakyfy's main port when
+/// it is known, which the admin port sends Family pages to.
+#[derive(Debug, Clone, Copy)]
+pub struct PortSplit {
+    pub admin: u16,
+    pub main: Option<u16>,
 }
 
 /// The answer when the request is on the wrong port for its path: a redirect to the dashboard,
-/// or a bare 404. None when it may go on.
-pub fn refuse(path: &str, local_port: Option<u16>, admin_port: u16) -> Option<Response> {
+/// a redirect of a Family page (GET or HEAD, `target` with its query) to the same `host` on the
+/// main port when that is known, or a bare 404. None when it may go on.
+pub fn refuse(
+    target: &str,
+    read_only: bool,
+    local_port: Option<u16>,
+    split: PortSplit,
+    host: Option<&str>,
+) -> Option<Response> {
+    let admin_port = split.admin;
+    let path = target.split('?').next().unwrap_or(target);
     let admin = is_dashboard_path(path) || is_admin_path(path);
     let on_admin_port = local_port == Some(admin_port);
     if on_admin_port && (path.is_empty() || path == "/") {
@@ -48,17 +91,34 @@ pub fn refuse(path: &str, local_port: Option<u16>, admin_port: u16) -> Option<Re
         return None;
     }
     let mut res = Response::new(Body::empty());
+    if on_admin_port && read_only && has_prefix(path, "/family") {
+        let location = split
+            .main
+            .zip(host.and_then(redirect_host))
+            .and_then(|(port, name)| HeaderValue::from_str(&format!("http://{name}:{port}{target}")).ok());
+        if let Some(location) = location {
+            *res.status_mut() = StatusCode::FOUND;
+            res.headers_mut().insert(header::LOCATION, location);
+            return Some(res);
+        }
+    }
     *res.status_mut() = StatusCode::NOT_FOUND;
     Some(res)
 }
 
 /// The layer, over the admin port the process listens on (0: no split, every request goes on).
-pub async fn admin_port_split(State(admin_port): State<u16>, req: Request, next: Next) -> Response {
-    if admin_port == 0 {
+pub async fn admin_port_split(State(split): State<PortSplit>, req: Request, next: Next) -> Response {
+    if split.admin == 0 {
         return next.run(req).await;
     }
     let local = req.extensions().get::<LocalPort>().map(|port| port.0);
-    match refuse(req.uri().path(), local, admin_port) {
+    let read_only = matches!(*req.method(), Method::GET | Method::HEAD);
+    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+    let target = req
+        .uri()
+        .path_and_query()
+        .map_or(req.uri().path(), |pq| pq.as_str());
+    match refuse(target, read_only, local, split, host) {
         Some(res) => res,
         None => next.run(req).await,
     }
@@ -127,7 +187,11 @@ mod tests {
             (5275, "/family/index.html", 404),
         ];
         for (local_port, path, answered) in cases {
-            let refused = refuse(path, Some(local_port), 5275);
+            let split = PortSplit {
+                admin: 5275,
+                main: None,
+            };
+            let refused = refuse(path, true, Some(local_port), split, None);
             assert_eq!(refused.is_some(), answered != 0, "{local_port} {path}");
             if let Some(res) = refused {
                 assert_eq!(res.status().as_u16(), answered, "{local_port} {path}");
@@ -136,6 +200,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_admin_port_sends_family_pages_to_the_main_port() {
+        let split = PortSplit {
+            admin: 5275,
+            main: Some(5274),
+        };
+        let go = |path: &str, get: bool, port: u16, split: PortSplit, host: Option<&str>| {
+            refuse(path, get, Some(port), split, host).map(|res| {
+                let to = res
+                    .headers()
+                    .get(header::LOCATION)
+                    .map(|v| v.to_str().unwrap().to_string());
+                (res.status().as_u16(), to)
+            })
+        };
+        let to = |url: &str| Some((302, Some(url.to_string())));
+        let lan = Some("192.0.2.10:5275");
+        assert_eq!(
+            go("/family/", true, 5275, split, lan),
+            to("http://192.0.2.10:5274/family/")
+        );
+        assert_eq!(
+            go("/family/index.html?x=1", true, 5275, split, lan),
+            to("http://192.0.2.10:5274/family/index.html?x=1")
+        );
+        assert_eq!(
+            go("/FAMILY/", true, 5275, split, lan),
+            to("http://192.0.2.10:5274/FAMILY/")
+        );
+        assert_eq!(
+            go("/family", true, 5275, split, lan),
+            to("http://192.0.2.10:5274/family")
+        );
+        assert_eq!(
+            go("/family/", true, 5275, split, Some("[::1]:5275")),
+            to("http://[::1]:5274/family/")
+        );
+        assert_eq!(
+            go("/family/", true, 5275, split, Some("nas.local")),
+            to("http://nas.local:5274/family/")
+        );
+        assert_eq!(go("/family/", false, 5275, split, lan), Some((404, None)));
+        let unknown = PortSplit {
+            admin: 5275,
+            main: None,
+        };
+        assert_eq!(go("/family/", true, 5275, unknown, lan), Some((404, None)));
+        for bad in [
+            Some("evil.com/x"),
+            Some("a@b"),
+            Some(""),
+            Some("a b"),
+            Some("a\\b"),
+            None,
+        ] {
+            assert_eq!(
+                go("/family/", true, 5275, split, bad),
+                Some((404, None)),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(go("/familyx", true, 5275, split, lan), Some((404, None)));
+        assert_eq!(
+            go("/api/family/handoff", true, 5275, split, lan),
+            Some((404, None))
+        );
+        assert!(go("/family/", true, 8080, split, lan).is_none());
     }
 
     #[test]

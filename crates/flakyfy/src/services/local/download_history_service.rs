@@ -23,16 +23,7 @@ pub struct DownloadHistoryService {
     /// [`Self::MAX_LOG_BYTES`], smaller in tests.
     log_room: AtomicI64,
     /// How many times the history was written (tests count them).
-    /// An origin as the dashboard says it, for searching; one this build does not know matches as written.
-fn origin_words(origin: &str) -> &str {
-    match origin {
-        "AlbumHeart" => "album heart",
-        "SongFinderPick" => "find songs",
-        other => other,
-    }
-}
-
-#[cfg(test)]
+    #[cfg(test)]
     saves: std::sync::atomic::AtomicUsize,
 }
 
@@ -300,7 +291,15 @@ impl DownloadHistoryService {
                 let origin = entry.origin.as_deref().map(origin_words).unwrap_or_default();
                 let names = askers(entry).join(" ");
                 let said = SongIdentity::plain(
-                    &[entry.artist.as_str(), &entry.title, album, &entry.path, origin, &names].join("\n"),
+                    &[
+                        entry.artist.as_str(),
+                        &entry.title,
+                        album,
+                        &entry.path,
+                        origin,
+                        &names,
+                    ]
+                    .join("\n"),
                 );
                 words.iter().all(|word| said.contains(word))
             })
@@ -340,6 +339,15 @@ impl DownloadHistoryService {
         {
             warn!("Download history save failed: {e}");
         }
+    }
+}
+
+/// An origin as the dashboard says it, for searching; one this build does not know matches as written.
+fn origin_words(origin: &str) -> &str {
+    match origin {
+        "AlbumHeart" => "album heart",
+        "SongFinderPick" => "find songs",
+        other => other,
     }
 }
 
@@ -473,7 +481,10 @@ mod tests {
         service.record(entry("Old"));
         assert_eq!(service.search_with("album heart", 50, |_| Vec::new()).len(), 1);
         assert_eq!(service.search_with("play", 50, |_| Vec::new()).len(), 1);
-        assert!(service.search_with("vion", 50, |_| Vec::new()).is_empty(), "hidden names never match");
+        assert!(
+            service.search_with("vion", 50, |_| Vec::new()).is_empty(),
+            "hidden names never match"
+        );
         let shown = |e: &DownloadHistoryEntry| e.requested_by.clone().unwrap_or_default();
         assert_eq!(service.search_with("VION album", 50, shown).len(), 1);
     }

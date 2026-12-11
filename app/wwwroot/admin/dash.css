@@ -3413,14 +3413,13 @@ section[data-pane="listening"] { --accent-rgb: 255 255 255; }
 .health-nav-group:first-child { margin-top: 0; }
 
 /* Library health, calmer: one pill per button with its sentence
-   kept for screen readers, quiet paths, and steady spacing from the findings to the foot. */
+   kept as the button's description, quiet paths, and steady spacing from the findings to the foot. */
 .health-layout { gap: var(--s-2xl); }
 .health-act { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-s); }
 .health-act .health-effect { flex-direction: row; min-height: 0; }
 .health-pill { border: 0; background: var(--badge-bg); font-weight: 500; font-size: 10.5px; height: 20px; line-height: 20px; padding: 0 9px; border-radius: var(--r-pill); }
-.health-groups .health-note, .health-songs .health-note {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-}
+/* aria-describedby still reads a note that is not drawn. */
+.health-groups .health-note, .health-songs .health-note { display: none; }
 .health-groups { gap: var(--s-xl); padding: var(--s-xl); }
 .health-group { gap: var(--s-l); padding: var(--s-xl); }
 .health-group > .acq-head { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--s-m); }

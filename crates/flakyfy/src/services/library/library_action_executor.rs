@@ -1600,34 +1600,38 @@ impl LibraryActionExecutor {
             LibraryAction::WrongSong | LibraryAction::WrongVersion
         ) && !request.picked
         {
-            match self.original_sound(request, original).await {
+            let sound = self.original_sound(request, original).await;
+            // Unread with the kept-file checks present is a file that could not be read: as
+            // unknown to AcoustID as any other.
+            if request.action == LibraryAction::WrongVersion
+                && match &sound {
+                    OriginalSound::Ambiguous { .. } | OriginalSound::Unknown | OriginalSound::Empty => true,
+                    OriginalSound::Unread => self.kept.get().is_some(),
+                    _ => false,
+                }
+            {
+                info!(
+                    "Library action {}: AcoustID cannot tell '{} - {}' apart from another version; nothing is downloaded",
+                    action_name(request.action),
+                    original.artist,
+                    original.title
+                );
+                return Replaced {
+                    outcome: LibraryActionOutcome::said(
+                        LibraryActionState::Skipped,
+                        Self::WRONG_VERSION_FIND_SONGS,
+                    ),
+                    quarantine_path: None,
+                    new_path: None,
+                    arrived: None,
+                };
+            }
+            match sound {
                 OriginalSound::Clear(recording) => deny = Some(SoundDeny::Recordings(recording)),
                 OriginalSound::Ambiguous { song, recordings }
                     if request.action == LibraryAction::WrongSong =>
                 {
                     deny = Some(SoundDeny::Song { recordings, song });
-                }
-                OriginalSound::Ambiguous { .. }
-                | OriginalSound::Unknown
-                | OriginalSound::Empty
-                | OriginalSound::Unread
-                    if request.action == LibraryAction::WrongVersion =>
-                {
-                    info!(
-                        "Library action {}: AcoustID cannot tell '{} - {}' apart from another version; nothing is downloaded",
-                        action_name(request.action),
-                        original.artist,
-                        original.title
-                    );
-                    return Replaced {
-                        outcome: LibraryActionOutcome::said(
-                            LibraryActionState::Skipped,
-                            Self::WRONG_VERSION_FIND_SONGS,
-                        ),
-                        quarantine_path: None,
-                        new_path: None,
-                        arrived: None,
-                    };
                 }
                 // Not answered is not an answer: the action stays open for its next try.
                 OriginalSound::Busy => {

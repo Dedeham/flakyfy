@@ -670,3 +670,55 @@ async fn a_recording_just_placed_is_found_before_the_library_lists_it() {
     assert_eq!(second, first);
     assert_eq!(owned.harness.backend.transfers(), 2);
 }
+
+#[tokio::test]
+async fn a_replacement_of_a_recording_the_library_holds_is_not_discarded() {
+    let owned = build_owned(
+        mp3_of_recording("Real Artist", Some("rec-1")),
+        DownloadSource::Soulseek,
+        false,
+    );
+    land_confirmed(&owned, Some("rec-1"));
+    let original = owned.root.path().join("original.mp3");
+    std::fs::write(&original, crate::services::test_support::mp3()).expect("written");
+    let handoff = Arc::new(ReplacementHandoff::new(
+        original.to_string_lossy().into_owned(),
+        flakyfy_media::tags::KeptIdentityTags::read(&original, None).expect("an identity"),
+        Arc::new(|_| async { None }.boxed()),
+        None,
+    ));
+
+    let result = owned
+        .harness
+        .service
+        .execute_acquisition(
+            "test",
+            &owned.ids["t2"],
+            false,
+            true,
+            None,
+            &CancellationToken::new(),
+            Some(vec!["alice".into()]),
+            false,
+            Some(handoff),
+        )
+        .await;
+
+    // Whatever the swap ends as, it is never the "already in library" answer.
+    assert_ne!(
+        result.ok().as_deref(),
+        Some(owned.root_file("nd-7.file").as_str())
+    );
+}
+
+#[tokio::test]
+async fn two_downloads_of_one_recording_started_together_place_one_file() {
+    let owned = build_owned(Vec::new(), DownloadSource::Soulseek, false);
+    land_confirmed(&owned, Some("rec-9"));
+
+    let (first, second) = tokio::join!(owned.get("t2", false), owned.get("t3", false));
+
+    assert_eq!(first, second, "the second finds the first's file");
+    assert!(std::path::Path::new(&first).exists());
+    assert_eq!(owned.harness.backend.transfers(), 2);
+}

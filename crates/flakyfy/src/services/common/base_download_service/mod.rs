@@ -2492,6 +2492,7 @@ impl BaseDownloadService {
                     fetched_from.as_deref(),
                     options.requested_by.as_deref(),
                     Some(&key_of(external_provider, external_id)),
+                    options.place.origin.map_or("Automatic", |origin| origin.name()),
                 )
                 .await;
             if let Some(accuracy) = &self.services.accuracy {
@@ -3532,6 +3533,7 @@ impl BaseDownloadService {
         fetched_from: Option<&str>,
         requested_by: Option<&[String]>,
         key: Option<&str>,
+        origin: &str,
     ) -> String {
         let mut cover = song
             .cover_art_url_large
@@ -3584,6 +3586,7 @@ impl BaseDownloadService {
             // itself is saved when the row ends (DownloadLogKeeper).
             key: key.map(str::to_string),
             log: None,
+            origin: Some(origin.to_string()),
         });
 
         // Same chokepoint as the fetched-songs log, reusing what it just assembled (the

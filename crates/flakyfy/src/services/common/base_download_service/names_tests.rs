@@ -50,11 +50,13 @@ async fn a_download_finishing_while_show_who_asked_is_off_is_logged_with_nobody(
                 Some("Soulseek"),
                 Some(askers.as_slice()),
                 None,
+                "Heart",
             )
             .await;
         let entries = harness.history.get_recent(10);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].requested_by, expected, "Show who asked {on}");
+        assert_eq!(entries[0].origin.as_deref(), Some("Heart"));
     }
 }
 

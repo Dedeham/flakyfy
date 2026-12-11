@@ -130,17 +130,21 @@ pub async fn library_status(State(state): State<AppState>) -> Response {
 /// `GET /api/admin/downloads`: the running log of songs Flakyfy has fetched, newest first. Each
 /// entry's saved download log stays out of the list (it can run to hundreds of lines); `hasLog`
 /// says one was kept, and `downloads/log` reads it. With `q`, the kept entries matching every
-/// word of it instead (artist, title, album or path), so an older download can be looked up.
+/// word of it instead (artist, title, album, path, why it was fetched or who asked), so an older download can be looked up.
 /// `requestedBy` names who asked only while Show who asked is on; `nameHidden` says an entry keeps
 /// a name that is held back, so the page can say Hidden.
 pub async fn downloads(State(state): State<AppState>, uri: Uri) -> Response {
+    let settings = state.settings.current();
     let recent = match query(&uri, "q").filter(|q| !is_blank(q)) {
-        Some(q) => state.download_history.search(&q, DOWNLOAD_SEARCH_LIMIT),
+        Some(q) => state
+            .download_history
+            .search_with(&q, DOWNLOAD_SEARCH_LIMIT, |entry| {
+                shown_names::shown(&settings, entry.requested_by.as_deref().unwrap_or_default())
+            }),
         None => state.download_history.get_recent(200),
     };
     // The entries are written to disk PascalCase; the API answer is camelCase, with the
     // report's dictionaries keeping their keys.
-    let settings = state.settings.current();
     let downloads: Vec<serde_json::Value> = recent
         .iter()
         .map(|entry| {

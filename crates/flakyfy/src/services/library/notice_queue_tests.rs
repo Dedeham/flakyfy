@@ -262,6 +262,37 @@ fn a_trimmed_settled_question_is_not_raised_again() {
     ));
 }
 
+/// A question whose file is gone, even one with a Navidrome id, is closed; a file that is there
+/// and a folder that is not there (an unmounted drive) are left alone.
+#[test]
+fn a_question_about_a_gone_file_expires() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let here = dir.path().join("here.flac");
+    let gone = dir.path().join("gone.flac");
+    std::fs::write(&here, b"x").expect("a file");
+    let unmounted = dir.path().join("away").join("song.flac");
+    let queue = NoticeQueue::new();
+    for path in [&here, &gone, &unmounted] {
+        let path = path.to_string_lossy().to_string();
+        queue.add_review("alice", &path, &song(), &verdict(InconclusiveReason::NoEntry));
+        queue.set_navidrome_id(&NoticeQueue::review_key("alice", &path), "nd1");
+    }
+
+    assert_eq!(queue.expire_missing_files(), 1);
+
+    let state_of = |path: &std::path::Path| {
+        let path = path.to_string_lossy().to_string();
+        queue
+            .for_user("alice", NoticeKind::Review)
+            .into_iter()
+            .find(|entry| entry.local_path == path)
+            .map(|entry| entry.state)
+    };
+    assert_eq!(state_of(&gone), Some(NoticeState::Expired));
+    assert_eq!(state_of(&here), Some(NoticeState::Waiting));
+    assert_eq!(state_of(&unmounted), Some(NoticeState::Waiting));
+}
+
 #[test]
 fn entries_survive_a_restart() {
     let dir = tempfile::tempdir().expect("a temp dir");

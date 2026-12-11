@@ -9251,6 +9251,13 @@ async function loadAcquisitions() {
   if (landed) loadFetched({ withAcquisitions: false });
 }
 
+// Why a song was fetched, as the server stores it. An origin this build does not know shows as sent;
+// none (an older entry) shows nothing, never a guess.
+const FETCH_ORIGINS = {
+  Heart: 'Heart', AlbumHeart: 'Album heart', Play: 'Play', Import: 'Import', Request: 'Request',
+  Replacement: 'Replacement', SongFinderPick: 'Find songs', Automatic: 'Automatic',
+};
+
 // One Fetched songs row: the file, where it came from, how it was tagged and its saved log. The
 // details under it always exist: where the file was saved, and the tagging report when there is one.
 function fetchedRow(d) {
@@ -9266,6 +9273,7 @@ function fetchedRow(d) {
   const who = askers.length
     ? `<span class="dl-asker">${escapeHtml(askers.join(', '))}</span>`
     : d.nameHidden ? '<span class="dl-asker dl-asker-hidden">Hidden</span>' : '';
+  const why = d.origin ? `<span class="dl-source">${escapeHtml(FETCH_ORIGINS[d.origin] || d.origin)}</span>` : '';
   const by = [d.artist, d.album].filter(Boolean).map(escapeHtml).join(' <span class="dl-dash">·</span> ');
   const saved = `<div class="dl-saved">Saved at <bdi>${escapeHtml(d.path)}</bdi></div>`;
   const more = `<details class="dl-tagging"><summary>${d.tagging ? 'How it was tagged' : 'Where it was saved'}</summary>${saved}${d.tagging ? renderTagReport(d.tagging) : ''}</details>`;
@@ -9277,7 +9285,7 @@ function fetchedRow(d) {
     </div>
     <div class="dl-side">
       <div class="dl-tags"><span class="dl-badge ${badgeClass}">${escapeHtml(fmt)}</span><span class="dl-source">${escapeHtml(d.source)}</span>${fetchedFindButton(d)}</div>
-      <div class="dl-sub">${escapeHtml(relTime(d.downloadedAt))}${size ? ' · ' + size : ''}${who ? ' · ' + who : ''}</div>
+      <div class="dl-sub">${escapeHtml(relTime(d.downloadedAt))}${size ? ' · ' + size : ''}${why ? ' · ' + why : ''}${who ? (why ? ' · asked by ' : ' · ') + who : ''}</div>
     </div>
   </div>${more}${fetchedLog(d)}`;
 }

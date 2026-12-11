@@ -238,6 +238,30 @@ fn trim_drops_the_oldest_settled_entries_never_an_open_one() {
     assert!(!entries.iter().any(|entry| entry.local_path == "/music/10.flac"));
 }
 
+/// A settled question dropped by the bound is still remembered, so the file is not asked about again.
+#[test]
+fn a_trimmed_settled_question_is_not_raised_again() {
+    let queue = NoticeQueue::new();
+    for i in 0..=NoticeQueue::MAX_ENTRIES {
+        let path = format!("/music/{i}.flac");
+        queue.add_review("alice", &path, &song(), &verdict(InconclusiveReason::NoEntry));
+        queue.resolve(&NoticeQueue::review_key("alice", &path), NoticeState::Dismissed);
+    }
+    assert!(
+        !queue
+            .for_user("alice", NoticeKind::Review)
+            .iter()
+            .any(|entry| entry.local_path == "/music/0.flac")
+    );
+
+    assert!(!queue.add_review(
+        "alice",
+        "/music/0.flac",
+        &song(),
+        &verdict(InconclusiveReason::NoEntry)
+    ));
+}
+
 #[test]
 fn entries_survive_a_restart() {
     let dir = tempfile::tempdir().expect("a temp dir");

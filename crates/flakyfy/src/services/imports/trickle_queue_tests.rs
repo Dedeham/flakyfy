@@ -193,6 +193,23 @@ fn a_song_put_back_gives_its_turn_back_and_waits_behind_the_others() {
 }
 
 #[test]
+fn a_song_put_back_after_its_attempt_began_goes_back_on_the_queue() {
+    let (now, clock) = moving_clock();
+    let queue = TrickleQueue::default();
+    queue.set_clock(clock);
+    queue.add("alice", &[song("a")]);
+    let before = queue.last_start_utc();
+    queue.take_next().expect("a song");
+    *now.lock() += TimeDelta::seconds(1);
+    assert!(queue.begin_attempt("alice", "a"));
+    queue.put_back("alice", "a", "Waiting for MusicBrainz to answer", true);
+    let job = queue.get("alice", "a").expect("the job");
+    assert_eq!(job.state, import_track_states::QUEUED);
+    assert_eq!(job.detail.as_deref(), Some("Waiting for MusicBrainz to answer"));
+    assert_eq!(queue.last_start_utc(), before, "the slot is given back");
+}
+
+#[test]
 fn canceling_takes_back_only_what_has_not_run() {
     let queue = TrickleQueue::default();
     queue.add("alice", &[song("a"), song("b"), song("c")]);

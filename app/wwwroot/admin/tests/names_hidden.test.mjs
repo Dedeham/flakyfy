@@ -31,7 +31,7 @@ test('a Fetched songs row names who asked, says Hidden for a name held back, and
     fetchedLog: () => '',
   };
   vm.createContext(context);
-  vm.runInContext(slice('function fetchedRow(d) {', 'async function loadFetched('), context);
+  vm.runInContext(slice('// Why a song was fetched', 'async function loadFetched('), context);
   const row = fields => context.fetchedRow({ title: 'Teardrop', format: 'flac', source: 'Soulseek', path: '/music/a.flac', ...fields });
   const sub = html => /<div class="dl-sub">(.*?)<\/div>/s.exec(html)[1];
 
@@ -39,6 +39,14 @@ test('a Fetched songs row names who asked, says Hidden for a name held back, and
   assert.equal(sub(row({ requestedBy: null, nameHidden: true })), 'now · <span class="dl-asker dl-asker-hidden">Hidden</span>');
   assert.equal(sub(row({ requestedBy: null, nameHidden: false })), 'now');
   assert.equal(sub(row({})), 'now');
+
+  // Why it was fetched: a chip, then who asked; an entry without one shows no chip.
+  const chip = text => `<span class="dl-source">${text}</span>`;
+  assert.equal(sub(row({ origin: 'Heart', requestedBy: ['alice'] })), `now · ${chip('Heart')} · asked by <span class="dl-asker">alice</span>`);
+  assert.equal(sub(row({ origin: 'AlbumHeart' })), `now · ${chip('Album heart')}`);
+  assert.equal(sub(row({ origin: 'SongFinderPick', requestedBy: ['bob'] })), `now · ${chip('Find songs')} · asked by <span class="dl-asker">bob</span>`);
+  assert.equal(sub(row({ origin: 'Automatic' })), `now · ${chip('Automatic')}`);
+  assert.equal(sub(row({ origin: 'Newer' })), `now · ${chip('Newer')}`);
 });
 
 test('the Questions list names the person asked, says Hidden for a name held back, and is blank with neither', () => {

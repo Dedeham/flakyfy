@@ -291,6 +291,7 @@ impl HeartAcquisitionCoordinator {
                 taken.reached.push(pair.0);
                 continue;
             }
+            self.forget_song_heart(provider, external_id, who);
             if plain && book.lists(&pair) {
                 self.ensure_cleaner();
                 self.leave_holds(provider, external_id, who);

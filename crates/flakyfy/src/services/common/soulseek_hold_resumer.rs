@@ -90,6 +90,7 @@ impl SoulseekHoldResumer {
         // heart of its album instead (nothing here runs a heart twice), and the members' hearts
         // wait for Family's places.
         self.hearts.start_album_hearts(StartPhase::Owners);
+        self.hearts.start_song_hearts(StartPhase::Owners);
         let (held, mut runs) = self.hearts.resume_snapshot(&self.store);
         if !held.is_empty() {
             info!("Resuming {} held downloads after the restart", held.len());

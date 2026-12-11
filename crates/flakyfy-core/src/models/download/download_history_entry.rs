@@ -63,6 +63,12 @@ pub struct DownloadHistoryEntry {
     /// None for entries written before this existed, and for older entries whose log was let go
     /// to keep the file small.
     pub log: Option<Vec<super::acquisition_event::AcquisitionEvent>>,
+
+    /// Why it was fetched, as `AcquisitionOrigin::name` writes it ("Heart", "AlbumHeart", "Play",
+    /// "Import", "Request", "Replacement", "SongFinderPick"), or "Automatic" when Flakyfy started
+    /// it with no origin (Discover Weekly, radio, prefetch, upgrades). None for entries written
+    /// before this existed: never guessed.
+    pub origin: Option<String>,
 }
 
 #[cfg(test)]
@@ -182,6 +188,24 @@ mod tests {
         assert_eq!(log[0].text, "Passed the checks");
         assert_eq!(log[0].detail, check.detail);
 
+        let again: Vec<DownloadHistoryEntry> = serde_json::from_str(&text).expect("reads back");
+        assert_eq!(again, entries);
+    }
+
+    /// An entry written before `Origin` existed reads with none, and one with it round-trips.
+    #[test]
+    fn an_entry_without_an_origin_still_reads_and_one_with_it_round_trips() {
+        let old: Vec<DownloadHistoryEntry> =
+            serde_json::from_str(r#"[{"Artist":"A","Title":"T"}]"#).expect("reads");
+        assert_eq!(old[0].origin, None);
+        assert!(!crate::json::to_string_without_nulls(&old).contains("Origin"));
+
+        let entries = vec![DownloadHistoryEntry {
+            origin: Some("Heart".into()),
+            ..Default::default()
+        }];
+        let text = crate::json::to_string_without_nulls(&entries);
+        assert!(text.contains(r#""Origin":"Heart""#), "{text}");
         let again: Vec<DownloadHistoryEntry> = serde_json::from_str(&text).expect("reads back");
         assert_eq!(again, entries);
     }

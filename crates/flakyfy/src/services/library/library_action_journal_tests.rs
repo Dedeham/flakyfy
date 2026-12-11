@@ -842,3 +842,30 @@ fn an_old_journal_reads_as_app_and_an_app_entry_writes_no_mark() {
     let text = std::fs::read_to_string(&path).expect("the journal file");
     assert!(!text.contains("\"Via\""), "{text}");
 }
+
+/// A retry of a failed Wrong song on the unchanged file records its Pending entry under the same
+/// key: the denial the first try made stays on it, so Put back still lifts it.
+#[test]
+fn a_retry_keeps_the_denied_source_of_its_first_try() {
+    let journal = LibraryActionJournal::new();
+    let first = plain(LibraryAction::WrongSong, "song-a", LibraryActionState::Pending);
+    let key = first.key.clone();
+    journal.record(first);
+    let denied = DeniedSource {
+        username: "peer".into(),
+        filename: "Music\\a.flac".into(),
+        scope: None,
+    };
+    journal.set_denied_source(&key, denied.clone());
+    journal.complete(&key, LibraryActionState::Failed, Some("no copy"), None, None, None);
+
+    journal.record(plain(
+        LibraryAction::WrongSong,
+        "song-a",
+        LibraryActionState::Pending,
+    ));
+
+    let entry = journal.recent(10).into_iter().next().expect("the entry");
+    assert_eq!(entry.state, LibraryActionState::Pending);
+    assert_eq!(entry.denied_source, Some(denied));
+}

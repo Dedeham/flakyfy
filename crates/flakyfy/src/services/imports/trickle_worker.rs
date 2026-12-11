@@ -395,7 +395,7 @@ impl TrickleWorker {
                     );
                     // An import whose identity MusicBrainz could not answer comes back as
                     // TrickleCheckLater, and is put back for its next turn.
-                    hearts
+                    if let Err(e) = hearts
                         .acquire_track_for(
                             provider,
                             &external_id,
@@ -404,7 +404,14 @@ impl TrickleWorker {
                             &target,
                             AcquisitionOrigin::Import,
                         )
-                        .await?;
+                        .await
+                    {
+                        // Waiting is not a download: the row opened above must not stay "Queued".
+                        if e.downcast_ref::<TrickleCheckLater>().is_some() {
+                            tracker.leave_row(provider, &external_id, &job.owner);
+                        }
+                        return Err(e);
+                    }
                     Ok(key)
                 })
             }),

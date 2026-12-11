@@ -331,7 +331,8 @@ impl TrickleQueue {
         self.write(&state);
     }
 
-    /// Gives back the song `take_next` just handed out, while it is still being checked: queued
+    /// Gives back the song `take_next` just handed out, while it is still being checked or running
+    /// its attempt (`begin_attempt` ends the check, and the start may still find it must wait): queued
     /// again behind the owner's other songs, with these words. With `turn_back` the trickle's
     /// pacing is as it was before, so the next song may start at once (only songs like this one
     /// wait); without it the turn stays used (every song would wait the same way). Any other
@@ -340,11 +341,24 @@ impl TrickleQueue {
         let now = self.now();
         let mut state = self.state.lock();
         let id = key_of(owner, key);
-        if state.checking.as_deref() != Some(id.as_str()) {
+        let checking = state.checking.as_deref() == Some(id.as_str());
+        let running = state
+            .jobs
+            .get(&id)
+            .is_some_and(|job| job.state == import_track_states::DOWNLOADING);
+        if !checking && !running {
             return;
         }
-        state.checking = None;
-        let restored = state.start_before.take();
+        // Another song may be checked meanwhile: its pacing is not ours to touch.
+        let other_checking = state.checking.is_some() && !checking;
+        if checking {
+            state.checking = None;
+        }
+        let restored = if other_checking {
+            state.last_start
+        } else {
+            state.start_before.take()
+        };
         let Some(job) = state.jobs.get_mut(&id) else {
             return;
         };

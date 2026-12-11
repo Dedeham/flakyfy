@@ -981,6 +981,33 @@ async fn a_song_starts_with_its_check_words_cleared_and_its_attempt_counted() {
 }
 
 #[tokio::test]
+async fn a_song_that_must_wait_when_it_starts_goes_back_on_the_queue() {
+    let rig = rig();
+    let started = rig.started.clone();
+    rig.worker.configure(move |seams| {
+        seams.start = Arc::new(move |job| {
+            started.lock().push(job.key.clone());
+            Box::pin(async {
+                Err(TrickleCheckLater {
+                    detail: WAITING_FOR_ANSWER.to_string(),
+                    turn_back: true,
+                }
+                .into())
+            })
+        });
+    });
+    rig.add(&["a"]);
+    rig.tick().await;
+    let job = rig.queue.get("alice", "a").expect("a");
+    assert_eq!(job.state, import_track_states::QUEUED);
+    assert_eq!(job.detail.as_deref(), Some(WAITING_FOR_ANSWER));
+    assert_eq!(job.attempts, 1);
+    rig.advance(TimeDelta::minutes(5));
+    rig.tick().await;
+    assert_eq!(rig.started.lock().len(), 2, "it starts again on its next turn");
+}
+
+#[tokio::test]
 async fn a_song_put_back_while_the_library_cannot_be_read_waits_for_its_next_turn() {
     let rig = rig();
     rig.worker.configure(|seams| {

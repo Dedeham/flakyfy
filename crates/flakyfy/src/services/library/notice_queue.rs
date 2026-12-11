@@ -960,6 +960,32 @@ impl NoticeQueue {
         due
     }
 
+    /// Expires every open question about a file that is gone, whether or not it got a Navidrome
+    /// id: nothing can be answered about it, and it would count against the open-question cap
+    /// for good. Only the question is closed, never a file. A folder that is gone too (an
+    /// unmounted drive) says nothing about the file, so those stay. Answers how many expired.
+    pub fn expire_missing_files(&self) -> usize {
+        let open: Vec<(String, String)> = self
+            .entries
+            .lock()
+            .values()
+            .filter(|entry| entry.is_open() && !entry.local_path.is_empty())
+            .map(|entry| (entry.key.clone(), entry.local_path.clone()))
+            .collect();
+        let gone: Vec<String> = open
+            .into_iter()
+            .filter(|(_, file)| {
+                let path = Path::new(file);
+                !path.is_file() && path.parent().is_some_and(Path::is_dir)
+            })
+            .map(|(key, _)| key)
+            .collect();
+        for key in &gone {
+            self.resolve(key, NoticeState::Expired);
+        }
+        gone.len()
+    }
+
     pub fn is_queued(&self, username: &str, navidrome_id: &str) -> bool {
         self.entries.lock().values().any(|entry| {
             entry.state == NoticeState::Queued

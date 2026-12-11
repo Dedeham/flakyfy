@@ -302,6 +302,7 @@ impl NoticePlaylistWorker {
     /// A new download only has a Navidrome id once Navidrome has scanned it.
     async fn resolve_ids(&self) {
         let now = Utc::now();
+        self.queue.expire_missing_files();
         for entry in self.queue.due_for_lookup(now, Self::LOOKUPS_PER_SWEEP) {
             let exists = std::fs::metadata(&entry.local_path).is_ok_and(|m| m.is_file());
             if !exists || now - entry.created_utc > TimeDelta::days(7) {

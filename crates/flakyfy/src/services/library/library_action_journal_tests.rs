@@ -857,7 +857,14 @@ fn a_retry_keeps_the_denied_source_of_its_first_try() {
         scope: None,
     };
     journal.set_denied_source(&key, denied.clone());
-    journal.complete(&key, LibraryActionState::Failed, Some("no copy"), None, None, None);
+    journal.complete(
+        &key,
+        LibraryActionState::Failed,
+        Some("no copy"),
+        None,
+        None,
+        None,
+    );
 
     journal.record(plain(
         LibraryAction::WrongSong,

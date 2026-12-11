@@ -1401,7 +1401,10 @@ mod tests {
         assert!(registry.is_denied_for_song(Some(&scope), Some("p2"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&other), Some("p3"), Some(FILE1)));
         for peer in ["d1", "d2", "d3", "d4", "d5"] {
-            assert!(registry.is_denied_for_song(Some(&scope), Some(peer), Some(FILE1)), "{peer}");
+            assert!(
+                registry.is_denied_for_song(Some(&scope), Some(peer), Some(FILE1)),
+                "{peer}"
+            );
         }
     }
 }

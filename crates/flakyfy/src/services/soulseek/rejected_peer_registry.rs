@@ -230,6 +230,24 @@ fn heart_scope(song: &str, r: &HeardRecording) -> String {
     format!("{}|{}", song.trim(), ids.join(","))
 }
 
+/// Why a file whose sound is the catalog's clip of another song is refused.
+pub(crate) const NOT_THE_SONG: &str = "sounds like another song or another take, by the catalog's clip";
+/// Why a file a search by its title alone found is refused by its own tags.
+pub(crate) const ANOTHER_ARTIST_BY_TAGS: &str = "is by another artist, by its own tags";
+
+/// Whether a refusal's `reason` says the file is not the song at all (AcoustID named another
+/// song or recording, the catalog's clip did, its tags name another artist, or it ran another
+/// length), so asking for the song again does not lift it. The words are those the download's
+/// checks write: `is '<artist> - <title>'`, `is another recording by AcoustID's reading` and
+/// `delivered <n>s for a <m>s track`.
+fn definitive(reason: &str) -> bool {
+    reason == NOT_THE_SONG
+        || reason == ANOTHER_ARTIST_BY_TAGS
+        || reason.starts_with("is '")
+        || reason.starts_with("is another recording by AcoustID")
+        || (reason.starts_with("delivered ") && reason.contains(" for a "))
+}
+
 /// Remembers the peer-and-file pairs a completed download proved were the wrong recording,
 /// so `rank_candidates` never offers them again.
 ///
@@ -642,8 +660,10 @@ impl RejectedPeerRegistry {
     }
 
     /// Lifts every refusal for the song `scope` names whose reason does not start with `keep`
-    /// (the ones a person reported stay). For a song asked for again, so a file a check refused
-    /// wrongly does not stay out for the rest of the TTL. Written at once; says how many went.
+    /// (the ones a person reported stay) and is not [`definitive`] (a file known to be another
+    /// song or of another length stays out). For a song asked for again, so a file a check
+    /// refused wrongly does not stay out for the rest of the TTL. Written at once; says how many
+    /// went.
     pub fn forget_checks_for_song(&self, scope: &SongScope, keep: &str) -> usize {
         let removed = {
             let mut lru = self.lru.lock();
@@ -651,7 +671,10 @@ impl RejectedPeerRegistry {
                 .by_key
                 .iter()
                 .filter(|(_, (entry, _))| {
-                    entry.for_one_song() && !entry.reason.starts_with(keep) && entry.refuses_for(Some(scope))
+                    entry.for_one_song()
+                        && !entry.reason.starts_with(keep)
+                        && !definitive(&entry.reason)
+                        && entry.refuses_for(Some(scope))
                 })
                 .map(|(key, _)| key.clone())
                 .collect();
@@ -1345,13 +1368,22 @@ mod tests {
     }
 
     /// A song asked for again forgets what a check refused for it, never what a person reported,
-    /// and never another song's refusals.
+    /// never what showed the file is another song or length, and never another song's refusals.
     #[test]
     fn forget_checks_for_song_keeps_reports_and_other_songs() {
         let registry = RejectedPeerRegistry::in_memory();
         let scope = SongScope::of("soulseek", "id-1", "A", "B", None, Some(200));
         let other = SongScope::of("soulseek", "id-2", "C", "D", None, Some(180));
-        registry.deny_for_song(&scope, Some("p1"), Some(FILE1), "is another recording", "A - B");
+        registry.deny_for_song(&scope, Some("p1"), Some(FILE1), "is a live recording", "A - B");
+        for (peer, reason) in [
+            ("d1", "is 'X - Y'"),
+            ("d2", "is another recording by AcoustID's reading"),
+            ("d3", "delivered 91s for a 200s track"),
+            ("d4", NOT_THE_SONG),
+            ("d5", ANOTHER_ARTIST_BY_TAGS),
+        ] {
+            registry.deny_for_song(&scope, Some(peer), Some(FILE1), reason, "A - B");
+        }
         registry.deny_for_song(
             &scope,
             Some("p2"),
@@ -1368,5 +1400,8 @@ mod tests {
         assert!(!registry.is_denied_for_song(Some(&scope), Some("p1"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&scope), Some("p2"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&other), Some("p3"), Some(FILE1)));
+        for peer in ["d1", "d2", "d3", "d4", "d5"] {
+            assert!(registry.is_denied_for_song(Some(&scope), Some(peer), Some(FILE1)), "{peer}");
+        }
     }
 }

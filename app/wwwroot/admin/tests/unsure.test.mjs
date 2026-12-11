@@ -14,7 +14,7 @@ const start = source.indexOf('// Unsure songs: pure logic');
 const end = source.indexOf('// End of the unsure pure logic.');
 assert.ok(start > 0 && end > start, 'the unsure pure logic is in admin.js');
 const names = ['unsureCloseness', 'unsureRemaining', 'unsureIsOpen', 'unsureSplit', 'unsureStart', 'unsureVideoTime',
-  'unsureFileTime', 'unsureStepNext', 'unsureShiftVideo', 'unsureClock', 'unsureSpoken'];
+  'unsureFileTime', 'unsureStepNext', 'unsureShiftVideo', 'unsureClock', 'unsureSpoken', 'unsureVolumeFrom'];
 const context = vm.createContext({});
 vm.runInContext(`${source.slice(start, end)}\nthis.api = { ${names.join(', ')} };`, context);
 const u = context.api;
@@ -99,4 +99,15 @@ test('the clock and the spoken time', () => {
   assert.equal(u.unsureSpoken(1), '1 second');
   assert.equal(u.unsureSpoken(3600), '1 hour');
   assert.equal(u.unsureSpoken(0), '0 seconds');
+});
+
+test('the stored volume is a number from 0 to 1, else the quiet default', () => {
+  assert.equal(u.unsureVolumeFrom(null), 0.6);
+  assert.equal(u.unsureVolumeFrom(''), 0.6);
+  assert.equal(u.unsureVolumeFrom('junk'), 0.6);
+  assert.equal(u.unsureVolumeFrom('1.5'), 0.6);
+  assert.equal(u.unsureVolumeFrom('-0.1'), 0.6);
+  assert.equal(u.unsureVolumeFrom('0'), 0);
+  assert.equal(u.unsureVolumeFrom('0.25'), 0.25);
+  assert.equal(u.unsureVolumeFrom('1'), 1);
 });

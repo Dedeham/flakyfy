@@ -3769,6 +3769,8 @@ impl AppInner {
             .use_member_credentials(Arc::clone(credentials));
         self.library_action_rating_worker
             .use_member_credentials(Arc::clone(credentials));
+        self.library_action_rating_worker
+            .use_radio_state(Arc::clone(&self.last_fm_radio_state));
         self.credential_check
             .use_member_credentials(Arc::clone(credentials));
         self.listen_brainz.use_member_credentials(Arc::clone(credentials));

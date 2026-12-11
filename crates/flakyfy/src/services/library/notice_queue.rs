@@ -346,6 +346,9 @@ pub struct NoticeQueue {
     dirty: AtomicBool,
     /// The person asked about library songs has no Review playlist, so nothing can be shown to them.
     keeper_without_playlist: AtomicBool,
+    /// Keys of settled entries `trim` dropped, so a file once settled is not asked about again.
+    /// ponytail: grows by one short key per entry past the cap; saved beside the queue.
+    trimmed: Mutex<HashSet<String>>,
 }
 
 impl Default for NoticeQueue {
@@ -377,11 +380,25 @@ impl NoticeQueue {
             flush_lock: Mutex::new(()),
             dirty: AtomicBool::new(false),
             keeper_without_playlist: AtomicBool::new(false),
+            trimmed: Mutex::new(HashSet::new()),
         };
         if let Some(path) = queue.path.clone() {
             queue.load(&path);
+            if let Some(keys) = state_file::read_all_text(&Self::trimmed_path(&path))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            {
+                queue.trimmed.lock().extend(keys);
+            }
         }
         queue
+    }
+
+    /// The file beside the queue that holds the keys `trim` dropped.
+    fn trimmed_path(path: &Path) -> PathBuf {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".trimmed");
+        PathBuf::from(name)
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -604,9 +621,10 @@ impl NoticeQueue {
         let key = Self::review_key(username, local_path);
         {
             let mut entries = self.entries.lock();
-            if entries
-                .get(&key)
-                .is_some_and(|old| old.state != NoticeState::Acted || origin != NoticeOrigin::Download)
+            if self.trimmed.lock().contains(&key)
+                || entries
+                    .get(&key)
+                    .is_some_and(|old| old.state != NoticeState::Acted || origin != NoticeOrigin::Download)
             {
                 return false;
             }
@@ -656,7 +674,7 @@ impl NoticeQueue {
                     ..Default::default()
                 },
             );
-            Self::trim(&mut entries);
+            self.trim(&mut entries);
         }
         self.mark_dirty();
         true
@@ -733,7 +751,7 @@ impl NoticeQueue {
         let key = Self::review_key(username, local_path);
         {
             let mut entries = self.entries.lock();
-            if entries.contains_key(&key) {
+            if entries.contains_key(&key) || self.trimmed.lock().contains(&key) {
                 return false;
             }
             let now = Utc::now();
@@ -763,7 +781,7 @@ impl NoticeQueue {
                     ..Default::default()
                 },
             );
-            Self::trim(&mut entries);
+            self.trim(&mut entries);
         }
         self.mark_dirty();
         true
@@ -1273,7 +1291,7 @@ impl NoticeQueue {
                     }
                 }
             }
-            Self::trim(&mut entries);
+            self.trim(&mut entries);
         }
         self.mark_dirty();
         opened
@@ -1389,7 +1407,7 @@ impl NoticeQueue {
     }
 
     /// Oldest resolved entries go first. An open question is never forgotten.
-    fn trim(entries: &mut DotnetDictionary<NoticeEntry>) {
+    fn trim(&self, entries: &mut DotnetDictionary<NoticeEntry>) {
         if entries.len() <= Self::MAX_ENTRIES {
             return;
         }
@@ -1401,8 +1419,10 @@ impl NoticeQueue {
         // A stable sort: equal times go in dictionary order.
         resolved.sort_by_key(|(at, _)| *at);
         let excess = entries.len() - Self::MAX_ENTRIES;
+        let mut trimmed = self.trimmed.lock();
         for (_, key) in resolved.into_iter().take(excess) {
             entries.remove(&key);
+            trimmed.insert(key);
         }
     }
 
@@ -1437,7 +1457,7 @@ impl NoticeQueue {
                 copy.push(format!(".skipped-{ticks}"));
                 let _ = std::fs::copy(path, PathBuf::from(copy));
             }
-            Self::trim(&mut entries);
+            self.trim(&mut entries);
             Ok(())
         })();
         if let Err(e) = attempt {
@@ -1460,7 +1480,10 @@ impl NoticeQueue {
             let entries = self.entries.lock();
             flakyfy_core::json::to_string(&entries.values().collect::<Vec<_>>())
         };
-        match state_file::save_atomic(path, &json) {
+        let trimmed = flakyfy_core::json::to_string(&self.trimmed.lock().iter().collect::<Vec<_>>());
+        match state_file::save_atomic(path, &json)
+            .and_then(|()| state_file::save_atomic(&Self::trimmed_path(path), &trimmed))
+        {
             Ok(()) => true,
             Err(e) => {
                 self.dirty.store(true, Ordering::SeqCst);

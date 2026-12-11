@@ -9234,7 +9234,7 @@ function acqQueueRow(a) {
   const open = dlogIsOpen(a.key) || acqRowsOpen.has(a.key);
   const sub = [a.artist, acqAskers(a).join(', '), relTime(a.startedAt)].filter(Boolean).join(' · ');
   return `<details class="acq-q${dlogIsOpen(a.key) ? ' has-log' : ''}" data-acq-key="${escapeHtml(a.key || '')}"${open ? ' open' : ''}>
-    <summary><span class="acq-q-pos">#${(a.ahead || 0) + 1}</span><span class="acq-q-title">${escapeHtml(a.title || '?')}</span><span class="acq-q-sub">${escapeHtml(sub)}</span></summary>
+    <summary><span class="acq-q-pos">#${(a.ahead || 0) + 1}</span><span class="acq-q-title" title="${escapeHtml(a.title || '?')}">${escapeHtml(a.title || '?')}</span><span class="acq-q-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span></summary>
     <div class="acq-q-body">${acqActions(a)}</div>${acqLog(a)}
   </details>`;
 }

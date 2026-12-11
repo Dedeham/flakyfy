@@ -1593,6 +1593,8 @@ impl LibraryActionExecutor {
         // does not know at all, downloads nothing; the person picks the copy they want in Find
         // songs.
         let mut deny = None;
+        // A Wrong song AcoustID cannot settle is still held to the original's own sound.
+        let mut own_sound = false;
         if matches!(
             request.action,
             LibraryAction::WrongSong | LibraryAction::WrongVersion
@@ -1605,7 +1607,10 @@ impl LibraryActionExecutor {
                 {
                     deny = Some(SoundDeny::Song { recordings, song });
                 }
-                OriginalSound::Ambiguous { .. } | OriginalSound::Unknown | OriginalSound::Empty
+                OriginalSound::Ambiguous { .. }
+                | OriginalSound::Unknown
+                | OriginalSound::Empty
+                | OriginalSound::Unread
                     if request.action == LibraryAction::WrongVersion =>
                 {
                     info!(
@@ -1633,7 +1638,7 @@ impl LibraryActionExecutor {
                         arrived: None,
                     };
                 }
-                _ => {}
+                _ => own_sound = request.action == LibraryAction::WrongSong,
             }
         }
         // Better quality is held to the original's own recording when its sound reads clear.
@@ -1648,7 +1653,7 @@ impl LibraryActionExecutor {
         // With AcoustID unusable, the original's whole sound and names, read once: every copy that
         // is not a pick is compared with them as it arrives.
         let keyless = self
-            .keyless_original(request, original, kept_gate.is_some())
+            .keyless_original(request, original, kept_gate.is_some(), own_sound)
             .await;
 
         // The replacement's song, minted before anything is refused for it or judged: its id is
@@ -3069,12 +3074,14 @@ fn keyless_refusal(action: LibraryAction, original: &SoundFile, copy: &SoundFile
 impl LibraryActionExecutor {
     /// The original's reading for the keyless comparison, or None when every copy is judged as
     /// before: AcoustID can be asked, verification is off, the action compares nothing, a heart's
-    /// kept file has its own gate, or the copy is one the person picked.
+    /// kept file has its own gate, or the copy is one the person picked. With AcoustID usable it
+    /// is read only when `own_sound` says AcoustID could not settle a Wrong song's original.
     async fn keyless_original(
         &self,
         request: &LibraryActionRequest,
         original: &ResolvedSongFile,
         heart_kept: bool,
+        own_sound: bool,
     ) -> Option<SoundFile> {
         let pick = request.picked
             || request.anyway.is_some()
@@ -3089,7 +3096,7 @@ impl LibraryActionExecutor {
         {
             return None;
         }
-        let kept = self.kept.get().filter(|kept| kept.keyless())?;
+        let kept = self.kept.get().filter(|kept| own_sound || kept.keyless())?;
         let mut file = SoundFile::read(kept, &original.absolute_path).await;
         let blank = |text: &str| (!text.trim().is_empty()).then(|| text.to_string());
         file.names.title = file.names.title.or_else(|| blank(&original.title));

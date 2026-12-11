@@ -2623,10 +2623,6 @@ impl LibraryActionExecutor {
         request: &LibraryActionRequest,
         scope: &SongScope,
     ) -> Option<DeniedSource> {
-        if !self.settings.current().soulseek.verify_downloads {
-            return None;
-        }
-
         let mapping = self
             .library
             .find_mapping_by_tags(

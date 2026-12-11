@@ -30,7 +30,7 @@ function slice(from, to) {
 const checksBlock = slice('function renderDownloadChecks(lines)', "document.getElementById('status-refresh')");
 const errorsBlock = slice('// ── Errors', '// ── end Errors');
 const menusBlock = slice('const ACQ_MENUS = {', '// Fetched songs: the log folds under the row');
-const actionsBlock = slice('function acqActions(a) {', 'function acqLog(a) {');
+const actionsBlock = slice('function acqActions(a, keepShown = false) {', 'function acqLog(a) {');
 const keyHelpBlock = slice('const ACOUSTID_KEY_HELP = {', '// The downloads card: what');
 const inProgressBlock = slice('const ACQ_LABELS = {', 'async function loadFetched(');
 const importKeyBlock = slice('function renderImportKeyLine(key, t)', 'function renderTrickle()');
@@ -372,8 +372,8 @@ async function inProgress(rows, said = saidLine(), extra = {}) {
   vm.createContext(context);
   for (const block of [menusBlock, actionsBlock, inProgressBlock]) vm.runInContext(block, context);
   await context.loadAcquisitions();
-  const cards = list.innerHTML.split('<div class="acq-card').slice(1);
-  return { wrap, list, context, cards: Object.fromEntries(cards.map(card => [card.match(/class="dl-title"[^>]*>([^<]*)</)[1], card])) };
+  const cards = list.innerHTML.split('<details class="acq-q').slice(1);
+  return { wrap, list, context, cards: Object.fromEntries(cards.map(card => [card.match(/class="acq-q-title"[^>]*>([^<]*)</)[1], card])) };
 }
 
 test('a press in the list is let finish before the list is drawn again', async () => {
@@ -786,4 +786,21 @@ test('asker chips filter the list and the choice is remembered', async () => {
   assert.ok(html.includes('acq-more'), 'details exist');
   const one = await inProgress(queuedRows(3, () => 'jeff'));
   assert.ok(!one.list.innerHTML.includes('acq-chip'), 'one asker needs no chips');
+});
+
+test('Needs you and Downloading rows are one line each with a state pill', async () => {
+  const { list, cards } = await inProgress([
+    { id: 'f', key: 'k:f', title: 'Broke', state: 'failed', error: 'No copy found.', requestedBy: ['jeff'] },
+    { id: 'd', key: 'k:d', title: 'Going', state: 'downloading', progress: 0.42 },
+    { id: 'h', key: 'soulseek:held', title: 'Held', state: 'queued', keepAnyway: true, heldTracks: 1 },
+  ]);
+  assert.ok(!list.innerHTML.includes('acq-card') && !list.innerHTML.includes('acq-art'), 'no big cards');
+  assert.ok(cards.Broke.includes('<span class="dl-badge failed">Failed</span>'));
+  assert.ok(cards.Broke.includes('class="acq-q-note bad"') && cards.Broke.includes('class="acq-error"'), 'one muted line, the full error under the row');
+  assert.ok(cards.Going.includes('role="progressbar"') && cards.Going.includes('aria-valuenow="42"'));
+  assert.ok(cards.Going.includes('<span class="dl-badge state">Downloading 42%</span>'));
+  assert.ok(cards.Going.includes('data-dlog-toggle="k:d"'), 'Log lives in the row');
+  const [row, primary] = cards.Held.split('<div class="acq-primary">');
+  assert.ok(primary?.includes('data-acq-menu="keep"'), 'Keep anyway stays in view');
+  assert.ok(!row.includes('data-acq-menu="keep"'), 'and is not repeated under the row');
 });

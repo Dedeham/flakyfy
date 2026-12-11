@@ -9171,52 +9171,42 @@ for (const ended of ['pointerup', 'pointercancel']) document.addEventListener?.(
 // A button let go outside the window is only seen when the pointer is back with none held.
 document.addEventListener?.('pointermove', event => { if (event.buttons === 0) acqPressEnded(); });
 globalThis.addEventListener?.('blur', acqPressEnded);
-function acqCard(a) {
-    const pct = typeof a.progress === 'number' ? Math.round(a.progress * 100) : null;
-    const failed = a.state === 'failed';
-    // A row that offers its holder menu has stopped and waits for a person, whatever its state.
-    const held = !failed && acqOffersKeep(a);
-    const label = held
-      ? 'Waiting'
-      : a.waitsAside
-        ? 'Kept'
-        : a.state === 'downloading' && pct !== null
-          ? `Downloading ${pct}%`
-          : a.state === 'queued' && a.ahead > 0
-            ? `Queued, ${a.ahead} ahead`
-            : (ACQ_LABELS[a.state] || a.state);
-    const askers = Array.isArray(a.requestedBy) ? a.requestedBy.filter(Boolean) : [];
-    const size = fmtSize(a.bytesTotal);
-    const sub = [
-      a.artist ? escapeHtml(a.artist) : '',
-      a.source ? escapeHtml(a.source) : '',
-      askers.length ? `asked by <span class="dl-asker">${escapeHtml(askers.join(', '))}</span>` : '',
-      escapeHtml(relTime(a.startedAt)),
-      size,
-    ].filter(Boolean).join(' · ');
-    const detail = failed && a.error
-      ? `<div class="acq-error">${escapeHtml(a.error)}</div>`
-      : pct !== null && a.state === 'downloading'
-        ? `<div class="acq-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`
-        : a.note
-          ? `<div class="dl-sub acq-note">${escapeHtml(a.note)}</div>`
-          : '';
-    // No cover yet for a song still on its way: its state's glyph on a tile instead.
-    const glyph = failed ? 'i-warning' : a.state === 'queued' ? 'i-clock' : 'i-tray-arrow-down';
-    return `<div class="acq-card${failed ? ' failed' : ''}${dlogIsOpen(a.key) ? ' has-log' : ''}">
-      <div class="acq-art"><svg class="icon" aria-hidden="true"><use href="#${glyph}"/></svg></div>
-      <div class="dl-main">
-        <div class="acq-head">
-          <div class="dl-title" title="${escapeHtml(a.title || '?')}">${escapeHtml(a.title || '?')}</div>
-          <span class="dl-badge ${failed ? 'failed' : held ? 'waiting' : 'state'}">${escapeHtml(label)}</span>
-        </div>
-        <div class="dl-sub">${sub}</div>
-        ${detail}
-        ${acqActions(a)}
-      </div>
-      ${acqLog(a)}
-    </div>`;
-  }
+// One row of the In progress list, on one line: title, who and when, and its state at the right. A
+// queued song leads with its place instead. What a person can do (Log, Find songs, Remove, the full
+// error) is under the row; Keep anyway, the one thing a held row waits for, stays in view.
+function acqRow(a, place) {
+  const pct = typeof a.progress === 'number' ? Math.round(a.progress * 100) : null;
+  const failed = a.state === 'failed';
+  // A row that offers its holder menu has stopped and waits for a person, whatever its state.
+  const held = !failed && acqOffersKeep(a);
+  const label = held
+    ? 'Waiting'
+    : a.waitsAside
+      ? 'Kept'
+      : a.state === 'downloading' && pct !== null
+        ? `Downloading ${pct}%`
+        : a.state === 'queued' && a.ahead > 0
+          ? `Queued, ${a.ahead} ahead`
+          : (ACQ_LABELS[a.state] || a.state);
+  const askers = acqAskers(a);
+  const sub = [a.artist, a.source, askers.length ? `${place ? '' : 'asked by '}${askers.join(', ')}` : '', relTime(a.startedAt), fmtSize(a.bytesTotal)]
+    .filter(Boolean).join(' · ');
+  const title = a.title || '?';
+  const text = failed ? a.error : a.note;
+  // Under the line: the progress of a running download, else the error or note in one muted line.
+  const under = pct !== null && a.state === 'downloading'
+    ? `<span class="acq-bar" role="progressbar" aria-label="${escapeHtml(title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></span>`
+    : text ? `<span class="acq-q-note${failed ? ' bad' : ''}" title="${escapeHtml(text)}">${escapeHtml(text)}</span>` : '';
+  const lead = place ? `<span class="acq-q-pos">#${(a.ahead || 0) + 1}</span>` : '';
+  const badge = place ? '' : `<span class="dl-badge ${failed ? 'failed' : held ? 'waiting' : 'state'}">${escapeHtml(label)}</span>`;
+  const logOpen = dlogIsOpen(a.key);
+  const row = `<details class="acq-q${failed ? ' failed' : ''}${logOpen ? ' has-log' : ''}" data-acq-key="${escapeHtml(a.key || '')}"${logOpen || acqRowsOpen.has(a.key) ? ' open' : ''}>
+    <summary>${lead}<span class="acq-q-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span><span class="acq-q-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>${badge}${under}</summary>
+    <div class="acq-q-body">${text ? `<div class="${failed ? 'acq-error' : 'dl-sub acq-note'}">${escapeHtml(text)}</div>` : ''}${acqActions(a, held)}</div>${acqLog(a)}
+  </details>`;
+  if (place) return row;
+  return `<div class="acq-item">${row}${held ? `<div class="acq-primary">${acqMenuMarkup(a.key, 'keep', acqKeepLabel(a))}</div>` : ''}</div>`;
+}
 
 const ACQ_SHOWN = 5;
 const acqStore = (key, value) => {
@@ -9229,15 +9219,6 @@ const acqStore = (key, value) => {
 };
 const acqAskers = a => (Array.isArray(a.requestedBy) ? a.requestedBy.filter(Boolean) : []);
 const acqRowsOpen = new Set();
-// One queued song on one line: its place, title and who asked. Opening it shows what a card offers.
-function acqQueueRow(a) {
-  const open = dlogIsOpen(a.key) || acqRowsOpen.has(a.key);
-  const sub = [a.artist, acqAskers(a).join(', '), relTime(a.startedAt)].filter(Boolean).join(' · ');
-  return `<details class="acq-q${dlogIsOpen(a.key) ? ' has-log' : ''}" data-acq-key="${escapeHtml(a.key || '')}"${open ? ' open' : ''}>
-    <summary><span class="acq-q-pos">#${(a.ahead || 0) + 1}</span><span class="acq-q-title" title="${escapeHtml(a.title || '?')}">${escapeHtml(a.title || '?')}</span><span class="acq-q-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span></summary>
-    <div class="acq-q-body">${acqActions(a)}</div>${acqLog(a)}
-  </details>`;
-}
 // The whole In progress list in one pass: summary and asker chips, then Needs you, Downloading and
 // Queued. A row that is waiting for a person, or failed, stays a full card.
 function acqListHtml(all) {
@@ -9256,16 +9237,17 @@ function acqListHtml(all) {
   const chips = names.length > 1
     ? `<div class="acq-chips">${chip('All', null, '')}${names.map(n => chip(n, all.filter(a => acqAskers(a).includes(n)).length, n)).join('')}</div>`
     : '';
+  const box = list => (list.length ? `<div class="acq-queue">${list.map(a => acqRow(a)).join('')}</div>` : '');
   const group = (title, html) => (html ? `<h4 class="acq-group">${title}</h4>${html}` : '');
   const open = acqStore('acqQueueOpen') === '1';
-  const q = queued.map(acqQueueRow);
+  const q = queued.map(a => acqRow(a, true));
   const queuedHtml = q.length
     ? `<div class="acq-queue">${q.slice(0, ACQ_SHOWN).join('')}${q.length > ACQ_SHOWN
       ? `<details class="acq-more"${open ? ' open' : ''}><summary>Show all ${q.length} queued</summary>${q.slice(ACQ_SHOWN).join('')}</details>` : ''}</div>`
     : '';
   return `<div class="acq-summary" role="status">${escapeHtml(counts)}</div>${chips}`
-    + group('Needs you', needs.map(acqCard).join(''))
-    + group('Downloading', going.map(acqCard).join(''))
+    + group('Needs you', box(needs))
+    + group('Downloading', box(going))
     + group(`Queued (${queued.length})`, queuedHtml);
 }
 async function loadAcquisitions() {
@@ -9938,7 +9920,7 @@ async function dlogLoad(cacheKey, key, at, holder) {
 
 // In progress: Log and Find songs under each card (an album's row is no one song, so it has no
 // Find songs), a held one's Keep anyway, and the log across the panel when open.
-function acqActions(a) {
+function acqActions(a, keepShown = false) {
   if (!a.key) return '';
   const open = dlogIsOpen(a.key);
   const album = a.kind === 'album' || a.heldTracks != null;
@@ -9946,7 +9928,7 @@ function acqActions(a) {
     <button type="button" class="btn btn-ghost btn-sm" data-find-id="${escapeHtml(a.key)}" data-find-title="${escapeHtml(a.title || '')}" data-find-artist="${escapeHtml(a.artist || '')}" data-focus-id="find:${escapeHtml(a.key)}">${icon('i-magnifying-glass')}<span>Find songs</span></button>`;
   return `<div class="acq-actions">
     <button type="button" class="btn btn-ghost btn-sm" data-dlog-toggle="${escapeHtml(a.key)}" aria-expanded="${open}" data-focus-id="log:${escapeHtml(a.key)}">${icon(open ? 'i-caret-down' : 'i-caret-right')}<span>Log${a.logLines ? ` (${a.logLines})` : ''}</span></button>${find}
-    ${acqHeldMenus(a)}
+    ${acqHeldMenus(a, keepShown)}
   </div>`;
 }
 function acqLog(a) {
@@ -9967,7 +9949,7 @@ document.getElementById('acq-list')?.addEventListener('click', event => {
   const toggle = event.target.closest('[data-dlog-toggle]');
   if (!toggle) return;
   const key = toggle.dataset.dlogToggle;
-  const card = toggle.closest('.acq-card, .acq-q');
+  const card = toggle.closest('.acq-q');
   if (dlog.open.has(key)) {
     dlog.open.delete(key);
     card?.classList.remove('has-log');
@@ -10044,9 +10026,9 @@ function acqOffersKeep(a) {
 function acqOffersRemove(a) {
   return Boolean(a.key && a.removable);
 }
-function acqHeldMenus(a) {
+function acqHeldMenus(a, noKeep = false) {
   return [
-    acqOffersKeep(a) ? acqMenuMarkup(a.key, 'keep', acqKeepLabel(a)) : '',
+    acqOffersKeep(a) && !noKeep ? acqMenuMarkup(a.key, 'keep', acqKeepLabel(a)) : '',
     acqOffersRemove(a) ? acqMenuMarkup(a.key, 'remove', 'Remove') : '',
   ].join('');
 }

@@ -299,6 +299,22 @@ impl AcquisitionWorker {
     }
 }
 
+/// Frees a request's claim and fails its completion when `run_one` unwinds past its own catch.
+/// Both are no-ops once the normal path has released the claim and set the completion.
+struct EndsOnUnwind<'a> {
+    queue: &'a TrackAcquisitionQueue,
+    request: &'a Arc<AcquisitionRequest>,
+}
+
+impl Drop for EndsOnUnwind<'_> {
+    fn drop(&mut self) {
+        self.queue.release(self.request);
+        self.request
+            .completion
+            .try_set_error(anyhow::anyhow!("the acquisition ended early"));
+    }
+}
+
 #[cfg(test)]
 #[path = "acquisition_worker_tests.rs"]
 mod tests;

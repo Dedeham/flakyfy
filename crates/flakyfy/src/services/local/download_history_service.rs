@@ -266,6 +266,18 @@ impl DownloadHistoryService {
     /// `limit`. Searches every kept entry, not only the newest that the Fetched songs list
     /// shows. Blank text finds nothing.
     pub fn search(&self, text: &str, limit: usize) -> Vec<DownloadHistoryEntry> {
+        self.search_with(text, limit, |_| Vec::new())
+    }
+
+    /// [`Self::search`], which also matches why the song was fetched ("heart", "album heart",
+    /// "find songs"...) and the names `askers` gives for an entry (the caller passes only the
+    /// names it may show).
+    pub fn search_with(
+        &self,
+        text: &str,
+        limit: usize,
+        askers: impl Fn(&DownloadHistoryEntry) -> Vec<String>,
+    ) -> Vec<DownloadHistoryEntry> {
         let plain = SongIdentity::plain(text);
         let words: Vec<&str> = plain.split_whitespace().collect();
         if words.is_empty() {
@@ -276,8 +288,18 @@ impl DownloadHistoryService {
         list.iter()
             .filter(|entry| {
                 let album = entry.album.as_deref().unwrap_or_default();
+                let origin = entry.origin.as_deref().map(origin_words).unwrap_or_default();
+                let names = askers(entry).join(" ");
                 let said = SongIdentity::plain(
-                    &[entry.artist.as_str(), &entry.title, album, &entry.path].join("\n"),
+                    &[
+                        entry.artist.as_str(),
+                        &entry.title,
+                        album,
+                        &entry.path,
+                        origin,
+                        &names,
+                    ]
+                    .join("\n"),
                 );
                 words.iter().all(|word| said.contains(word))
             })
@@ -317,6 +339,15 @@ impl DownloadHistoryService {
         {
             warn!("Download history save failed: {e}");
         }
+    }
+}
+
+/// An origin as the dashboard says it, for searching; one this build does not know matches as written.
+fn origin_words(origin: &str) -> &str {
+    match origin {
+        "AlbumHeart" => "album heart",
+        "SongFinderPick" => "find songs",
+        other => other,
     }
 }
 
@@ -432,6 +463,30 @@ mod tests {
         assert_eq!(all.len(), 500);
         assert_eq!(all[0].title, "504");
         assert_eq!(all[499].title, "5");
+    }
+
+    #[test]
+    fn a_search_also_finds_why_it_was_fetched_and_the_names_it_may_show() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let service = DownloadHistoryService::new(dir.path().join("downloads-history.json"));
+        service.record(DownloadHistoryEntry {
+            origin: Some("AlbumHeart".into()),
+            requested_by: Some(vec!["vion".into()]),
+            ..entry("One")
+        });
+        service.record(DownloadHistoryEntry {
+            origin: Some("Play".into()),
+            ..entry("Two")
+        });
+        service.record(entry("Old"));
+        assert_eq!(service.search_with("album heart", 50, |_| Vec::new()).len(), 1);
+        assert_eq!(service.search_with("play", 50, |_| Vec::new()).len(), 1);
+        assert!(
+            service.search_with("vion", 50, |_| Vec::new()).is_empty(),
+            "hidden names never match"
+        );
+        let shown = |e: &DownloadHistoryEntry| e.requested_by.clone().unwrap_or_default();
+        assert_eq!(service.search_with("VION album", 50, shown).len(), 1);
     }
 
     #[test]

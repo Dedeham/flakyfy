@@ -32,6 +32,7 @@ use super::routes::RouteSet;
 use super::static_files::StaticAssets;
 use super::{admin_root, catch_all};
 use crate::app::AppState;
+use crate::controllers::admin::system::app_address;
 use crate::middleware::admin_sign_in_gate::GateState;
 use crate::middleware::{
     admin_guard, admin_headers, admin_port_split, admin_sign_in_gate, bpm_fill, client_address, cors,
@@ -73,6 +74,12 @@ pub fn build_with_port(state: AppState, routes: RouteSet, admin_port: u16) -> Ap
         app: state.clone(),
         canon: Arc::new(canon.clone()),
     };
+    // Where the admin port sends Family pages; unknown when a Docker install's port is only a guess.
+    let app = app_address(&state.deploy_facts(), "");
+    let split = admin_port_split::PortSplit {
+        admin: admin_port,
+        main: (!app.app_port_guessed).then_some(app.app_port),
+    };
     let warmer = state.stream_size_warmer.clone();
     let size_flag_state = state.clone();
     // The family gate reads the path after it is spelled as the routes spell it.
@@ -88,7 +95,7 @@ pub fn build_with_port(state: AppState, routes: RouteSet, admin_port: u16) -> Ap
         .layer(from_fn_with_state(client_state, client_address::client_address))
         .layer(from_fn(request_log::request_log))
         .layer(from_fn(forwarded::forwarded_proto))
-        .layer(from_fn_with_state(admin_port, admin_port_split::admin_port_split))
+        .layer(from_fn_with_state(split, admin_port_split::admin_port_split))
         .layer(from_fn(admin_headers::admin_security_headers))
         .layer(from_fn(admin_guard::admin_request_guard))
         .layer(from_fn_with_state(gate, admin_sign_in_gate::admin_sign_in_gate))

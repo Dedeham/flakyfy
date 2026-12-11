@@ -16,6 +16,7 @@ use super::library_action_executor::{LibraryActionExecutor, LibraryActionRequest
 use super::library_action_journal::action_name;
 use super::library_action_policy::{LibraryActionPolicy, RunCaller};
 use crate::services::family::MemberCredentials;
+use crate::services::last_fm::LastFmRadioStateStore;
 use crate::services::subsonic::SubsonicProxyService;
 
 /// A rating that asked for an action, with the sign-in needed to clear it again.
@@ -113,6 +114,8 @@ pub struct LibraryActionRatingWorker {
     /// Fresh sign-ins for members: a member's rating is applied and cleared with a sign-in
     /// made from their current hidden password, not the one the rating arrived with.
     members: OnceLock<Arc<MemberCredentials>>,
+    /// The radio's bans: a one star that was a carried out command stops banning the song.
+    radio: OnceLock<Arc<LastFmRadioStateStore>>,
     /// The last ratings that asked for an action and got none, newest last.
     ignored: Mutex<VecDeque<IgnoredRating>>,
 }
@@ -136,6 +139,7 @@ impl LibraryActionRatingWorker {
             proxy,
             settings,
             members: OnceLock::new(),
+            radio: OnceLock::new(),
             ignored: Mutex::new(VecDeque::new()),
         }
     }
@@ -143,6 +147,11 @@ impl LibraryActionRatingWorker {
     /// Signs members in from their current hidden password whenever a queued rating is used.
     pub fn use_member_credentials(&self, members: Arc<MemberCredentials>) {
         let _ = self.members.set(members);
+    }
+
+    /// Lets a carried out one-star command lift its radio ban.
+    pub fn use_radio_state(&self, radio: Arc<LastFmRadioStateStore>) {
+        let _ = self.radio.set(radio);
     }
 
     /// The request with a fresh sign-in when it was made by a member.
@@ -373,6 +382,11 @@ impl LibraryActionRatingWorker {
             // A rating left set is cosmetic, and the journal stops it triggering the action a
             // second time.
             info!("Could not clear the rating on {}: {e}", request.navidrome_id);
+        }
+        // The one star was an answer, not a dislike: the stars handler banned the song from the
+        // radio when it arrived, and the clear above goes round it.
+        if let Some(radio) = self.radio.get() {
+            radio.lift_radio_ban_by_id(&request.username, &request.navidrome_id);
         }
     }
 }

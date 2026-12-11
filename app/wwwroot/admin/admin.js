@@ -5536,6 +5536,12 @@ function unsureSpoken(seconds) {
     .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}${n === 1 ? '' : 's'}`);
   return parts.join(' ') || '0 seconds';
 }
+// Volume 0..1 from a stored string; anything else (missing, junk, out of range) is the quiet default.
+const unsureVolumeKey = 'flakyfy.unsureVolume';
+function unsureVolumeFrom(raw) {
+  const v = raw == null || raw === '' ? NaN : Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.6;
+}
 // End of the unsure pure logic.
 
 const unsureUi = { show: 'open', limit: 20, focusId: null, steps: new Map(), loadId: 0 };
@@ -5594,6 +5600,7 @@ function unsureAudioFor(song) {
     side: 'file', t: unsureStart(song.seconds), playing: false, loading: false,
     err: { file: false, video: false }, noAudio: false, dragging: false,
   };
+  audio.file.volume = audio.video.volume = unsureVolumeFrom(ambientStoreGet(unsureVolumeKey));
   audio.file.preload = 'none';
   audio.video.preload = 'none';
   audio.file.src = `${unsureBase}/${song.id}/audio`;
@@ -5768,6 +5775,7 @@ function unsurePlayerHtml() {
         <output class="unsure-time" data-unsure-time></output>
         <button type="button" class="link-button unsure-start" data-unsure-start>Start</button>
       </div>
+      <label class="unsure-volume">Volume <input type="range" min="0" max="1" step="0.05" value="${unsureVolumeFrom(ambientStoreGet(unsureVolumeKey))}" data-unsure-volume aria-label="Volume" /></label>
     </div>
     <p class="unsure-line unsure-bad" role="alert" data-unsure-player-note></p>`;
 }
@@ -6102,6 +6110,11 @@ unsureSection?.addEventListener('click', async (event) => {
   }
 });
 unsureSection?.addEventListener('input', (event) => {
+  if (event.target.matches('[data-unsure-volume]')) {
+    const v = unsureVolumeFrom(event.target.value);
+    ambientStoreSet(unsureVolumeKey, String(v));
+    if (unsureAudio) unsureAudio.file.volume = unsureAudio.video.volume = v;
+  }
   if (event.target.matches('[data-unsure-scrub]')) unsureScrub(event.target.value, false);
 });
 unsureSection?.addEventListener('change', (event) => {

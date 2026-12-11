@@ -3003,6 +3003,8 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 .unsure-scrub input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
 .unsure-time { flex: none; width: 11ch; font-size: 12px; line-height: 1.2; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .unsure-start { flex: none; font-size: 12px; }
+.unsure-volume { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: 12px; color: var(--text-muted); }
+.unsure-volume input[type="range"] { width: 140px; height: 32px; margin: 0; accent-color: var(--ink); }
 .unsure-line { margin: 0; min-height: 20px; font-size: var(--t-meta); line-height: 20px; }
 .unsure-bad { color: var(--bad); }
 .unsure-q { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }

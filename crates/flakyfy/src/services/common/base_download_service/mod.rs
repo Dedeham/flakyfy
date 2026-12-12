@@ -119,6 +119,7 @@ use crate::services::common::{
 use crate::services::cover_art::DownloadCoverResolver;
 use crate::services::family::FamilyPlacement;
 use crate::services::fingerprint::MusicBrainzClient;
+use crate::services::fingerprint::download_verification_service::YOUTUBE_PEER;
 use crate::services::i_download_service::{
     Ahead, AudioStream, DirectStreamInfo, IDownloadService, StreamPlay,
 };
@@ -2119,6 +2120,12 @@ impl BaseDownloadService {
                     ..
                 } = download;
                 song = downloaded;
+                // A YouTube file is remembered by its video, as a Soulseek one is by its peer and
+                // file: a Wrong song denies exactly that video.
+                if let Some(video) = &fetched_video {
+                    song.source_peer = Some(YOUTUBE_PEER.to_string());
+                    song.source_file = Some(video.clone());
+                }
                 accepted_by = accepted;
                 (transferred, fetched_from, fetched_video, muted)
             }
@@ -2548,7 +2555,7 @@ impl BaseDownloadService {
                 accuracy.stamp(Provenance {
                     path: local_path.clone(),
                     source,
-                    peer: song.source_peer.clone(),
+                    peer: song.source_peer.clone().filter(|p| p != YOUTUBE_PEER),
                     video: fetched_video.clone(),
                     accepted: accepted_by.or_else(|| {
                         song.verification

@@ -727,6 +727,12 @@ impl SoulseekDownloadService {
         };
         /// How many videos one download tries before it gives up.
         const MAX_VIDEOS: usize = 3;
+        // A video a Wrong song refused for this song is not tried for it.
+        let scope = SongScope::of_routing(
+            download.song.external_provider.as_deref().unwrap_or(&provider),
+            &track_key,
+            &checked_snapshot(routing, download),
+        );
         // Every video this download used, so none is downloaded twice.
         let mut tried: Vec<String> = Vec::new();
         let mut last_refusal: Option<String> = None;
@@ -736,7 +742,7 @@ impl SoulseekDownloadService {
             let refused_here: Vec<String> = r
                 .you_tube_id
                 .iter()
-                .filter(|video| self.denied_for_gates(download, YOUTUBE_PEER, video))
+                .filter(|video| self.denied_video(download, &scope, video))
                 .cloned()
                 .collect();
             let skip: Vec<String> = r
@@ -756,14 +762,14 @@ impl SoulseekDownloadService {
             let mut video_id = match &chosen {
                 Some(order) => order
                     .iter()
-                    .find(|v| !skip.contains(v) && !self.denied_for_gates(download, YOUTUBE_PEER, v))
+                    .find(|v| !skip.contains(v) && !self.denied_video(download, &scope, v))
                     .cloned(),
                 None if !takes.is_empty() => first_with_takes(
                     &heard_videos(download),
                     r.you_tube_id.as_deref(),
                     &takes,
                     &skip,
-                    |video| self.denied_for_gates(download, YOUTUBE_PEER, video),
+                    |video| self.denied_video(download, &scope, video),
                 ),
                 None => r
                     .you_tube_id
@@ -809,9 +815,7 @@ impl SoulseekDownloadService {
                 // Nothing else could be had: the marked pin itself, so the song still lands.
                 if video_id.is_none() {
                     video_id = pinned.filter(|v| {
-                        takes.marks(v)
-                            && !skip.contains(v)
-                            && !self.denied_for_gates(download, YOUTUBE_PEER, v)
+                        takes.marks(v) && !skip.contains(v) && !self.denied_video(download, &scope, v)
                     });
                 }
             }

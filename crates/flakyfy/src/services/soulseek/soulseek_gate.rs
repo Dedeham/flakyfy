@@ -1636,6 +1636,15 @@ impl SoulseekDownloadService {
             })
     }
 
+    /// Whether a YouTube video is refused: by every gate of a gated download, or for the song
+    /// `scope` names (a Wrong song denies the exact video it was downloaded from).
+    pub(crate) fn denied_video(&self, download: &TrackDownload, scope: &SongScope, video: &str) -> bool {
+        self.denied_for_gates(download, YOUTUBE_PEER, video)
+            || self
+                .rejected_peers
+                .is_denied_for_song(Some(scope), Some(YOUTUBE_PEER), Some(video))
+    }
+
     /// Remembers a peer's file the gates of `refused` (their R) refused, for the song and each of
     /// those R only. None remembers a file no gate refused.
     pub(crate) fn deny_for_gates(

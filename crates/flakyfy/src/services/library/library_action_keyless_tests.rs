@@ -167,9 +167,10 @@ fn better_quality_refuses_a_version_named_on_one_side() {
     );
 }
 
-/// Wrong song refuses a copy that sounds like the wrong one, even a copy with a changed middle.
+/// Wrong song refuses the same recording, but not a copy that shares only one window with the
+/// wrong original (it can be another song that samples it, or a remix of the right song).
 #[test]
-fn wrong_song_refuses_a_copy_that_sounds_like_the_original() {
+fn wrong_song_refuses_the_same_recording_and_not_one_shared_window() {
     let a = varied(1, 1200);
     let original = sound(Some(a.clone()), "Teardrop", None);
     let copy = sound(Some(noisy(&a, 3)), "Teardrop", None);
@@ -177,11 +178,11 @@ fn wrong_song_refuses_a_copy_that_sounds_like_the_original() {
         keyless_refusal(SONG, &original, &copy),
         Some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG)
     );
-    let mut middle = a.clone();
-    middle[400..700].copy_from_slice(&varied(9, 300));
+    let mut window = varied(9, 1200);
+    window[400..700].copy_from_slice(&a[400..700]);
     assert_eq!(
-        keyless_refusal(SONG, &original, &sound(Some(middle), "Teardrop", None)),
-        Some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG)
+        keyless_refusal(SONG, &original, &sound(Some(window), "Teardrop", None)),
+        None
     );
 }
 

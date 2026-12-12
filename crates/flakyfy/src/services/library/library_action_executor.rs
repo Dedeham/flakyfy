@@ -66,7 +66,8 @@ use flakyfy_core::fingerprint::heart_gate::{
     AcquisitionOrigin, ExpectedSeconds, FileNames, HeardReading, HeardRecording, HeartGate, advisory_opposes,
     length_fits_song, names_another_version,
 };
-use flakyfy_core::fingerprint::recording_compare::{RecordingCompare, compare_recordings, sounds_like};
+use flakyfy_core::fingerprint::recording_compare::{RecordingCompare, compare_recordings};
+use flakyfy_core::fingerprint::verification::{SongName, SongSays, song_says};
 use flakyfy_core::models::domain::explicit_status;
 
 use crate::services::fingerprint::DownloadVerificationService;
@@ -1631,7 +1632,25 @@ impl LibraryActionExecutor {
                 OriginalSound::Ambiguous { song, recordings }
                     if request.action == LibraryAction::WrongSong =>
                 {
-                    deny = Some(SoundDeny::Song { recordings, song });
+                    // A wrong file that is by name the song asked for (a remix of it) is refused by
+                    // its own recordings only: its name would refuse the right song too.
+                    let asked = SongName {
+                        title: original.title.clone(),
+                        artists: vec![original.artist.clone()],
+                        ..Default::default()
+                    };
+                    if song_says(&song, &asked) == SongSays::Same {
+                        deny = Some(SoundDeny::Song {
+                            recordings,
+                            song: None,
+                        });
+                        own_sound = true;
+                    } else {
+                        deny = Some(SoundDeny::Song {
+                            recordings,
+                            song: Some(song),
+                        });
+                    }
                 }
                 // Not answered is not an answer: the action stays open for its next try.
                 OriginalSound::Busy => {
@@ -3072,12 +3091,8 @@ fn keyless_refusal(action: LibraryAction, original: &SoundFile, copy: &SoundFile
             (!(same && length_fits && !original.names_differ_in_version(copy)))
                 .then_some(LibraryActionExecutor::NOT_PROVEN_SAME)
         }
-        LibraryAction::WrongSong => match (&original.print, &copy.print) {
-            (Some(wrong), Some(print)) if sounds_like(wrong, print) => {
-                Some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG)
-            }
-            _ => None,
-        },
+        // Only the whole recording is the wrong copy: one shared window can be a remix of the right song.
+        LibraryAction::WrongSong => same.then_some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG),
         LibraryAction::WrongVersion => (same
             && length_fits
             && !original.names_differ_in_version(copy)

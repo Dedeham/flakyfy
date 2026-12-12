@@ -27,6 +27,9 @@ use crate::services::state_file;
 /// The words the store's messages name it by.
 const AREA: &str = "Album hearts";
 
+/// The most records a store keeps.
+const MAX_HEARTS: usize = 10_000;
+
 /// One person's heart of one album.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -39,6 +42,10 @@ pub struct AlbumHeart {
     pub provider: String,
     #[serde(deserialize_with = "state_file::null_as_default")]
     pub album_id: String,
+    /// Song hearts only (`song-hearts.json`, where `album_id` is the song's external id): the id
+    /// the client starred, which labels the song's row.
+    #[serde(deserialize_with = "state_file::null_as_default")]
+    pub item_id: String,
     /// Whether the songs the album brings are starred for the person where they land.
     pub star: bool,
     /// Since when a Soulseek outage has been waited out for this heart, while it is.
@@ -57,6 +64,7 @@ impl Default for AlbumHeart {
             user: String::new(),
             provider: String::new(),
             album_id: String::new(),
+            item_id: String::new(),
             star: true,
             outage_since_utc: None,
             catalog: None,
@@ -183,6 +191,12 @@ impl AlbumHeartStore {
             heart.number = state.next;
             state.first_written_utc.get_or_insert_with(Utc::now);
             state.hearts.push(heart);
+            // A store that was never emptied (a person's hearts kept failing) stays bounded: the
+            // oldest records go first.
+            if state.hearts.len() > MAX_HEARTS {
+                let extra = state.hearts.len() - MAX_HEARTS;
+                state.hearts.drain(..extra);
+            }
             state.next
         };
         self.save();

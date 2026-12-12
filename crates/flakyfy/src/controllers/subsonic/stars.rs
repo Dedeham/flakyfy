@@ -436,13 +436,26 @@ struct SongHeart {
 impl SongHeart {
     /// Down the song chain, with no album after it.
     fn queue_alone(&self, state: &AppState, requested_by: Option<&str>) {
-        state.heart_acquisition_coordinator.queue_heart(
-            &self.provider,
-            &self.external_id,
-            requested_by,
-            self.target.clone(),
-            self.run.lock().take(),
-        );
+        let coordinator = &state.heart_acquisition_coordinator;
+        let run = self.run.lock().take();
+        match requested_by {
+            // Saved with the star, so a restart queues it again.
+            Some(who) => coordinator.queue_song_heart(
+                &self.provider,
+                &self.external_id,
+                &self.item_id,
+                who,
+                self.target.clone(),
+                run,
+            ),
+            None => coordinator.queue_heart(
+                &self.provider,
+                &self.external_id,
+                requested_by,
+                self.target.clone(),
+                run,
+            ),
+        }
     }
 }
 

@@ -653,6 +653,13 @@ pub struct HeartAcquisitionCoordinator {
     // starts nothing twice.
     hearts_started: Mutex<HashSet<u64>>,
 
+    // The saved song hearts (`song-hearts.json`): each person's heart of a song stays on disk
+    // from the star until the song's chain ends, so a restart queues it again.
+    song_hearts: OnceLock<Arc<AlbumHeartStore>>,
+
+    // The numbers of the saved song hearts a start already queued in this process.
+    song_hearts_started: Mutex<HashSet<u64>>,
+
     // The saved hearts whose chain ended without the album whole (a hold, a panic, a lookup
     // nobody answered, Lidarr's follow): the record stays, nothing fetches for it until a start
     // or a change to the person runs it again.
@@ -883,6 +890,8 @@ impl HeartAcquisitionCoordinator {
             refused_outage: Mutex::new(HashSet::new()),
             album_hearts: OnceLock::new(),
             hearts_started: Mutex::new(HashSet::new()),
+            song_hearts: OnceLock::new(),
+            song_hearts_started: Mutex::new(HashSet::new()),
             hearts_parked: Mutex::new(HashSet::new()),
             lidarr_followed: Mutex::new(HashSet::new()),
         });
@@ -1274,6 +1283,20 @@ impl HeartAcquisitionCoordinator {
         target: AcquisitionTarget,
         run: Option<HeartRun>,
     ) {
+        self.queue_heart_saved(provider, external_id, requested_by, target, run, None);
+    }
+
+    /// [`Self::queue_heart`] for a heart saved under `saved` (in the song hearts), whose record
+    /// ends with the chain.
+    fn queue_heart_saved(
+        self: &Arc<Self>,
+        provider: &str,
+        external_id: &str,
+        requested_by: Option<&str>,
+        target: AcquisitionTarget,
+        run: Option<HeartRun>,
+        saved: Option<u64>,
+    ) {
         let coordinator = Arc::clone(self);
         let (provider, external_id, requested_by) = owned3(provider, external_id, requested_by);
         let rows = vec![ChainRow::Song(provider.clone(), external_id.clone())];
@@ -1291,6 +1314,10 @@ impl HeartAcquisitionCoordinator {
                     AcquisitionOrigin::Heart,
                 )
                 .await;
+            // Ended, or held (the hold keeps it): a panic skips this, so the record stays.
+            if let (Some(number), Some(store)) = (saved, coordinator.song_hearts.get()) {
+                store.remove(number);
+            }
         });
     }
 
@@ -8012,6 +8039,9 @@ fn to_direct_source(source: HeartDownloadSource) -> DownloadSource {
 #[path = "heart_album_runs.rs"]
 mod album_runs;
 
+#[path = "heart_song_hearts.rs"]
+mod song_hearts;
+
 pub(crate) use album_runs::AlbumRun;
 
 #[path = "heart_keep_anyway.rs"]
@@ -8043,6 +8073,10 @@ mod album_tests;
 #[cfg(test)]
 #[path = "heart_acquisition_imitation_tests.rs"]
 mod imitation_tests;
+
+#[cfg(test)]
+#[path = "heart_song_hearts_tests.rs"]
+mod song_hearts_tests;
 
 #[cfg(test)]
 #[path = "heart_acquisition_replay_tests.rs"]

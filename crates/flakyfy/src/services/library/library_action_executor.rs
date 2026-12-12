@@ -66,13 +66,15 @@ use flakyfy_core::fingerprint::heart_gate::{
     AcquisitionOrigin, ExpectedSeconds, FileNames, HeardReading, HeardRecording, HeartGate, advisory_opposes,
     length_fits_song, names_another_version,
 };
-use flakyfy_core::fingerprint::recording_compare::{RecordingCompare, compare_recordings, sounds_like};
+use flakyfy_core::fingerprint::name_check::SongSays;
+use flakyfy_core::fingerprint::recording_compare::{RecordingCompare, compare_recordings};
+use flakyfy_core::fingerprint::verification::{SongName, song_says};
 use flakyfy_core::models::domain::explicit_status;
 
 use crate::services::fingerprint::DownloadVerificationService;
 use crate::services::fingerprint::catalog_clip::ClipPrints;
 use crate::services::fingerprint::download_verification_service::GateBuild;
-use crate::services::soulseek::rejected_peer_registry::SongScope;
+use crate::services::soulseek::rejected_peer_registry::{REPORTED_WRONG_SONG, SongScope};
 
 /// What the catalog says a replacement's song is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,9 +184,6 @@ pub(crate) fn denied_source(
         scope: Some(scope.heart()),
     })
 }
-
-/// The start of the reason a person's Wrong song report refuses a file with.
-const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
 
 /// Whether a replacement for `action` keeps the cover of the file it replaces. A Wrong song or
 /// Wrong version replaces a file that may carry the wrong picture, so its own cover is chosen.
@@ -1631,7 +1630,25 @@ impl LibraryActionExecutor {
                 OriginalSound::Ambiguous { song, recordings }
                     if request.action == LibraryAction::WrongSong =>
                 {
-                    deny = Some(SoundDeny::Song { recordings, song });
+                    // A wrong file that is by name the song asked for (a remix of it) is refused by
+                    // its own recordings only: its name would refuse the right song too.
+                    let asked = SongName {
+                        title: original.title.clone(),
+                        artists: vec![original.artist.clone()],
+                        ..Default::default()
+                    };
+                    if song_says(&song, &asked) == SongSays::Same {
+                        deny = Some(SoundDeny::Song {
+                            recordings,
+                            song: None,
+                        });
+                        own_sound = true;
+                    } else {
+                        deny = Some(SoundDeny::Song {
+                            recordings,
+                            song: Some(song),
+                        });
+                    }
                 }
                 // Not answered is not an answer: the action stays open for its next try.
                 OriginalSound::Busy => {
@@ -1725,10 +1742,13 @@ impl LibraryActionExecutor {
             let lifted = self
                 .rejected_peers
                 .forget_checks_for_song(&scope, REPORTED_WRONG_SONG);
-            let videos = self.ids.forget_refused_videos(
-                routing.artist.as_deref().unwrap_or_default(),
-                routing.title.as_deref().unwrap_or_default(),
-            );
+            // A video refused as another recording may be the version asked for, never the song
+            // a Wrong song asks for instead of a wrong one.
+            let videos = request.action == LibraryAction::WrongVersion
+                && self.ids.forget_refused_videos(
+                    routing.artist.as_deref().unwrap_or_default(),
+                    routing.title.as_deref().unwrap_or_default(),
+                );
             if lifted > 0 || videos {
                 info!(
                     "Library action {}: {lifted} refused file(s){} forgotten for '{} - {}', asked for again",
@@ -2896,13 +2916,14 @@ impl Admission {
         executor.journal.flush();
         // Only now that the original is out: a refused replacement leaves it with its
         // mapping, and so with the record of who sent it.
+        // Forgotten first: when it fails, the outside songs forgotten before the download are
+        // still here for `restore_forgotten`.
+        let own = executor
+            .library
+            .forget_mapping(&self.original.absolute_path)
+            .await?;
         let mut forgotten = std::mem::take(&mut *self.forgotten.lock());
-        forgotten.extend(
-            executor
-                .library
-                .forget_mapping(&self.original.absolute_path)
-                .await?,
-        );
+        forgotten.extend(own);
         // Saved with the original, so Put back gives it its outside songs again, a kept-as-heard
         // file's heart with them.
         if let Some(trashed) = moved.quarantine_path.as_deref() {
@@ -3068,12 +3089,8 @@ fn keyless_refusal(action: LibraryAction, original: &SoundFile, copy: &SoundFile
             (!(same && length_fits && !original.names_differ_in_version(copy)))
                 .then_some(LibraryActionExecutor::NOT_PROVEN_SAME)
         }
-        LibraryAction::WrongSong => match (&original.print, &copy.print) {
-            (Some(wrong), Some(print)) if sounds_like(wrong, print) => {
-                Some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG)
-            }
-            _ => None,
-        },
+        // Only the whole recording is the wrong copy: one shared window can be a remix of the right song.
+        LibraryAction::WrongSong => same.then_some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG),
         LibraryAction::WrongVersion => (same
             && length_fits
             && !original.names_differ_in_version(copy)

@@ -163,6 +163,12 @@ impl Entry {
         ))
     }
 
+    /// A refusal a person's Wrong song report made: it stands until Put back lifts it, never
+    /// lapsing or trimmed away while an automatic refusal is left.
+    fn reported(&self) -> bool {
+        self.reason.starts_with(REPORTED_WRONG_SONG)
+    }
+
     /// A refusal of the file for one song.
     fn for_one_song(&self) -> bool {
         self.heart.starts_with(SCOPE_PREFIX)
@@ -230,22 +236,23 @@ fn heart_scope(song: &str, r: &HeardRecording) -> String {
     format!("{}|{}", song.trim(), ids.join(","))
 }
 
+/// The start of the reason a person's Wrong song report refuses a file with.
+pub(crate) const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
 /// Why a file whose sound is the catalog's clip of another song is refused.
 pub(crate) const NOT_THE_SONG: &str = "sounds like another song or another take, by the catalog's clip";
 /// Why a file a search by its title alone found is refused by its own tags.
 pub(crate) const ANOTHER_ARTIST_BY_TAGS: &str = "is by another artist, by its own tags";
 
 /// Whether a refusal's `reason` says the file is not the song at all (AcoustID named another
-/// song or recording, the catalog's clip did, its tags name another artist, or it ran another
-/// length), so asking for the song again does not lift it. The words are those the download's
-/// checks write: `is '<artist> - <title>'`, `is another recording by AcoustID's reading` and
-/// `delivered <n>s for a <m>s track`.
+/// song or recording, the catalog's clip did, or its tags name another artist), so asking for the
+/// song again does not lift it. The words are those the download's checks write:
+/// `is '<artist> - <title>'` and `is another recording by AcoustID's reading`. A wrong length
+/// is lifted: it is measured against the catalog's length, which can be wrong.
 fn definitive(reason: &str) -> bool {
     reason == NOT_THE_SONG
         || reason == ANOTHER_ARTIST_BY_TAGS
         || reason.starts_with("is '")
         || reason.starts_with("is another recording by AcoustID")
-        || (reason.starts_with("delivered ") && reason.contains(" for a "))
 }
 
 /// Remembers the peer-and-file pairs a completed download proved were the wrong recording,
@@ -317,9 +324,17 @@ impl Lru {
         }
     }
 
+    /// Drops the least recently used entries above the cap, automatic ones first: a person's
+    /// report goes only when nothing else is left. Reports are few, so the scan stops early.
     fn trim(&mut self) {
         while self.by_key.len() > RejectedPeerRegistry::MAX_ENTRIES {
-            let Some((_, oldest)) = self.order.pop_first() else {
+            let oldest = self
+                .order
+                .values()
+                .find(|key| self.by_key.get(*key).is_some_and(|(entry, _)| !entry.reported()))
+                .or_else(|| self.order.values().next())
+                .cloned();
+            let Some(oldest) = oldest else {
                 break;
             };
             self.forget(&oldest);
@@ -597,7 +612,7 @@ impl RejectedPeerRegistry {
     fn live(&self, folded: &str) -> Option<Entry> {
         let mut lru = self.lru.lock();
         let (entry, _) = lru.by_key.get(folded)?;
-        if !Self::is_expired(entry.rejected_utc, self.clock.now(), (self.ttl_days)()) {
+        if entry.reported() || !Self::is_expired(entry.rejected_utc, self.clock.now(), (self.ttl_days)()) {
             return Some(entry.clone());
         }
         lru.forget(folded);
@@ -723,7 +738,7 @@ impl RejectedPeerRegistry {
                 if entry.username.is_empty() || entry.filename.is_empty() {
                     continue;
                 }
-                if Self::is_expired(entry.rejected_utc, now, (self.ttl_days)()) {
+                if !entry.reported() && Self::is_expired(entry.rejected_utc, now, (self.ttl_days)()) {
                     continue;
                 }
                 let folded = ordinal_ignore_case_key(&entry.key());
@@ -1274,6 +1289,41 @@ mod tests {
         assert!(!full.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-0.flac")));
     }
 
+    /// A person's Wrong song report stands past the TTL and through a full list, until Put back.
+    #[test]
+    fn a_reported_file_never_lapses_and_is_trimmed_last() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap();
+        let now = Arc::new(Mutex::new(start));
+        let clock = {
+            let now = now.clone();
+            Clock::new(move || *now.lock())
+        };
+        let registry = RejectedPeerRegistry::with_clock(None::<PathBuf>, None, clock);
+        let reported = format!("{REPORTED_WRONG_SONG}alice");
+        registry.deny_for_song(
+            &started("id-1"),
+            Some("youtube"),
+            Some("vid-1"),
+            &reported,
+            "Drake - Started",
+        );
+        for n in 0..=RejectedPeerRegistry::MAX_ENTRIES {
+            registry.deny_for_song(
+                &started("id-1"),
+                Some("peer1"),
+                Some(&format!("file-{n}.flac")),
+                "is 'Drake - Hold On'",
+                "Drake - Started",
+            );
+        }
+        assert_eq!(registry.count(), RejectedPeerRegistry::MAX_ENTRIES);
+        assert!(registry.is_denied_for_song(Some(&started("id-1")), Some("youtube"), Some("vid-1")));
+        assert!(!registry.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-0.flac")));
+        *now.lock() = start + TimeDelta::days(400);
+        assert!(registry.is_denied_for_song(Some(&started("id-1")), Some("youtube"), Some("vid-1")));
+        assert!(!registry.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-9.flac")));
+    }
+
     /// A heart's refusal keeps its key (the song's id and the recording wanted), is read by the
     /// song's hearts whatever recording they want, and never by a song's shipped checks.
     #[test]
@@ -1323,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn a_load_keeps_live_entries_in_order_and_drops_lapsed_ones() {
+    fn a_load_keeps_live_entries_in_order_and_drops_lapsed_ones_but_not_reports() {
         let (_dir, path) = temp_path();
         let text = std::fs::read_to_string(FIXTURE).expect("the fixture is in the repo");
         std::fs::write(&path, &text).expect("writes");
@@ -1340,13 +1390,19 @@ mod tests {
             text.trim_end_matches('\n')
         );
 
-        // A 5-day TTL, read live: the 2026-09-28 entry has lapsed at load.
+        // A 5-day TTL, read on 2026-10-20: the check's 2026-10-03 entry has lapsed at load; the
+        // person's 2026-09-28 report stands until Put back.
         let ttl: Arc<dyn Fn() -> i32 + Send + Sync> = Arc::new(|| 5);
-        let registry = RejectedPeerRegistry::with_clock(Some(&path), Some(ttl), Clock::fixed(at));
+        let later = Utc.with_ymd_and_hms(2026, 10, 20, 0, 0, 0).unwrap();
+        let registry = RejectedPeerRegistry::with_clock(Some(&path), Some(ttl), Clock::fixed(later));
         assert_eq!(registry.count(), 1);
-        assert!(registry.is_denied(
+        assert!(!registry.is_denied(
             Some("VINYL_RIPS_4U"),
             Some("@@abcde\\Music\\Björk\\Homogenic\\05 - Jóga.flac")
+        ));
+        assert!(registry.is_denied(
+            Some("peer<script>"),
+            Some("@@xyz12\\Shared\\Queen\\Don't Stop Me Now (Live).mp3")
         ));
     }
 
@@ -1368,7 +1424,8 @@ mod tests {
     }
 
     /// A song asked for again forgets what a check refused for it, never what a person reported,
-    /// never what showed the file is another song or length, and never another song's refusals.
+    /// never what showed the file is another song, and never another song's refusals. A wrong
+    /// length is lifted: the catalog's length can be wrong.
     #[test]
     fn forget_checks_for_song_keeps_reports_and_other_songs() {
         let registry = RejectedPeerRegistry::in_memory();
@@ -1378,12 +1435,18 @@ mod tests {
         for (peer, reason) in [
             ("d1", "is 'X - Y'"),
             ("d2", "is another recording by AcoustID's reading"),
-            ("d3", "delivered 91s for a 200s track"),
             ("d4", NOT_THE_SONG),
             ("d5", ANOTHER_ARTIST_BY_TAGS),
         ] {
             registry.deny_for_song(&scope, Some(peer), Some(FILE1), reason, "A - B");
         }
+        registry.deny_for_song(
+            &scope,
+            Some("p4"),
+            Some(FILE1),
+            "delivered 91s for a 200s track",
+            "A - B",
+        );
         registry.deny_for_song(
             &scope,
             Some("p2"),
@@ -1395,12 +1458,13 @@ mod tests {
 
         assert_eq!(
             registry.forget_checks_for_song(&scope, "reported as the wrong song by "),
-            1
+            2
         );
         assert!(!registry.is_denied_for_song(Some(&scope), Some("p1"), Some(FILE1)));
+        assert!(!registry.is_denied_for_song(Some(&scope), Some("p4"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&scope), Some("p2"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&other), Some("p3"), Some(FILE1)));
-        for peer in ["d1", "d2", "d3", "d4", "d5"] {
+        for peer in ["d1", "d2", "d4", "d5"] {
             assert!(
                 registry.is_denied_for_song(Some(&scope), Some(peer), Some(FILE1)),
                 "{peer}"

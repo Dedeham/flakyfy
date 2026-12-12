@@ -1001,7 +1001,10 @@ async fn a_song_that_must_wait_when_it_starts_goes_back_on_the_queue() {
     let job = rig.queue.get("alice", "a").expect("a");
     assert_eq!(job.state, import_track_states::QUEUED);
     assert_eq!(job.detail.as_deref(), Some(WAITING_FOR_ANSWER));
-    assert_eq!(job.attempts, 1);
+    assert_eq!(job.attempts, 0, "a wait is no attempt");
+    rig.advance(TimeDelta::seconds(5));
+    rig.tick().await;
+    assert_eq!(rig.started.lock().len(), 1, "not again on the next tick");
     rig.advance(TimeDelta::minutes(5));
     rig.tick().await;
     assert_eq!(rig.started.lock().len(), 2, "it starts again on its next turn");

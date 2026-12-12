@@ -477,9 +477,16 @@ impl LibraryActionJournal {
         moved
     }
 
-    pub fn record(&self, entry: LibraryActionEntry) {
+    pub fn record(&self, mut entry: LibraryActionEntry) {
         {
             let mut entries = self.entries.lock();
+            // A retry of the same action on the same file keeps the denial its first try made:
+            // the retry finds the file denied already, so it denies nothing of its own.
+            if entry.denied_source.is_none()
+                && let Some(earlier) = entries.by_key.get(&entry.key)
+            {
+                entry.denied_source = earlier.denied_source.clone();
+            }
             if !entries.by_key.contains_key(&entry.key) {
                 entries.order.push_back(entry.key.clone());
             }

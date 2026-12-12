@@ -404,9 +404,15 @@ impl Rig {
 
     /// The Admission `reacquire` builds for `request`, over the original this rig made.
     async fn admission(&self, request: &LibraryActionRequest) -> Admission {
+        self.admission_own_sound(request, false).await
+    }
+
+    /// [`Self::admission`] with `own_sound` as the Wrong song path sets it when AcoustID could
+    /// not settle the original.
+    async fn admission_own_sound(&self, request: &LibraryActionRequest, own_sound: bool) -> Admission {
         let keyless = self
             .actions
-            .keyless_original(request, &self.original, false)
+            .keyless_original(request, &self.original, false, own_sound)
             .await;
         Admission {
             executor: self.actions.clone(),
@@ -468,7 +474,7 @@ async fn a_different_mix_of_a_heart_file_is_refused_and_a_gated_file_is_left_to_
     assert!(rig.original_stays());
     assert!(
         rig.actions
-            .keyless_original(&rig.request(BETTER), &rig.original, true)
+            .keyless_original(&rig.request(BETTER), &rig.original, true, false)
             .await
             .is_none()
     );
@@ -589,7 +595,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     assert!(
         keyed
             .actions
-            .keyless_original(&keyed.request(BETTER), &keyed.original, false)
+            .keyless_original(&keyed.request(BETTER), &keyed.original, false, false)
             .await
             .is_none()
     );
@@ -598,7 +604,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     let plain = rig.request(BETTER);
     assert!(
         rig.actions
-            .keyless_original(&plain, &rig.original, false)
+            .keyless_original(&plain, &rig.original, false, false)
             .await
             .is_some()
     );
@@ -607,7 +613,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     picked.picked = true;
     assert!(
         rig.actions
-            .keyless_original(&picked, &rig.original, false)
+            .keyless_original(&picked, &rig.original, false, false)
             .await
             .is_none()
     );
@@ -616,7 +622,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     found.only_source = Some(DownloadSource::Soulseek);
     assert!(
         rig.actions
-            .keyless_original(&found, &rig.original, false)
+            .keyless_original(&found, &rig.original, false, false)
             .await
             .is_none()
     );
@@ -625,7 +631,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     sweep.only_source = Some(DownloadSource::Soulseek);
     assert!(
         rig.actions
-            .keyless_original(&sweep, &rig.original, false)
+            .keyless_original(&sweep, &rig.original, false, false)
             .await
             .is_some()
     );
@@ -633,14 +639,14 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     for action in [LibraryAction::Delete, LibraryAction::Keep] {
         assert!(
             rig.actions
-                .keyless_original(&rig.request(action), &rig.original, false)
+                .keyless_original(&rig.request(action), &rig.original, false, false)
                 .await
                 .is_none()
         );
     }
     assert!(
         rig.actions
-            .keyless_original(&plain, &rig.original, true)
+            .keyless_original(&plain, &rig.original, true, false)
             .await
             .is_none()
     );
@@ -648,7 +654,7 @@ async fn keyed_install_takes_none_of_the_keyless_paths() {
     let off = self::rig(false, false).await;
     assert!(
         off.actions
-            .keyless_original(&off.request(BETTER), &off.original, false)
+            .keyless_original(&off.request(BETTER), &off.original, false, false)
             .await
             .is_none()
     );
@@ -661,10 +667,63 @@ async fn the_original_is_read_whole_with_the_resolved_names_filling_gaps() {
     let rig = rig(false, true).await;
     let read = rig
         .actions
-        .keyless_original(&rig.request(BETTER), &rig.original, false)
+        .keyless_original(&rig.request(BETTER), &rig.original, false, false)
         .await
         .expect("a reading");
     assert_eq!(read.print, Some(rig.a.clone()));
     assert_eq!(read.names.title.as_deref(), Some("Teardrop"));
     assert_eq!(read.names.album.as_deref(), Some("Mezzanine"));
+}
+
+/// With AcoustID usable and the original unknown to it, a Wrong song still compares a copy with
+/// the original's own sound: the same wrong file is not put back; another song is admitted. A
+/// Better quality never does.
+#[tokio::test]
+async fn a_keyed_wrong_song_the_original_of_which_acoustid_cannot_settle_is_held_to_its_sound() {
+    let rig = rig(true, true).await;
+    assert!(
+        rig.actions
+            .keyless_original(&rig.request(SONG), &rig.original, false, false)
+            .await
+            .is_none()
+    );
+    assert!(
+        rig.actions
+            .keyless_original(&rig.request(BETTER), &rig.original, false, false)
+            .await
+            .is_none()
+    );
+    let admission = rig.admission_own_sound(&rig.request(SONG), true).await;
+    let same = rig.staged("Teardrop.mp3", &noisy(&rig.a, 3));
+    assert_eq!(
+        admission.admit(&same).await.expect("ran").as_deref(),
+        Some(LibraryActionExecutor::SOUNDS_LIKE_WRONG_SONG)
+    );
+    assert!(rig.original_stays());
+    let other = rig.staged("Other.mp3", &varied(3, 1200));
+    assert_eq!(admission.admit(&other).await.expect("ran"), None);
+}
+
+/// The outside songs forgotten before a download that then failed are linked to the original
+/// again, once; a later call has nothing left to restore.
+#[tokio::test]
+async fn a_failed_replacement_gives_the_original_its_forgotten_mappings_back() {
+    let rig = rig(false, true).await;
+    let admission = rig.admission(&rig.request(SONG)).await;
+    admission.forgotten.lock().push(LocalSongMapping {
+        external_provider: "deezer".into(),
+        external_id: "dz-1".into(),
+        local_path: "/elsewhere/Song.flac".into(),
+        ..Default::default()
+    });
+    assert!(rig.actions.library.get_mappings().await.is_empty());
+
+    admission.restore_forgotten().await;
+    admission.restore_forgotten().await;
+
+    let mappings = rig.actions.library.get_mappings().await;
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].external_id, "dz-1");
+    assert_eq!(mappings[0].local_path, rig.original.absolute_path);
+    assert!(admission.forgotten.lock().is_empty());
 }

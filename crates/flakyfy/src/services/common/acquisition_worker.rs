@@ -309,9 +309,13 @@ struct EndsOnUnwind<'a> {
 impl Drop for EndsOnUnwind<'_> {
     fn drop(&mut self) {
         self.queue.release(self.request);
-        self.request
-            .completion
-            .try_set_error(anyhow::anyhow!("the acquisition ended early"));
+        // Only a panic fails it. A worker cancelled at shutdown leaves it unset, so a chain
+        // waiting on it does not end, and a saved song heart is run again after the restart.
+        if std::thread::panicking() {
+            self.request
+                .completion
+                .try_set_error(anyhow::anyhow!("the acquisition ended early"));
+        }
     }
 }
 

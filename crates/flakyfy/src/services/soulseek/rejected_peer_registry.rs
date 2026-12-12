@@ -236,16 +236,15 @@ pub(crate) const NOT_THE_SONG: &str = "sounds like another song or another take,
 pub(crate) const ANOTHER_ARTIST_BY_TAGS: &str = "is by another artist, by its own tags";
 
 /// Whether a refusal's `reason` says the file is not the song at all (AcoustID named another
-/// song or recording, the catalog's clip did, its tags name another artist, or it ran another
-/// length), so asking for the song again does not lift it. The words are those the download's
-/// checks write: `is '<artist> - <title>'`, `is another recording by AcoustID's reading` and
-/// `delivered <n>s for a <m>s track`.
+/// song or recording, the catalog's clip did, or its tags name another artist), so asking for the
+/// song again does not lift it. The words are those the download's checks write:
+/// `is '<artist> - <title>'` and `is another recording by AcoustID's reading`. A wrong length
+/// is lifted: it is measured against the catalog's length, which can be wrong.
 fn definitive(reason: &str) -> bool {
     reason == NOT_THE_SONG
         || reason == ANOTHER_ARTIST_BY_TAGS
         || reason.starts_with("is '")
         || reason.starts_with("is another recording by AcoustID")
-        || (reason.starts_with("delivered ") && reason.contains(" for a "))
 }
 
 /// Remembers the peer-and-file pairs a completed download proved were the wrong recording,
@@ -1368,7 +1367,8 @@ mod tests {
     }
 
     /// A song asked for again forgets what a check refused for it, never what a person reported,
-    /// never what showed the file is another song or length, and never another song's refusals.
+    /// never what showed the file is another song, and never another song's refusals. A wrong
+    /// length is lifted: the catalog's length can be wrong.
     #[test]
     fn forget_checks_for_song_keeps_reports_and_other_songs() {
         let registry = RejectedPeerRegistry::in_memory();
@@ -1378,12 +1378,18 @@ mod tests {
         for (peer, reason) in [
             ("d1", "is 'X - Y'"),
             ("d2", "is another recording by AcoustID's reading"),
-            ("d3", "delivered 91s for a 200s track"),
             ("d4", NOT_THE_SONG),
             ("d5", ANOTHER_ARTIST_BY_TAGS),
         ] {
             registry.deny_for_song(&scope, Some(peer), Some(FILE1), reason, "A - B");
         }
+        registry.deny_for_song(
+            &scope,
+            Some("p4"),
+            Some(FILE1),
+            "delivered 91s for a 200s track",
+            "A - B",
+        );
         registry.deny_for_song(
             &scope,
             Some("p2"),
@@ -1395,12 +1401,13 @@ mod tests {
 
         assert_eq!(
             registry.forget_checks_for_song(&scope, "reported as the wrong song by "),
-            1
+            2
         );
         assert!(!registry.is_denied_for_song(Some(&scope), Some("p1"), Some(FILE1)));
+        assert!(!registry.is_denied_for_song(Some(&scope), Some("p4"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&scope), Some("p2"), Some(FILE1)));
         assert!(registry.is_denied_for_song(Some(&other), Some("p3"), Some(FILE1)));
-        for peer in ["d1", "d2", "d3", "d4", "d5"] {
+        for peer in ["d1", "d2", "d4", "d5"] {
             assert!(
                 registry.is_denied_for_song(Some(&scope), Some(peer), Some(FILE1)),
                 "{peer}"

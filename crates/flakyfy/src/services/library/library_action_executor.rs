@@ -1725,10 +1725,13 @@ impl LibraryActionExecutor {
             let lifted = self
                 .rejected_peers
                 .forget_checks_for_song(&scope, REPORTED_WRONG_SONG);
-            let videos = self.ids.forget_refused_videos(
-                routing.artist.as_deref().unwrap_or_default(),
-                routing.title.as_deref().unwrap_or_default(),
-            );
+            // A video refused as another recording may be the version asked for, never the song
+            // a Wrong song asks for instead of a wrong one.
+            let videos = request.action == LibraryAction::WrongVersion
+                && self.ids.forget_refused_videos(
+                    routing.artist.as_deref().unwrap_or_default(),
+                    routing.title.as_deref().unwrap_or_default(),
+                );
             if lifted > 0 || videos {
                 info!(
                     "Library action {}: {lifted} refused file(s){} forgotten for '{} - {}', asked for again",
@@ -2896,13 +2899,14 @@ impl Admission {
         executor.journal.flush();
         // Only now that the original is out: a refused replacement leaves it with its
         // mapping, and so with the record of who sent it.
+        // Forgotten first: when it fails, the outside songs forgotten before the download are
+        // still here for `restore_forgotten`.
+        let own = executor
+            .library
+            .forget_mapping(&self.original.absolute_path)
+            .await?;
         let mut forgotten = std::mem::take(&mut *self.forgotten.lock());
-        forgotten.extend(
-            executor
-                .library
-                .forget_mapping(&self.original.absolute_path)
-                .await?,
-        );
+        forgotten.extend(own);
         // Saved with the original, so Put back gives it its outside songs again, a kept-as-heard
         // file's heart with them.
         if let Some(trashed) = moved.quarantine_path.as_deref() {

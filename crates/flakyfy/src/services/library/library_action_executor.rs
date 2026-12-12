@@ -66,8 +66,9 @@ use flakyfy_core::fingerprint::heart_gate::{
     AcquisitionOrigin, ExpectedSeconds, FileNames, HeardReading, HeardRecording, HeartGate, advisory_opposes,
     length_fits_song, names_another_version,
 };
+use flakyfy_core::fingerprint::name_check::SongSays;
 use flakyfy_core::fingerprint::recording_compare::{RecordingCompare, compare_recordings};
-use flakyfy_core::fingerprint::verification::{SongName, SongSays, song_says};
+use flakyfy_core::fingerprint::verification::{SongName, song_says};
 use flakyfy_core::models::domain::explicit_status;
 
 use crate::services::fingerprint::DownloadVerificationService;

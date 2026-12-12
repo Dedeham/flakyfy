@@ -302,8 +302,8 @@ fn album_track_verdict(
 /// Why a file named in another script is not kept, as the rest of a sentence about the file.
 pub(crate) const OTHER_SCRIPT_UNFIT: &str =
     "is named in another script, and its recording cannot be believed at the song's length";
-/// Why a file a search by its title alone found is refused by its own tags.
-pub(crate) const ANOTHER_ARTIST_BY_TAGS: &str = "is by another artist, by its own tags";
+// Why a file a search by its title alone found is refused by its own tags.
+pub(crate) use crate::services::soulseek::rejected_peer_registry::ANOTHER_ARTIST_BY_TAGS;
 /// What a file a search by its title alone found, whose tags do not say it is the song's
 /// artist's, is asked about with.
 const TITLE_ONLY_WORDS: &str = "found by its title alone, and its own tags do not name the song's artist";
@@ -576,8 +576,8 @@ pub(super) enum KeylessStep {
     Drop,
 }
 
-/// The words for a keyless refusal that names no other version.
-const NOT_THE_SONG: &str = "sounds like another song or another take, by the catalog's clip";
+// The words for a keyless refusal that names no other version.
+use crate::services::soulseek::rejected_peer_registry::NOT_THE_SONG;
 
 /// A file nothing proves and nothing refuses: kept, with a Review question.
 pub(super) fn keyless_unproven(kept: VerificationResult) -> VerificationResult {

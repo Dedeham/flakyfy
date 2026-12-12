@@ -1373,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn a_load_keeps_live_entries_in_order_and_drops_lapsed_ones() {
+    fn a_load_keeps_live_entries_in_order_and_drops_lapsed_ones_but_not_reports() {
         let (_dir, path) = temp_path();
         let text = std::fs::read_to_string(FIXTURE).expect("the fixture is in the repo");
         std::fs::write(&path, &text).expect("writes");
@@ -1390,13 +1390,19 @@ mod tests {
             text.trim_end_matches('\n')
         );
 
-        // A 5-day TTL, read live: the 2026-09-28 entry has lapsed at load.
+        // A 5-day TTL, read on 2026-10-20: the check's 2026-10-03 entry has lapsed at load; the
+        // person's 2026-09-28 report stands until Put back.
         let ttl: Arc<dyn Fn() -> i32 + Send + Sync> = Arc::new(|| 5);
-        let registry = RejectedPeerRegistry::with_clock(Some(&path), Some(ttl), Clock::fixed(at));
+        let later = Utc.with_ymd_and_hms(2026, 10, 20, 0, 0, 0).unwrap();
+        let registry = RejectedPeerRegistry::with_clock(Some(&path), Some(ttl), Clock::fixed(later));
         assert_eq!(registry.count(), 1);
-        assert!(registry.is_denied(
+        assert!(!registry.is_denied(
             Some("VINYL_RIPS_4U"),
             Some("@@abcde\\Music\\Björk\\Homogenic\\05 - Jóga.flac")
+        ));
+        assert!(registry.is_denied(
+            Some("peer<script>"),
+            Some("@@xyz12\\Shared\\Queen\\Don't Stop Me Now (Live).mp3")
         ));
     }
 

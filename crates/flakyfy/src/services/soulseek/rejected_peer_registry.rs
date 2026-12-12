@@ -163,6 +163,12 @@ impl Entry {
         ))
     }
 
+    /// A refusal a person's Wrong song report made: it stands until Put back lifts it, never
+    /// lapsing or trimmed away while an automatic refusal is left.
+    fn reported(&self) -> bool {
+        self.reason.starts_with(REPORTED_WRONG_SONG)
+    }
+
     /// A refusal of the file for one song.
     fn for_one_song(&self) -> bool {
         self.heart.starts_with(SCOPE_PREFIX)
@@ -230,6 +236,8 @@ fn heart_scope(song: &str, r: &HeardRecording) -> String {
     format!("{}|{}", song.trim(), ids.join(","))
 }
 
+/// The start of the reason a person's Wrong song report refuses a file with.
+pub(crate) const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
 /// Why a file whose sound is the catalog's clip of another song is refused.
 pub(crate) const NOT_THE_SONG: &str = "sounds like another song or another take, by the catalog's clip";
 /// Why a file a search by its title alone found is refused by its own tags.
@@ -316,9 +324,17 @@ impl Lru {
         }
     }
 
+    /// Drops the least recently used entries above the cap, automatic ones first: a person's
+    /// report goes only when nothing else is left. Reports are few, so the scan stops early.
     fn trim(&mut self) {
         while self.by_key.len() > RejectedPeerRegistry::MAX_ENTRIES {
-            let Some((_, oldest)) = self.order.pop_first() else {
+            let oldest = self
+                .order
+                .values()
+                .find(|key| self.by_key.get(*key).is_some_and(|(entry, _)| !entry.reported()))
+                .or_else(|| self.order.values().next())
+                .cloned();
+            let Some(oldest) = oldest else {
                 break;
             };
             self.forget(&oldest);
@@ -596,7 +612,7 @@ impl RejectedPeerRegistry {
     fn live(&self, folded: &str) -> Option<Entry> {
         let mut lru = self.lru.lock();
         let (entry, _) = lru.by_key.get(folded)?;
-        if !Self::is_expired(entry.rejected_utc, self.clock.now(), (self.ttl_days)()) {
+        if entry.reported() || !Self::is_expired(entry.rejected_utc, self.clock.now(), (self.ttl_days)()) {
             return Some(entry.clone());
         }
         lru.forget(folded);
@@ -722,7 +738,7 @@ impl RejectedPeerRegistry {
                 if entry.username.is_empty() || entry.filename.is_empty() {
                     continue;
                 }
-                if Self::is_expired(entry.rejected_utc, now, (self.ttl_days)()) {
+                if !entry.reported() && Self::is_expired(entry.rejected_utc, now, (self.ttl_days)()) {
                     continue;
                 }
                 let folded = ordinal_ignore_case_key(&entry.key());
@@ -1271,6 +1287,41 @@ mod tests {
         assert_eq!(full.count(), RejectedPeerRegistry::MAX_ENTRIES);
         assert_eq!(indexed(&full), RejectedPeerRegistry::MAX_ENTRIES);
         assert!(!full.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-0.flac")));
+    }
+
+    /// A person's Wrong song report stands past the TTL and through a full list, until Put back.
+    #[test]
+    fn a_reported_file_never_lapses_and_is_trimmed_last() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap();
+        let now = Arc::new(Mutex::new(start));
+        let clock = {
+            let now = now.clone();
+            Clock::new(move || *now.lock())
+        };
+        let registry = RejectedPeerRegistry::with_clock(None::<PathBuf>, None, clock);
+        let reported = format!("{REPORTED_WRONG_SONG}alice");
+        registry.deny_for_song(
+            &started("id-1"),
+            Some("youtube"),
+            Some("vid-1"),
+            &reported,
+            "Drake - Started",
+        );
+        for n in 0..=RejectedPeerRegistry::MAX_ENTRIES {
+            registry.deny_for_song(
+                &started("id-1"),
+                Some("peer1"),
+                Some(&format!("file-{n}.flac")),
+                "is 'Drake - Hold On'",
+                "Drake - Started",
+            );
+        }
+        assert_eq!(registry.count(), RejectedPeerRegistry::MAX_ENTRIES);
+        assert!(registry.is_denied_for_song(Some(&started("id-1")), Some("youtube"), Some("vid-1")));
+        assert!(!registry.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-0.flac")));
+        *now.lock() = start + TimeDelta::days(400);
+        assert!(registry.is_denied_for_song(Some(&started("id-1")), Some("youtube"), Some("vid-1")));
+        assert!(!registry.is_denied_for_song(Some(&started("id-1")), Some("peer1"), Some("file-9.flac")));
     }
 
     /// A heart's refusal keeps its key (the song's id and the recording wanted), is read by the

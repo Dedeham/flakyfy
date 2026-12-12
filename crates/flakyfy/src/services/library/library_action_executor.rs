@@ -73,7 +73,7 @@ use flakyfy_core::models::domain::explicit_status;
 use crate::services::fingerprint::DownloadVerificationService;
 use crate::services::fingerprint::catalog_clip::ClipPrints;
 use crate::services::fingerprint::download_verification_service::GateBuild;
-use crate::services::soulseek::rejected_peer_registry::SongScope;
+use crate::services::soulseek::rejected_peer_registry::{REPORTED_WRONG_SONG, SongScope};
 
 /// What the catalog says a replacement's song is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,9 +183,6 @@ pub(crate) fn denied_source(
         scope: Some(scope.heart()),
     })
 }
-
-/// The start of the reason a person's Wrong song report refuses a file with.
-const REPORTED_WRONG_SONG: &str = "reported as the wrong song by ";
 
 /// Whether a replacement for `action` keeps the cover of the file it replaces. A Wrong song or
 /// Wrong version replaces a file that may carry the wrong picture, so its own cover is chosen.

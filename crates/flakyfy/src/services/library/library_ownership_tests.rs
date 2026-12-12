@@ -198,6 +198,27 @@ async fn a_navidrome_that_fails_never_holds_a_download_back() {
     );
 }
 
+#[tokio::test]
+async fn a_failed_lookup_is_not_remembered() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let root = Root::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ownership = ownership(&root, None, None);
+    let counted = calls.clone();
+    ownership.set_search(Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async { Err(anyhow::anyhow!("down")) }.boxed()
+    }));
+    for _ in 0..2 {
+        assert_eq!(
+            ownership.find(Some("A"), Some("Song"), Some(200), None).await,
+            None
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
 // ---- The decision ------------------------------------------------------------------------
 
 fn copy(lossless: bool, id: Option<&str>) -> OwnedCopy {

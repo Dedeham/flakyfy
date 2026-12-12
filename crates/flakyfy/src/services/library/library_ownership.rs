@@ -277,13 +277,18 @@ impl LibraryOwnership {
                 .filter(|copy| in_scope(None, &copy.absolute_path)))
         }
         .await;
-        let copy = found.unwrap_or_else(|e| {
-            // Never a reason to hold a download back: it goes ahead, as before this check existed.
-            debug!("Could not tell whether '{artist} - {title}' is owned: {e}");
-            None
-        });
-        self.remember(key, copy.clone());
-        copy
+        match found {
+            Ok(copy) => {
+                self.remember(key, copy.clone());
+                copy
+            }
+            Err(e) => {
+                // Never a reason to hold a download back: it goes ahead, as before this check existed.
+                // An error is not an answer, so it is not remembered: the next ask looks again.
+                debug!("Could not tell whether '{artist} - {title}' is owned: {e}");
+                None
+            }
+        }
     }
 
     /// The library's copy of a song found by R's ids under artist names written in another script

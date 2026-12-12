@@ -1885,6 +1885,9 @@ pub async fn run_family_work(
     first
         .heart_acquisition_coordinator
         .start_album_hearts(crate::services::common::heart_acquisition_coordinator::StartPhase::Members);
+    first
+        .heart_acquisition_coordinator
+        .start_song_hearts(crate::services::common::heart_acquisition_coordinator::StartPhase::Members);
     drop(first);
     let mut sync = tokio::time::interval(LIBRARY_SYNC_EVERY);
     loop {

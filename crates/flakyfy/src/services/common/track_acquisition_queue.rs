@@ -264,8 +264,9 @@ pub enum SoundDeny {
     Song {
         /// The original's dominant recording first, then its same-note duplicates.
         recordings: Vec<String>,
-        /// The song that recording is.
-        song: SongName,
+        /// The song that recording is; None when it is, by name, the very song asked for (a remix
+        /// of it), so the name must not refuse the right song and only the recordings do.
+        song: Option<SongName>,
     },
 }
 
@@ -291,6 +292,7 @@ impl SoundDeny {
                 if recordings.iter().any(|id| id.eq_ignore_ascii_case(&dominant.id)) {
                     Some(SAME_RECORDING_AGAIN)
                 } else {
+                    let song = song.as_ref()?;
                     (song_says(&dominant.song(), song) == SongSays::Same).then_some(SAME_SONG_AGAIN)
                 }
             }

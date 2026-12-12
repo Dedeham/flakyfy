@@ -360,7 +360,12 @@ impl TrickleQueue {
         job.detail = Some(detail.to_string());
         job.queued_utc = now;
         job.updated_utc = now;
-        if turn_back {
+        // A wait found once the attempt began is no attempt (three would end the song), and it
+        // keeps the turn used: the chain already ran, and giving the turn back would start the
+        // same song again on the next tick.
+        if !checking {
+            job.attempts = job.attempts.saturating_sub(1);
+        } else if turn_back {
             state.last_start = restored;
         }
         self.write(&state);

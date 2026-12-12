@@ -198,15 +198,20 @@ fn a_song_put_back_after_its_attempt_began_goes_back_on_the_queue() {
     let queue = TrickleQueue::default();
     queue.set_clock(clock);
     queue.add("alice", &[song("a")]);
-    let before = queue.last_start_utc();
     queue.take_next().expect("a song");
+    let slot = queue.last_start_utc();
     *now.lock() += TimeDelta::seconds(1);
     assert!(queue.begin_attempt("alice", "a"));
     queue.put_back("alice", "a", "Waiting for MusicBrainz to answer", true);
     let job = queue.get("alice", "a").expect("the job");
     assert_eq!(job.state, import_track_states::QUEUED);
     assert_eq!(job.detail.as_deref(), Some("Waiting for MusicBrainz to answer"));
-    assert_eq!(queue.last_start_utc(), before, "the slot is given back");
+    assert_eq!(job.attempts, 0, "a wait is no attempt");
+    assert_eq!(
+        queue.last_start_utc(),
+        slot,
+        "the chain ran, so its turn stays used"
+    );
 }
 
 #[test]

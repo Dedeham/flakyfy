@@ -12250,15 +12250,17 @@ async function openLyricsPicker(target, manual = null) {
     </div>`).join('') : stateBlock('empty', 'No source has lyrics for this. Try another title or artist above.');
 }
 
-async function chooseLyrics(candidate) {
-  if (!lyricsPicked) return;
+// `target` is the song the choice is for: the picker's own song unless a row below names another.
+async function chooseLyrics(candidate, target = lyricsPicked) {
+  if (!target) return;
   const response = await lyricsFetch('/api/admin/lyrics/choice', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: lyricsPicked.id, path: lyricsPicked.path, candidate }),
+    body: JSON.stringify({ id: target.id, path: target.path, candidate }),
   }, true, 'lyrics-candidates');
   const picker = document.getElementById('lyrics-picker');
-  const where = picker && !picker.hidden
+  const shown = target.id === lyricsPicked?.id;
+  const where = picker && !picker.hidden && shown
     ? picker.querySelector('.genre-preset-actions')
     : document.getElementById('lyrics-choices-list');
   if (!response.ok) {
@@ -12266,7 +12268,7 @@ async function chooseLyrics(candidate) {
     return;
   }
   note(where, candidate === 'none' ? 'Lyrics hidden for this song.' : candidate === 'auto' ? 'Back to automatic lyrics.' : 'Lyrics chosen for this song.');
-  document.getElementById('lyrics-picker-state').textContent = `Now: ${lyricsChoiceLabel(candidate === 'none' || candidate === 'auto' ? candidate : 'pinned')}.`;
+  if (shown) document.getElementById('lyrics-picker-state').textContent = `Now: ${lyricsChoiceLabel(candidate === 'none' || candidate === 'auto' ? candidate : 'pinned')}.`;
   loadLyricsChoices();
   loadLyricsLibrary();
 }
@@ -12304,8 +12306,7 @@ async function loadLyricsChoices(retry = false) {
 document.getElementById('lyrics-choices-list')?.addEventListener('click', async event => {
   const button = event.target.closest('[data-lyrics-reset]');
   if (!button) return;
-  lyricsPicked = { id: button.dataset.lyricsReset };
-  await chooseLyrics('auto');
+  await chooseLyrics('auto', { id: button.dataset.lyricsReset });
 });
 
 // ────────────────────────────────────────────────────────────────

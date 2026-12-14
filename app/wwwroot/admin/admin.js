@@ -8181,7 +8181,8 @@ function lfmStopWatching(key) {
   lfmPolls.delete(key);
 }
 
-// One quiet check: 409 means Last.fm has not seen the approval yet, so keep waiting.
+// One quiet check: Last.fm has not seen the approval yet, so keep waiting. Any other answer,
+// including the 409 for a session Last.fm handed over but Flakyfy could not save, ends the wait.
 async function lfmTryFinish(user) {
   const key = user.toLowerCase();
   if (lfmChecking.has(key)) return;
@@ -8190,8 +8191,8 @@ async function lfmTryFinish(user) {
     const r = await api('/api/admin/lastfm/scrobble/finish', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user }),
     });
-    if (r.status === 409) return;
     const d = await r.json().catch(() => ({}));
+    if (r.status === 409 && String(d.error ?? '').startsWith('Last.fm has not seen the approval yet')) return;
     lfmStopWatching(key);
     const tab = lfmTabs.get(key);
     lfmTabs.delete(key);
@@ -8201,7 +8202,9 @@ async function lfmTryFinish(user) {
     } else {
       toast(d.error || `Connecting ${user} failed.`, 'error');
     }
-    await loadLastFmScrobbling();
+    // After a 409 the server still holds the link, so reading the list again would start the
+    // wait, and this error, over every few seconds. Opening the page again tries once more.
+    if (r.status !== 409) await loadLastFmScrobbling();
   } catch {
     // A check that did not get through is tried again on the next tick.
   } finally {

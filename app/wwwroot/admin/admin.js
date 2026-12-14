@@ -14299,12 +14299,17 @@ impEl('imp-link-add')?.addEventListener('click', async event => {
   if (!url) { note(button, 'Paste a link first.', 'error'); return; }
   button.disabled = true;
   note(button, 'Reading the link…', 'busy');
-  const { ok, answer } = await impPost('/api/admin/imports/link', { url }, null);
-  button.disabled = false;
-  note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that link.'), 'error');
-  if (ok) {
-    impEl('imp-link').value = '';
-    await impFinished(answer);
+  try {
+    const { ok, answer } = await impPost('/api/admin/imports/link', { url }, null);
+    note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that link.'), 'error');
+    if (ok) {
+      impEl('imp-link').value = '';
+      await impFinished(answer);
+    }
+  } catch (error) {
+    note(button, failureWords(error, 'Flakyfy could not read that link.'), 'error');
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -14325,14 +14330,19 @@ impEl('imp-paste-add')?.addEventListener('click', async event => {
   const name = impEl('imp-paste-name').value.trim();
   button.disabled = true;
   note(button, 'Reading the list and checking your library…', 'busy');
-  const { ok, answer } = await impPost('/api/admin/imports/text', { name, text }, null);
-  button.disabled = false;
-  note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that list.'), 'error');
-  if (ok) {
-    impEl('imp-paste-text').value = '';
-    impEl('imp-paste-name').value = '';
-    impPasteCount();
-    await impFinished(answer);
+  try {
+    const { ok, answer } = await impPost('/api/admin/imports/text', { name, text }, null);
+    note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that list.'), 'error');
+    if (ok) {
+      impEl('imp-paste-text').value = '';
+      impEl('imp-paste-name').value = '';
+      impPasteCount();
+      await impFinished(answer);
+    }
+  } catch (error) {
+    note(button, failureWords(error, 'Flakyfy could not read that list.'), 'error');
+  } finally {
+    button.disabled = false;
   }
 });
 impEl('imp-lists')?.addEventListener('click', async event => {

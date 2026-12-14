@@ -494,12 +494,10 @@ async fn fam_on(change: impl FnOnce(&mut AppSettings), sign_in: Option<&str>, sh
         )
         .mount(&nd)
         .await;
-    // The wrong password the tests guess, refused as Navidrome refuses it.
+    // The wrong password the tests guess, for any account, refused as Navidrome refuses it.
     Mock::given(method("POST"))
         .and(path("/auth/login"))
-        .and(body_partial_json(
-            json!({ "username": "winters", "password": "guess" }),
-        ))
+        .and(body_partial_json(json!({ "password": "guess" })))
         .respond_with(ResponseTemplate::new(401))
         .mount(&nd)
         .await;

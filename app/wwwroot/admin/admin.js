@@ -14351,9 +14351,15 @@ impEl('imp-lists')?.addEventListener('click', async event => {
   const refresh = event.target.closest('[data-imp-refresh]');
   if (refresh) {
     refresh.disabled = true;
-    const { ok, message } = await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
-    toast(message || 'Done.', ok ? 'ok' : 'error');
-    await loadImports();
+    try {
+      const { ok, message } = await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
+      toast(message || 'Done.', ok ? 'ok' : 'error');
+      await loadImports();
+    } catch (error) {
+      toast(failureWords(error, "Couldn't read the list again. Try again in a moment."), 'error');
+    } finally {
+      refresh.disabled = false;
+    }
     return;
   }
   const remove = event.target.closest('[data-imp-remove]');

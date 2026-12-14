@@ -14351,7 +14351,8 @@ impEl('imp-lists')?.addEventListener('click', async event => {
   const refresh = event.target.closest('[data-imp-refresh]');
   if (refresh) {
     refresh.disabled = true;
-    await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
+    const { ok, message } = await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
+    toast(message || 'Done.', ok ? 'ok' : 'error');
     await loadImports();
     return;
   }

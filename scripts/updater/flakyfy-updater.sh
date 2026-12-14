@@ -53,8 +53,12 @@ value_of() { sed -n "/^$1=/{s/^$1=//;s/\r\$//;p;q}" "$2"; }
 # One line per value, so a value can never add a key of its own.
 one_line() { printf '%s' "$1" | tr '\r\n' '  '; }
 
+# update/ is Flakyfy's to write, and this runs as root: a file is written under a name mktemp
+# just made (never one a link could already sit on) and renamed into place, which replaces a
+# link rather than following it.
 write_file() { # path, then the lines to write
-  local path="$1" tmp="$1.tmp"
+  local path="$1" tmp
+  tmp="$(mktemp "$1.XXXXXX")"
   shift
   printf '%s\n' "$@" > "$tmp"
   mv -f "$tmp" "$path"
@@ -67,12 +71,13 @@ write_status() { # state, step, error
     "error=$(one_line "${3:-}")" "started=$started" "finished=$finished"
 }
 
-log() { printf '%s %s\n' "$(now)" "$*" >> "$LOG"; }
+# Into the log this run opened (fd 8), never through whatever update/log names later.
+log() { printf '%s %s\n' "$(now)" "$*" >&8; }
 
 # Runs a command with its output in the log.
 run() {
   log "\$ $*"
-  "$@" >> "$LOG" 2>&1
+  "$@" >&8 2>&1
 }
 
 # The failure is reported to the dashboard, so the unit itself ends cleanly.
@@ -297,8 +302,9 @@ if [ "${1:-}" = "--describe" ]; then
   exit 0
 fi
 
-# One run at a time; systemd already ensures it, this covers a run started by hand.
-exec 9> "$UPDATE_DIR/.lock"
+# One run at a time; systemd already ensures it, this covers a run started by hand. The lock is
+# the helper itself, opened to read, so nothing in update/ is ever opened for writing by name.
+exec 9< "$0"
 flock 9
 
 [ -f "$REQUEST" ] || exit 0
@@ -308,14 +314,17 @@ id="$(value_of id "$TAKEN")"
 tag="$(value_of tag "$TAKEN")"
 rm -f "$TAKEN"
 
-: > "$LOG"
+log_file="$(mktemp "$LOG.XXXXXX")"
+exec 8>> "$log_file"
+mv -f "$log_file" "$LOG"
 started="$(now)"
 # Anything that stops the script unplanned still reaches the dashboard.
 trap 'log "stopped at line $LINENO"; write_status failed "" "The helper stopped unexpectedly. The log has the details."; exit 0' ERR
 [[ "$id" =~ $ID_PATTERN ]] || id="invalid"
-log "Update request $id for ${tag:-nothing}"
-[ "$id" != invalid ] || fail "The request had no valid id, so it was ignored."
+[ "$id" != invalid ] || { tag=""; fail "The request had no valid id, so it was ignored."; }
+# The tag is logged only once it is known to be a dated release.
 [[ "$tag" =~ $TAG_PATTERN ]] || { tag=""; fail "The request did not name a dated release, so it was ignored."; }
+log "Update request $id for $tag"
 
 mode="$(install_kind)"
 describe "$mode"

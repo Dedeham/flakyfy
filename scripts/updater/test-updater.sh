@@ -479,6 +479,17 @@ fresh
 FLAKYFY_DIR="$work/flakyfy" FLAKYFY_UPDATE_DIR="$work/config/update" bash "$script" --describe > /dev/null 2>&1
 expect "--describe writes version 2" test "$(helper_says version) $(helper_says mode)" = "2 git"
 
+# update/ is Flakyfy's to write and the helper runs as root: links there never take its writes
+# elsewhere, and a tag that is not a release never reaches the log.
+fresh
+: > "$work/host-file"
+for name in log status status.tmp helper.tmp .lock; do ln -s "$work/host-file" "$work/config/update/$name"; done
+request ";touch $work/pwned"
+check "a request through links in update/ is refused" failed 2026.10.01 "did not name a dated release"
+expect "nothing was written through the links" test ! -s "$work/host-file"
+expect "the log and status are the helper's own files" test ! -L "$work/config/update/log" -a ! -L "$work/config/update/status"
+expect "the tag never reached the log" bash -c '! grep -q pwned "$1"' _ "$work/config/update/log"
+
 echo
 [ "$failures" = 0 ] && echo "All update helper tests passed." || echo "$failures update helper test(s) failed."
 [ "$failures" = 0 ]

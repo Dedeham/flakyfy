@@ -72,7 +72,10 @@ async fn navidrome_sign_in(
             NavidromeSignIn::Unreachable(crate::services::http_client_factory::connect_failure_message(&e))
         }
         Ok(r) if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => NavidromeSignIn::Limited,
-        Ok(r) if !r.status().is_success() => NavidromeSignIn::Wrong,
+        Ok(r) if crate::controllers::admin::browse::is_wrong_sign_in(r.status()) => NavidromeSignIn::Wrong,
+        Ok(r) if !r.status().is_success() => {
+            NavidromeSignIn::Unreachable(format!("Navidrome answered {}", r.status()))
+        }
         Ok(r) => match r.bytes().await {
             Err(e) => NavidromeSignIn::Unreachable(e.to_string()),
             Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {

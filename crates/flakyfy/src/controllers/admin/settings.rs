@@ -774,6 +774,10 @@ pub fn render(
                 ("Size", n_num(weekly.effective_size() as i32)),
                 ("Day", n_str(&weekly.day)),
                 ("MaxPerArtist", n_num(weekly.effective_max_per_artist() as i32)),
+                ("MaxAgeYears", n_num(weekly.effective_max_age_years())),
+                ("Genres", n_str(&weekly.genres)),
+                ("SkipGenres", n_str(&weekly.skip_genres)),
+                ("SkipArtists", n_str(&weekly.skip_artists)),
             ]),
         );
     }

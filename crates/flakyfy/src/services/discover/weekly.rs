@@ -6,12 +6,14 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use flakyfy_core::charts::top_songs::CatalogTrack;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists::{self, TopArtist};
 use flakyfy_core::library::generated_playlist_service::{int_of, str_of};
-use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, pick, song_key, song_keys, week_index};
+use flakyfy_core::radio::discover_weekly::{
+    Candidate, Exclude, passes, pick, song_key, song_keys, week_index,
+};
 use flakyfy_core::settings::SettingsStore;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +38,12 @@ const EXTRA_SOURCE_SEEDS: usize = 8;
 /// sources a little more; a source that ran out of time gives what it has.
 const DEEZER_BUDGET: std::time::Duration = std::time::Duration::from_secs(40);
 const TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+/// Album years and genres are looked up until this long after the build began; the songs
+/// checked by then are the list.
+const FACTS_BUDGET: std::time::Duration = std::time::Duration::from_secs(105);
+/// With an age or genre setting, this many times the list size is picked, so the songs the
+/// settings leave out can be made up.
+const FACTS_SPARE: usize = 3;
 
 pub struct DiscoverWeekly {
     pub store: Arc<DiscoverStore>,
@@ -393,7 +401,7 @@ impl DiscoverWeekly {
         let exclude = Exclude {
             known: known_keys(library),
             history: self.store.get(user).history.into_iter().collect(),
-            ..Default::default()
+            banned_artists: weekly.skip_artist_list().into_iter().collect(),
         };
         let mut by_key: HashMap<String, Found> = HashMap::new();
         for song in &found {
@@ -402,22 +410,43 @@ impl DiscoverWeekly {
                 .or_insert_with(|| song.clone());
         }
         let candidates: Vec<Candidate> = found.into_iter().map(|song| song.candidate).collect();
+        let size = weekly.effective_size();
+        let filtering = weekly.needs_album_facts();
         let chosen = pick(
             candidates,
             &exclude,
-            weekly.effective_size(),
+            if filtering { size * FACTS_SPARE } else { size },
             weekly.effective_max_per_artist(),
         );
-        if chosen.is_empty() {
-            return Err("No new songs were found this week".to_string());
+        // Only the genre settings need the album's whole record; the age needs its year alone.
+        let genre = !weekly.genre_list().is_empty() || !weekly.skip_genre_list().is_empty();
+        let mut list: Vec<Pick> = Vec::new();
+        for candidate in &chosen {
+            if list.len() >= size || (filtering && Instant::now() >= began + FACTS_BUDGET) {
+                break;
+            }
+            let key = song_key(&candidate.artist, &candidate.title);
+            let Some(found) = by_key.get(&key) else {
+                continue;
+            };
+            let mut song = pick_of(&key, found);
+            if filtering {
+                let facts = self.deezer.album_facts(&found.track, genre).await;
+                if !passes(&facts, weekly, now.year()) {
+                    continue;
+                }
+                song.year = facts.year;
+                song.genre = facts.genre;
+            }
+            list.push(song);
         }
-        let list: Vec<Pick> = chosen
-            .iter()
-            .filter_map(|candidate| {
-                let key = song_key(&candidate.artist, &candidate.title);
-                by_key.get(&key).map(|found| pick_of(&key, found))
-            })
-            .collect();
+        if list.is_empty() {
+            return Err(if filtering && !chosen.is_empty() {
+                "No new song this week fits the age and genre settings".to_string()
+            } else {
+                "No new songs were found this week".to_string()
+            });
+        }
         let count = list.len();
         if let Some(queue) = self.queue.get() {
             queue_picks(queue, user, &list);
@@ -580,6 +609,7 @@ fn pick_of(key: &str, found: &Found) -> Pick {
         cover_url: found.track.cover_url.clone(),
         duration: found.track.duration,
         library_id: None,
+        ..Default::default()
     }
 }
 

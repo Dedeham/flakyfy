@@ -8,6 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 
 use crate::common::song_identity::SongIdentity;
+use crate::settings::DiscoverWeeklySettings;
 
 /// One song a source suggests, with its score (source weight times how close its seed is).
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +129,26 @@ pub fn pick(
     out
 }
 
+/// What a song's album says, when it is known: its release year and its genre.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct AlbumFacts {
+    pub year: Option<i32>,
+    pub genre: Option<String>,
+}
+
+/// Whether a song passes the age and genre settings. A song is left out when a setting needs a
+/// fact it lacks, except by the skipped genres, which keep a song whose genre is unknown.
+pub fn passes(facts: &AlbumFacts, settings: &DiscoverWeeklySettings, this_year: i32) -> bool {
+    let max_age = settings.effective_max_age_years();
+    if max_age > 0 && !facts.year.is_some_and(|year| this_year - year <= max_age) {
+        return false;
+    }
+    let genre = facts.genre.as_deref().unwrap_or("").to_lowercase();
+    let holds = |words: Vec<String>| words.iter().any(|word| genre.contains(word.as_str()));
+    let only = settings.genre_list();
+    (only.is_empty() || holds(only)) && !holds(settings.skip_genre_list())
+}
+
 /// The number of the Monday-started week `now` is in (weeks since the first Monday after the
 /// epoch): the list is due again whenever it changes. `day` is the weekday the week starts on
 /// (0 = Monday).
@@ -194,6 +215,35 @@ mod tests {
             title: t.into(),
             score: s,
         }
+    }
+
+    #[test]
+    fn age_and_genre_settings_leave_out_what_they_cannot_vouch_for() {
+        let facts = |year: Option<i32>, genre: Option<&str>| AlbumFacts {
+            year,
+            genre: genre.map(str::to_string),
+        };
+        let mut s = DiscoverWeeklySettings::default();
+        assert!(passes(&AlbumFacts::default(), &s, 2026));
+        s.max_age_years = 2;
+        assert!(passes(&facts(Some(2024), None), &s, 2026));
+        assert!(!passes(&facts(Some(2023), None), &s, 2026));
+        assert!(
+            !passes(&AlbumFacts::default(), &s, 2026),
+            "an unknown year is left out"
+        );
+        s.max_age_years = 0;
+        s.genres = "hip hop, Dance".into();
+        assert!(passes(&facts(None, Some("Rap/Hip Hop")), &s, 2026));
+        assert!(!passes(&facts(None, Some("Rock")), &s, 2026));
+        assert!(
+            !passes(&AlbumFacts::default(), &s, 2026),
+            "an unknown genre is left out"
+        );
+        s.genres = String::new();
+        s.skip_genres = "schlager".into();
+        assert!(!passes(&facts(None, Some("Schlager")), &s, 2026));
+        assert!(passes(&AlbumFacts::default(), &s, 2026), "an unknown genre stays");
     }
 
     #[test]

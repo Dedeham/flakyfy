@@ -1,5 +1,5 @@
-// The Radio page's Discover Weekly and source health (radio-page.css). Plain functions first, so
-// node can test them; `load()` reads the admin API when the Radio page opens, never before.
+// The Discover Weekly page and the Radio page's source health (radio-page.css). Plain functions
+// first, so node can test them; `load()` reads the admin API when either page opens, never before.
 (function () {
   'use strict';
 
@@ -123,7 +123,8 @@
       const data = await read('/api/admin/radio/discover-weekly?user=' + encodeURIComponent(user));
       for (const song of data.list || []) {
         const li = document.createElement('li');
-        li.textContent = song.artist + ' - ' + song.title + ' (' + song.source + ')';
+        const about = [song.year, song.genre].filter(Boolean).join(', ');
+        li.textContent = song.artist + ' - ' + song.title + (about ? ' (' + about + ')' : '') + ' (' + song.source + ')';
         list.appendChild(li);
       }
       if (!(data.list || []).length) {

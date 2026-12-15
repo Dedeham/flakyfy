@@ -32,6 +32,9 @@ pub struct Pick {
     /// The library song Discover Weekly fetched for it, once the download landed. Only a song
     /// with this set is ever trashed, so a song the library already had is never touched.
     pub library_id: Option<String>,
+    /// The album's release year and genre, when an age or genre setting looked them up.
+    pub year: Option<i32>,
+    pub genre: Option<String>,
 }
 
 /// One account's Discover Weekly.

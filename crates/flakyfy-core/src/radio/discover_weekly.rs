@@ -228,12 +228,18 @@ mod tests {
         s.max_age_years = 2;
         assert!(passes(&facts(Some(2024), None), &s, 2026));
         assert!(!passes(&facts(Some(2023), None), &s, 2026));
-        assert!(!passes(&AlbumFacts::default(), &s, 2026), "an unknown year is left out");
+        assert!(
+            !passes(&AlbumFacts::default(), &s, 2026),
+            "an unknown year is left out"
+        );
         s.max_age_years = 0;
         s.genres = "hip hop, Dance".into();
         assert!(passes(&facts(None, Some("Rap/Hip Hop")), &s, 2026));
         assert!(!passes(&facts(None, Some("Rock")), &s, 2026));
-        assert!(!passes(&AlbumFacts::default(), &s, 2026), "an unknown genre is left out");
+        assert!(
+            !passes(&AlbumFacts::default(), &s, 2026),
+            "an unknown genre is left out"
+        );
         s.genres = String::new();
         s.skip_genres = "schlager".into();
         assert!(!passes(&facts(None, Some("Schlager")), &s, 2026));

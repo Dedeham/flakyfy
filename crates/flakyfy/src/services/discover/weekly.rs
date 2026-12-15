@@ -11,7 +11,9 @@ use flakyfy_core::charts::top_songs::CatalogTrack;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists::{self, TopArtist};
 use flakyfy_core::library::generated_playlist_service::{int_of, str_of};
-use flakyfy_core::radio::discover_weekly::{Candidate, Exclude, passes, pick, song_key, song_keys, week_index};
+use flakyfy_core::radio::discover_weekly::{
+    Candidate, Exclude, passes, pick, song_key, song_keys, week_index,
+};
 use flakyfy_core::settings::SettingsStore;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

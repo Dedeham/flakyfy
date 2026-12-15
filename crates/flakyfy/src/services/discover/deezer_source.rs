@@ -116,7 +116,11 @@ impl DeezerSource {
                 genre: None,
             };
         }
-        let detail = self.deezer.shared_album_detail(&id.to_string(), true).await.detail;
+        let detail = self
+            .deezer
+            .shared_album_detail(&id.to_string(), true)
+            .await
+            .detail;
         AlbumFacts {
             year: detail.as_ref().and_then(|album| album.year),
             genre: detail.and_then(|album| album.genre),

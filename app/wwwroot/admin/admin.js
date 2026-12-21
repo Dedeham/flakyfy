@@ -4749,7 +4749,13 @@ function renderCovers(run) {
 
   coverEl('cover-empty').hidden = run.status !== 'Idle';
   const shown = coverShowAll ? rows : rows.slice(0, COVER_TILE_CAP);
-  coverEl('cover-wall').innerHTML = run.undo ? '' : shown.map(row => coverTile(run, row)).join('');
+  // Up to 600 tiles: rebuilt only when they change, not on every poll.
+  const wallHtml = run.undo ? '' : shown.map(row => coverTile(run, row)).join('');
+  const wall = coverEl('cover-wall');
+  if (wall._html !== wallHtml) {
+    wall.innerHTML = wallHtml;
+    wall._html = wallHtml;
+  }
   const more = coverEl('cover-more');
   const lastError = run.errors?.length ? run.errors[run.errors.length - 1] : '';
   more.hidden = !(rows.length > shown.length || lastError);
@@ -4789,7 +4795,7 @@ async function loadCoverUpgrade(retry = false) {
     coverNote(run.reason || 'The run stopped.', 'error');
 
   if (run.status === 'Running') {
-    if (!coverPoll) coverPoll = setInterval(() => loadCoverUpgrade(), 1500);
+    if (!coverPoll) coverPoll = setInterval(() => { if (!document.hidden) loadCoverUpgrade(); }, 1500);
   } else if (coverPoll) {
     clearInterval(coverPoll);
     coverPoll = null;
@@ -4830,6 +4836,7 @@ coverEl('cover-wall')?.addEventListener('click', event => {
   const id = tile.dataset.coverId;
   if (coverPicked.has(id)) coverPicked.delete(id); else coverPicked.add(id);
   tile.setAttribute('aria-checked', String(coverPicked.has(id)));
+  coverEl('cover-wall')._html = null; // Changed in place, so the next render draws it again.
   renderCoverBar(lastCoverRun);
 });
 coverEl('cover-more')?.addEventListener('click', event => {

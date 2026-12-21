@@ -65,6 +65,7 @@ use crate::services::common::{
     AcquisitionHeld, AcquisitionState, BaseDownloadService, DownloadBackend, DownloadCore, DownloadServices,
     OperationCanceled, TrackDownload,
 };
+use crate::services::family::store_file;
 use crate::services::fingerprint::DownloadVerificationService;
 use crate::services::fingerprint::acoust_id_rate_limiter::{AcoustIdRateLimiter, LookupClass};
 use crate::services::fingerprint::download_verification_service::YOUTUBE_PEER;
@@ -4051,7 +4052,8 @@ pub async fn retry_resolve(
 ) -> Option<String> {
     let deadline = Instant::now() + max_wait;
     loop {
-        let path = resolve();
+        // A miss can walk the whole library on disk: off the async worker.
+        let path = store_file::blocking(&mut resolve);
         if path.is_some() || Instant::now() >= deadline {
             return path;
         }
@@ -4060,7 +4062,7 @@ pub async fn retry_resolve(
             _ = ct.cancelled() => {
                 // Caller left: no point waiting out the window, but the file may
                 // have just landed, so look once more before giving up.
-                return resolve();
+                return store_file::blocking(&mut resolve);
             }
             _ = tokio::time::sleep(poll_interval) => {}
         }

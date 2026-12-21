@@ -3869,7 +3869,7 @@ impl IDownloadService for BaseDownloadService {
             )
             .await?;
         let file = tokio::fs::File::open(&local_path).await?;
-        Ok(Box::pin(ReaderStream::new(file)))
+        Ok(Box::pin(ReaderStream::with_capacity(file, 64 * 1024)))
     }
 
     fn download_remaining_album_tracks_in_background(

@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::services::family::store_file;
 use crate::services::state_file::{self, null_as_default};
 
 /// One analyzed song.
@@ -221,7 +222,8 @@ impl SonicStore {
             inner.last_flush = Utc::now();
             inner.state.clone()
         };
-        if !save(&self.path, &snapshot) {
+        // Megabytes of JSON: off the async worker, so requests on it keep moving.
+        if !store_file::blocking(|| save(&self.path, &snapshot)) {
             self.inner.lock().dirty = true;
         }
     }
@@ -240,19 +242,22 @@ impl SonicStore {
         let Some(seed) = inner.state.songs.get(seed_id).filter(|seed| !seed.f.is_empty()) else {
             return Vec::new();
         };
-        let mut near: Vec<(String, SonicSong, f64)> = inner
+        let mut near: Vec<(&String, &SonicSong, f64)> = inner
             .state
             .songs
             .iter()
             .filter(|(id, song)| {
                 *id != seed_id && song.version == seed.version && song.f.len() == seed.f.len()
             })
-            .map(|(id, song)| (id.clone(), song.clone(), distance(&seed.f, &song.f, seed.version)))
+            .map(|(id, song)| (id, song, distance(&seed.f, &song.f, seed.version)))
             .collect();
         // A stable sort: equal distances keep the file's order.
         near.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
         near.truncate(count);
-        near
+        // Only the kept few are copied, not the whole library.
+        near.into_iter()
+            .map(|(id, song, d)| (id.clone(), song.clone(), d))
+            .collect()
     }
 
     /// How well each candidate's sound fits the seed, as a score multiplier: [`FIT_CLOSE`] at or

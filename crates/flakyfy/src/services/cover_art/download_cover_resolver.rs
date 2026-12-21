@@ -14,6 +14,7 @@ use tracing::{debug, info};
 
 use super::cover_keep::{self, OwnCoverJudgement, OwnCoverVerdict};
 use super::{CoverArtAggregator, CoverArtArchiveLookup, ITunesCoverArtLookup};
+use crate::services::family::store_file;
 
 /// The cover a download gets, where it came from, and whether it is simply the one the file
 /// already carries (so there is nothing to rewrite). `headline` and `note` say in words what was
@@ -246,19 +247,21 @@ impl DownloadCoverResolver {
             .or_else(|| strict(ARCHIVE_SOURCE))
             .or_else(|| strict(APPLE_SOURCE));
 
-        let judged: Vec<(Own, OwnCoverJudgement)> = owns
-            .iter()
-            .map(|own| {
-                let judgement = cover_keep::judge(
-                    own.bytes,
-                    reference.as_deref(),
-                    require_square,
-                    own.other_album,
-                    own.library_copy,
-                );
-                (*own, judgement)
-            })
-            .collect();
+        // Each judgement decodes full-size pictures: off the async worker.
+        let judged: Vec<(Own, OwnCoverJudgement)> = store_file::blocking(|| {
+            owns.iter()
+                .map(|own| {
+                    let judgement = cover_keep::judge(
+                        own.bytes,
+                        reference.as_deref(),
+                        require_square,
+                        own.other_album,
+                        own.library_copy,
+                    );
+                    (*own, judgement)
+                })
+                .collect()
+        });
         let contender = first_largest(
             judged
                 .iter()
@@ -270,13 +273,16 @@ impl DownloadCoverResolver {
         // release's. With no strict source to say what the release looks like, the song's own
         // cover says it.
         let measure = reference.as_deref().or(contender.map(|(own, _)| own.bytes));
-        let measure_looks = cover_image::looks_hash(measure);
-        for candidate in &mut found {
-            candidate.same_art = match (measure_looks, cover_image::looks_hash(candidate.bytes.as_deref())) {
-                (Some(looks), Some(theirs)) => cover_image::look_alike(looks, theirs),
-                _ => true,
-            };
-        }
+        store_file::blocking(|| {
+            let measure_looks = cover_image::looks_hash(measure);
+            for candidate in &mut found {
+                candidate.same_art =
+                    match (measure_looks, cover_image::looks_hash(candidate.bytes.as_deref())) {
+                        (Some(looks), Some(theirs)) => cover_image::look_alike(looks, theirs),
+                        _ => true,
+                    };
+            }
+        });
         let best = first_largest(found.iter().filter(|f| f.bytes.is_some() && f.same_art), |f| {
             f.side
         });

@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::services::common::acquisition_tracker::key_of;
+use crate::services::family::store_file;
 use crate::services::state_file::{self, null_as_default};
 
 /// The revision of a profile that does not say, and of an index no pass has completed.
@@ -912,7 +913,10 @@ impl TransitionStore {
             inner.rereads = 0;
             inner.index.clone()
         };
-        if let Err(e) = state_file::save_atomic(&self.index_path, &flakyfy_core::json::to_string(&snapshot)) {
+        // Megabytes of JSON: off the async worker, so requests on it keep moving.
+        if let Err(e) = store_file::blocking(|| {
+            state_file::save_atomic(&self.index_path, &flakyfy_core::json::to_string(&snapshot))
+        }) {
             warn!("Could not save {}: {e}", self.index_path.display());
             self.inner.lock().dirty = true;
         }

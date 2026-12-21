@@ -1618,3 +1618,32 @@ fn every_glyph_cover_is_served_as_a_picture() {
         assert_ne!(bytes, plain, "{name}'s glyph cover is not its worded one");
     }
 }
+
+/// The runtime's only worker draws a cover; the other tasks (a stream being sent) keep running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn drawing_a_list_cover_never_stalls_the_other_tasks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let service = Arc::new(service_with(None));
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&ticks);
+    let ticker = tokio::spawn(async move {
+        loop {
+            counter.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    let during = tokio::spawn(async move {
+        let before = ticks.load(Ordering::SeqCst);
+        service
+            .get_list_cover(&list("Rock Mix", Some("Rock"), list_kinds::MIX), Some(1200))
+            .await;
+        ticks.load(Ordering::SeqCst) - before
+    })
+    .await
+    .expect("draws");
+    ticker.abort();
+    assert!(
+        during >= 5,
+        "the other task ran {during} times while a cover was drawn"
+    );
+}

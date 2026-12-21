@@ -1537,7 +1537,7 @@ async fn serve_headers_handle(
     if from > 0 {
         file.seek(SeekFrom::Start(from)).await?;
     }
-    let body = Body::from_stream(ReaderStream::new(file.take(count)));
+    let body = Body::from_stream(ReaderStream::with_capacity(file.take(count), 64 * 1024));
     let mut response = Response::new(body);
     *response.status_mut() = status;
     let headers = response.headers_mut();

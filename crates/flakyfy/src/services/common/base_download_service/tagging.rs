@@ -35,6 +35,7 @@ use super::{BaseDownloadService, RequestedIdentity, get_extension};
 use crate::services::common::acquisition_tracker::acquisition_event_kinds;
 use crate::services::common::album_identity::{LayoutTags, artist_key, read_layout_tags, without_featured};
 use crate::services::cover_art::CoversOnHand;
+use crate::services::family::store_file;
 use crate::services::fingerprint::music_brainz_client::{HeartQuestions, Lane};
 use crate::services::library::navidrome_song_path_resolver::get_full_path;
 use crate::services::metadata::DeezerMetadataService;
@@ -903,7 +904,10 @@ impl BaseDownloadService {
                 let bytes = if self.settings.current().metadata.embed_full_size_covers {
                     cover.bytes.clone()
                 } else {
-                    cover_image::fit_within(&cover.bytes, MetadataSettings::EMBEDDED_COVER_SIDE as u32)
+                    // A decode, resize and encode of a master of up to 3000 px: off the async worker.
+                    store_file::blocking(|| {
+                        cover_image::fit_within(&cover.bytes, MetadataSettings::EMBEDDED_COVER_SIDE as u32)
+                    })
                 };
                 info!("Cover art embedded from {}: {} bytes", cover.source, bytes.len());
                 let embedded_side = cover_image::measure(&bytes);
@@ -935,7 +939,8 @@ impl BaseDownloadService {
             chosen_cover = Some(cover.bytes);
         }
 
-        let written = (|| {
+        // Reads and rewrites the audio file (a whole FLAC on save): off the async worker.
+        let written = store_file::blocking(|| {
             let mut file = TagFile::open(file_path)?;
             release_fact_tags::tidy(&mut file, filed_elsewhere, song.joins_album.as_ref());
             if stray_recording_id(&mut file, song).is_some() {
@@ -955,7 +960,7 @@ impl BaseDownloadService {
                 embed_cover(&mut file, bytes, mime);
             }
             file.save()
-        })();
+        });
         match written {
             Ok(()) => {
                 info!("Metadata written successfully to: {file_path}");

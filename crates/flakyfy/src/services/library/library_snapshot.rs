@@ -17,7 +17,7 @@ use super::navidrome_song_walk::{
 };
 use super::quality_upgrade_worker::LibrarySongRow;
 use crate::services::family::library_index::row_full_path;
-use crate::services::family::{LibraryScope, ScopeResolver, ScopeView};
+use crate::services::family::{LibraryScope, ScopeResolver, ScopeView, store_file};
 
 /// One page of the library, with how many rows Navidrome's page held; None when Navidrome could
 /// not be read. Tests answer from a list.
@@ -235,13 +235,15 @@ impl LibrarySnapshot {
             return Some(shared);
         };
         let scopes = resolver.view();
-        let view = Arc::new(LibraryAlbumIndex::new(
-            everything
-                .rows()
-                .iter()
-                .filter(|row| row_in(&scopes, scope, row))
-                .map(|row| (**row).clone()),
-        ));
+        let view = Arc::new(store_file::blocking(|| {
+            LibraryAlbumIndex::new(
+                everything
+                    .rows()
+                    .iter()
+                    .filter(|row| row_in(&scopes, scope, row))
+                    .map(|row| (**row).clone()),
+            )
+        }));
         self.inner.state.lock().viewers.insert(key, Arc::clone(&view));
         Some(view)
     }
@@ -524,7 +526,8 @@ async fn read(inner: &Arc<Inner>, marks: u64) -> Option<Read> {
     // still there), the library's copy is the shared library's; members' own songs are kept
     // aside for their own view.
     let resolver = inner.scope.lock().clone().filter(ScopeResolver::keeps_shared);
-    let (index, everything) = match resolver {
+    // Keys for every song: seconds of CPU on a big library, so off the async worker.
+    let (index, everything) = store_file::blocking(|| match resolver {
         Some(resolver) => {
             let scopes = resolver.shared_view();
             let (shared, own): (Vec<LibrarySongRow>, Vec<LibrarySongRow>) = rows
@@ -540,7 +543,7 @@ async fn read(inner: &Arc<Inner>, marks: u64) -> Option<Read> {
             (shared_index, everything)
         }
         None => (Arc::new(LibraryAlbumIndex::new(rows).with_still(still)), None),
-    };
+    });
     {
         let mut state = inner.state.lock();
         state.current = Some((Arc::clone(&index), inner.clock.now()));

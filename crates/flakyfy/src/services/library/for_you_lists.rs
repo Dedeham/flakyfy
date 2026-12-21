@@ -20,6 +20,7 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
+use crate::services::family::store_file;
 use crate::services::metadata::DeezerMetadataService;
 use crate::services::soulseek::ExternalIdRegistry;
 use crate::services::soulseek::soulseek_metadata_service::SoulseekMetadataService;
@@ -214,15 +215,19 @@ impl NewReleasesBuilder {
         skip_covers_and_instrumentals: bool,
         cancellation_token: &CancellationToken,
     ) -> anyhow::Result<BuildResult> {
-        let mut owned: HashMap<String, &Node> = HashMap::new();
-        for song in library {
+        // A key for every library song: seconds of CPU on a big library, so off the async worker.
+        let owned: HashMap<String, &Node> = store_file::blocking(|| {
+            let mut owned = HashMap::new();
+            for song in library {
+                owned
+                    .entry(SongIdentity::match_key(
+                        str_of(song, "artist").unwrap_or(""),
+                        str_of(song, "title").unwrap_or(""),
+                    ))
+                    .or_insert(song);
+            }
             owned
-                .entry(SongIdentity::match_key(
-                    str_of(song, "artist").unwrap_or(""),
-                    str_of(song, "title").unwrap_or(""),
-                ))
-                .or_insert(song);
-        }
+        });
 
         let mut whole = true;
         let mut releases: Vec<(AlbumHit, String, String)> = Vec::new();

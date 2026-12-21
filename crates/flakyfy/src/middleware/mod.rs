@@ -2,7 +2,8 @@
 //!
 //! 1. [`client_address`]: who is asking, worked out once (the person behind the trusted
 //!    proxies, else the peer) and put on the request for everything that makes a call for them.
-//! 2. [`request_log`]: the hosting layer's "Request starting/finished" lines.
+//! 2. [`request_log`]: the hosting layer's "Request starting/finished" lines; right inside it
+//!    [`request_stats`], the times and failures the Performance page shows.
 //! 3. [`forwarded`]: the forwarded scheme (only `X-Forwarded-Proto`).
 //! 4. [`admin_port_split`]: the dashboard's own port, before anything else answers, so the
 //!    wrong port never even serves a static file.
@@ -50,5 +51,6 @@ mod family_reading_tests;
 pub mod forwarded;
 pub mod heart_marks;
 pub mod request_log;
+pub mod request_stats;
 pub mod serve_context;
 pub mod size_flag;

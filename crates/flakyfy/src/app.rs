@@ -2782,6 +2782,10 @@ impl Imports {
         };
         let file = |name: &str| config_dir.map(|dir| dir.join(name));
         let queue = Arc::new(TrickleQueue::new(file("imports-trickle.json")));
+        // A song heart whose every source failed goes on its person's trickle.
+        acquisition
+            .heart_acquisition_coordinator
+            .use_trickle(queue.clone());
         let matcher = Arc::new({
             let matcher = ImportMatcher::new(navidrome.navidrome_playlist_api.clone())
                 .with_library_scope(navidrome.library_scope.clone())

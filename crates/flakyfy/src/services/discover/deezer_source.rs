@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use flakyfy_core::charts::top_songs::CatalogTrack;
-use flakyfy_core::radio::discover_weekly::Candidate;
+use flakyfy_core::radio::discover_weekly::{AlbumFacts, Candidate};
 use tokio::time::Instant;
 
 use crate::services::metadata::DeezerMetadataService;
@@ -93,6 +93,38 @@ impl DeezerSource {
             return Err("Deezer gave no related songs".to_string());
         }
         Ok(found)
+    }
+
+    /// The album year and genre of a suggested song, from Deezer on its background lane (both
+    /// cached). A song without a Deezer album is first found on Deezer by artist and title.
+    /// `genre` reads the album's whole record (two calls) instead of only its year (one).
+    pub async fn album_facts(&self, track: &CatalogTrack, genre: bool) -> AlbumFacts {
+        let album_id = match track.album_id.as_deref().and_then(|id| id.parse::<i64>().ok()) {
+            Some(id) => Some(id),
+            None => self
+                .deezer
+                .enrich_track(&track.artist, &track.title, false, true)
+                .await
+                .and_then(|meta| meta.album_id),
+        };
+        let Some(id) = album_id.filter(|id| *id > 0) else {
+            return AlbumFacts::default();
+        };
+        if !genre {
+            return AlbumFacts {
+                year: self.deezer.warm_album_year(id).await,
+                genre: None,
+            };
+        }
+        let detail = self
+            .deezer
+            .shared_album_detail(&id.to_string(), true)
+            .await
+            .detail;
+        AlbumFacts {
+            year: detail.as_ref().and_then(|album| album.year),
+            genre: detail.and_then(|album| album.genre),
+        }
     }
 
     /// The canary: Daft Punk's related artists (id 27) come back with data and no error.

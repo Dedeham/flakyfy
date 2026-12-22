@@ -250,6 +250,10 @@ services:
       DiscoverWeekly__Size: ${DISCOVER_WEEKLY_SIZE:-50}
       DiscoverWeekly__Day: ${DISCOVER_WEEKLY_DAY:-Monday}
       DiscoverWeekly__MaxPerArtist: ${DISCOVER_WEEKLY_MAX_PER_ARTIST:-5}
+      DiscoverWeekly__MaxAgeYears: ${DISCOVER_WEEKLY_MAX_AGE_YEARS:-0}
+      DiscoverWeekly__Genres: ${DISCOVER_WEEKLY_GENRES:-}
+      DiscoverWeekly__SkipGenres: ${DISCOVER_WEEKLY_SKIP_GENRES:-}
+      DiscoverWeekly__SkipArtists: ${DISCOVER_WEEKLY_SKIP_ARTISTS:-}
 
       # ----- Popular right now: the chart of the moment as a playlist in every app -----
       # Per listener, read-only, made again every 6 hours; on whether or not the mixes are.

@@ -232,6 +232,19 @@ impl StarOnArrival {
         );
     }
 
+    /// [`Self::hold_starred_song`] again after a restart, which lost the held sign-in: signed in
+    /// as `who` from their current hidden password.
+    // shortcut: family members only (a plain Navidrome user's or the admin's sign-in is not
+    // kept), upgrade when a sign-in is stored for every user.
+    pub fn hold_again(&self, provider: &str, external_id: &str, song_id: &str, who: &str) {
+        let Some(credential) = self.members.get().and_then(|members| members.fresh(who)) else {
+            return;
+        };
+        let key = acquisition_tracker::key_of(provider, external_id);
+        let song_id = Some(song_id.to_string()).filter(|id| !id.is_empty());
+        self.add(false, key, song_id, &credential, Some(who));
+    }
+
     /// The name a hold is filed under: `who`, or for an API key that names nobody, part of the
     /// fingerprint of the sign-in as it is held.
     pub fn holder_name(credential: &SubsonicCredential, who: Option<&str>) -> String {

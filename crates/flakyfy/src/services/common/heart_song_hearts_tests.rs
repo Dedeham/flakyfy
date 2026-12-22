@@ -129,14 +129,14 @@ async fn a_saved_song_heart_holds_its_favorite_again_after_a_restart_for_a_membe
     let path = dir.path().join("song-hearts.json");
     let store = AlbumHeartStore::new(Some(path.clone()));
     // brandon is a member, alice is not, and carol's star was Flakyfy's own Add.
-    for (who, song, star) in [
+    for (who, song, favorite) in [
         ("brandon", "song-1", true),
         ("alice", "song-2", true),
         ("carol", "song-3", false),
     ] {
         let mut heart = AlbumHeart::new(who, "soulseek", song);
         heart.item_id = format!("ext-soulseek-{song}");
-        heart.star = star;
+        heart.favorite = favorite;
         store.add(heart);
     }
     let settings = Arc::new(SettingsStore::for_tests(AppSettings {

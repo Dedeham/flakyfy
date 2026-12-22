@@ -93,3 +93,20 @@ fn a_saved_album_is_restored_into_an_empty_registry() {
     let found = registry.lookup("album-id").expect("restored").snapshot();
     assert_eq!(found.album.as_deref(), Some("Help!"));
 }
+
+/// A song heart saved before favorites were kept wrote `Star` true for every star, Flakyfy's own
+/// Add too, so it does not read as a favorite.
+#[test]
+fn a_record_saved_before_favorites_were_kept_is_no_favorite() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("song-hearts.json");
+    std::fs::write(
+        &path,
+        r#"{"Next":1,"Hearts":[{"Number":1,"User":"brandon","Provider":"soulseek","AlbumId":"song-1","Star":true}]}"#,
+    )
+    .expect("written");
+
+    let hearts = AlbumHeartStore::new(Some(path)).records();
+    assert_eq!(hearts.len(), 1);
+    assert!(!hearts[0].favorite);
+}

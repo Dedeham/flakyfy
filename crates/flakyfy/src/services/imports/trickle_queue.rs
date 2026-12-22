@@ -26,6 +26,11 @@ use crate::services::state_file::null_as_default;
 /// changes.
 pub const RETRY_NOT_FOUND_AFTER: TimeDelta = TimeDelta::days(14);
 
+/// What a failed song heart's key starts with. Only these go again on their own after
+/// [`RETRY_NOT_FOUND_AFTER`]: a list's song waits for its list to sync, so one whose list was
+/// removed or stopped is never fetched again.
+pub const HEART_KEY_PREFIX: &str = "heart:";
+
 /// A fetched job is kept a week, then pruned.
 pub const KEEP_DONE: TimeDelta = TimeDelta::days(7);
 
@@ -245,10 +250,13 @@ impl TrickleQueue {
     pub fn take_next_where(&self, may_go: impl Fn(&TrickleJob) -> bool) -> Option<TrickleJob> {
         let now = self.now();
         let mut state = self.state.lock();
-        // A song not found two weeks ago or more goes again without waiting for its list to sync.
+        // A failed heart not found two weeks ago or more goes again: it has no list to sync.
         let mut stale = false;
         for job in state.jobs.values_mut() {
-            if job.state == import_track_states::NOT_FOUND && now - job.updated_utc >= RETRY_NOT_FOUND_AFTER {
+            if job.state == import_track_states::NOT_FOUND
+                && job.key.starts_with(HEART_KEY_PREFIX)
+                && now - job.updated_utc >= RETRY_NOT_FOUND_AFTER
+            {
                 job.state = import_track_states::QUEUED.to_string();
                 job.detail = None;
                 job.attempts = 0;

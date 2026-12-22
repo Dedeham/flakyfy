@@ -75,6 +75,18 @@ fn write_synced(path: &Path, temp: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Moves an unreadable state file aside (typically to `<file>.broken-<unix time>`) and syncs its
+/// parent directory, so the store's next save never writes over what could not be read.
+pub fn move_aside(path: &Path, kept: &Path) -> io::Result<()> {
+    let dir = kept
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .or_else(|| path.parent().filter(|d| !d.as_os_str().is_empty()));
+    std::fs::rename(path, kept)?;
+    sync_dir(dir.unwrap_or_else(|| Path::new(".")));
+    Ok(())
+}
+
 /// Syncs a folder's entries to disk (a rename in it). Best effort: some file systems refuse.
 #[cfg(unix)]
 fn sync_dir(dir: &Path) {
@@ -293,5 +305,16 @@ mod tests {
         token.cancel();
         task.await.expect("joins").expect("ok");
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn move_aside_moves_the_file_to_the_kept_path() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("imports.json");
+        let kept = dir.path().join("imports.json.broken-123");
+        std::fs::write(&path, "{ broken").expect("written");
+        move_aside(&path, &kept).expect("moved aside");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "{ broken");
     }
 }

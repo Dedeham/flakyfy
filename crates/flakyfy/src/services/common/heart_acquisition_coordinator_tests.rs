@@ -258,6 +258,69 @@ async fn track_priority_falls_through_from_soulseek_to_lidarr() {
     assert_eq!(lidarr.track_calls_for("soulseek", "track-id", true), 1);
 }
 
+/// A person's song heart whose every source failed goes on their trickle, once; a play or a
+/// request that failed goes on no one's.
+#[tokio::test]
+async fn a_failed_song_heart_goes_on_the_trickle_and_a_failed_play_or_request_does_not() {
+    for (origin, queued) in [
+        (AcquisitionOrigin::Heart, 1),
+        (AcquisitionOrigin::Play, 0),
+        (AcquisitionOrigin::Request, 0),
+    ] {
+        let registry = Arc::new(ExternalIdRegistry::in_memory());
+        let id = registry.register(
+            flakyfy_core::soulseek::soulseek_metadata_service::SoulseekRouting {
+                artist: Some("Artist".into()),
+                title: Some("Song".into()),
+                duration: Some(200),
+                ..Default::default()
+            },
+        );
+        let queue = new_queue();
+        let coordinator = HeartAcquisitionCoordinator::new(
+            store(steps(&[(HeartDownloadSource::Soulseek, true)])),
+            queue.clone(),
+            Arc::new(FakeDownloads::default()),
+            Arc::new(FakeLidarr::default()),
+            HeartCoordinatorExtras {
+                id_registry: Some(registry),
+                ..Default::default()
+            },
+        );
+        let trickle = Arc::new(TrickleQueue::default());
+        coordinator.use_trickle(trickle.clone());
+
+        let running = coordinator.clone();
+        let chain = tokio::spawn(async move {
+            running
+                .acquire_track_for(
+                    "soulseek",
+                    &id,
+                    Some("felix"),
+                    None,
+                    &AcquisitionTarget::Shared,
+                    origin,
+                )
+                .await
+        });
+        if let Some(request) = next_queued(&queue).await {
+            queue.release(&request);
+            request.completion.try_set_error(anyhow::anyhow!("no peer"));
+        }
+        let ended = chain.await.expect("joined");
+        if origin == AcquisitionOrigin::Heart {
+            ended.expect("ran");
+        }
+
+        let jobs = trickle.snapshot(Some("felix"));
+        assert_eq!(jobs.len(), queued, "{origin:?}");
+        if let Some(job) = jobs.first() {
+            assert_eq!((job.artist.as_str(), job.title.as_str()), ("Artist", "Song"));
+            assert_eq!(job.seconds, Some(200));
+        }
+    }
+}
+
 #[tokio::test]
 async fn song_and_album_hearts_use_their_own_per_source_switches() {
     let lidarr = Arc::new(

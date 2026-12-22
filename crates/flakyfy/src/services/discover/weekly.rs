@@ -23,6 +23,7 @@ use super::deezer_source::{DeezerSource, Found};
 use super::health::HealthStore;
 use super::store::{DiscoverStore, Pick};
 use super::trash::{TrashLibrary, trash_previous};
+use crate::services::family::store_file;
 use crate::services::imports::trickle_worker::FinishedListener;
 use crate::services::imports::{ImportTrack, TrickleQueue};
 use crate::services::last_fm::LastFmService;
@@ -399,7 +400,8 @@ impl DiscoverWeekly {
         }
 
         let exclude = Exclude {
-            known: known_keys(library),
+            // Keys for every library song: off the async worker.
+            known: store_file::blocking(|| known_keys(library)),
             history: self.store.get(user).history.into_iter().collect(),
             banned_artists: weekly.skip_artist_list().into_iter().collect(),
         };

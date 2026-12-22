@@ -1,0 +1,22 @@
+name: Advisories
+
+# RustSec advisories against the dependencies. Daily, not per pull request: a new advisory is news
+# to act on, not a fault of the commit that happened to run when it was published.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  rust-deny:
+    name: rust-deny (advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: cargo deny check advisories
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
+          rust-version: "1.99"

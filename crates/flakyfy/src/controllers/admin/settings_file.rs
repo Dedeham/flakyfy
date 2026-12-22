@@ -33,7 +33,7 @@ const CHANGED_WORDS: &str =
 const UNPIN_CHANGED_WORDS: &str =
     "settings.json changed meanwhile. The list is up to date now; press Let .env decide again.";
 const NO_VERSION_WORDS: &str = "Reload this page, then save again.";
-const SAVE_FAILED_WORDS: &str =
+pub(super) const SAVE_FAILED_WORDS: &str =
     "Flakyfy couldn't save settings.json. Check that Flakyfy can write to its config folder.";
 const READ_FAILED_WORDS: &str =
     "Flakyfy couldn't read settings.json. Check that Flakyfy can read its config folder.";

@@ -1054,6 +1054,43 @@ async fn the_last_look_waits_to_read_the_library_when_it_cannot() {
     assert!(!later.turn_back, "every song would wait the same way");
 }
 
+/// The worker as Flakyfy builds it: while Navidrome fails, a song with no ISRC waits to read the
+/// library instead of being fetched again.
+#[tokio::test]
+async fn a_song_waits_to_read_the_library_while_navidrome_fails() {
+    let config = tempfile::tempdir().expect("a temp dir");
+    let state = crate::app::AppState::for_tests_with(
+        settings(12),
+        crate::app::TestServices {
+            config_dir: Some(config.path().to_path_buf()),
+            ..Default::default()
+        },
+    );
+    state
+        .library_ownership
+        .set_search(Arc::new(|_| Box::pin(async { Err(anyhow::anyhow!("down")) })));
+    let worker = state.imports.trickle();
+    let job = TrickleJob {
+        owner: "alice".into(),
+        key: "k-roads".into(),
+        title: "Roads".into(),
+        artist: "Portishead".into(),
+        ..Default::default()
+    };
+
+    let later = (worker.seams().owned)(job).await.expect_err("put back");
+    let later = later.downcast_ref::<TrickleCheckLater>().expect("a check later");
+    assert_eq!(later.detail, READING_LIBRARY);
+    assert!(!later.turn_back);
+
+    worker.queue.add("alice", &[song("a")]);
+    worker.tick().await;
+    assert!(
+        state.track_acquisition_queue.is_idle(),
+        "nothing went to the downloads"
+    );
+}
+
 #[tokio::test]
 async fn another_persons_song_with_the_same_key_and_no_isrc_is_never_held() {
     use super::super::import_matcher::ImportMatcher;

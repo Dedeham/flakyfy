@@ -219,6 +219,48 @@ async fn a_failed_lookup_is_not_remembered() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
+/// Navidrome down: Flakyfy's own download still answers, and the stand-in is not remembered.
+#[tokio::test]
+async fn a_failed_lookup_falls_back_to_own_downloads_unremembered() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let root = Root::new();
+    let path = root.path("Song.mp3");
+    std::fs::write(&path, [1]).expect("write");
+    let local = FakeLocalLibrary::with_mapping(
+        "A",
+        "Song",
+        None,
+        LocalSongMapping {
+            local_path: path.clone(),
+            ..Default::default()
+        },
+    );
+    let ownership = ownership(&root, None, Some(local));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    ownership.set_search(Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async { Err(anyhow::anyhow!("down")) }.boxed()
+    }));
+    for _ in 0..2 {
+        let owned = ownership
+            .try_find(Some("A"), Some("Song"), Some(200), None)
+            .await
+            .expect("an answer")
+            .expect("owned");
+        assert_eq!(owned.absolute_path, path);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // Without a download of its own, the error is the answer.
+    assert!(
+        ownership
+            .try_find(Some("B"), Some("Other"), Some(200), None)
+            .await
+            .is_err()
+    );
+}
+
 // ---- The decision ------------------------------------------------------------------------
 
 fn copy(lossless: bool, id: Option<&str>) -> OwnedCopy {

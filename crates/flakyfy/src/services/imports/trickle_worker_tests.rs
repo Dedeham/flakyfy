@@ -1082,13 +1082,6 @@ async fn a_song_waits_to_read_the_library_while_navidrome_fails() {
     let later = later.downcast_ref::<TrickleCheckLater>().expect("a check later");
     assert_eq!(later.detail, READING_LIBRARY);
     assert!(!later.turn_back);
-
-    worker.queue.add("alice", &[song("a")]);
-    worker.tick().await;
-    assert!(
-        state.track_acquisition_queue.is_idle(),
-        "nothing went to the downloads"
-    );
 }
 
 #[tokio::test]

@@ -150,7 +150,7 @@ Your apps talk to Flakyfy. Flakyfy adds search, radio and the songs you don't ha
 
 On the starter stack Navidrome runs from the same `docker-compose.yml`, turned on by `COMPOSE_PROFILES=navidrome` in `.env`. To set it up by hand instead of with the installer, copy `.env.example` to `.env`, fill in its starter stack section, and set `DOWNLOAD_PATH` to a music folder you own (left alone, Docker creates `./downloads` owned by root). Then either fill in a Soulseek login or set `SLSKD_ENABLED=false` (the installer does this when you give none), and run `docker compose up -d`.
 
-Flakyfy, Navidrome and slskd run as root in their containers, so the files in the download, config and Navidrome data folders belong to root.
+Flakyfy, Navidrome and slskd run as root in their containers, so the files in the download, config and Navidrome data folders belong to root. Flakyfy's container drops every root power except the two it needs to change files other containers own (`DAC_OVERRIDE` and `FOWNER`), and cannot gain new ones.
 
 </details>
 
@@ -768,6 +768,10 @@ entries are matched by file path, so a file moved afterwards stays changed; and 
 is gone there is no undo at all. Keep your own backup of the music folder. A run that is
 interrupted by a restart is never resumed automatically, since restarting may be how you
 stopped it.
+
+Back up the config folder too (`./flakyfy-config`, or `FLAKYFY_CONFIG_DIR` in `.env`). It holds
+your settings and Flakyfy's stores, and also secrets: `family.key`, your Last.fm keys and the
+admin recovery code. Keep that backup private.
 
 Library actions let a user fix a wrong download from the player they are already using, by
 adding the track to an action playlist Flakyfy keeps (`LIBRARY_ACTIONS_PLAYLISTS`) or, if they

@@ -69,11 +69,7 @@ fn key(user: &str) -> String {
 impl DiscoverStore {
     /// `path`: the file, or none to keep everything in memory only.
     pub fn new(path: Option<PathBuf>) -> Self {
-        let users = path
-            .as_ref()
-            .and_then(|path| state_file::read_text(path).ok().flatten())
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let users = crate::services::family::store_file::load_in(path.as_deref(), "Discover weekly").0;
         DiscoverStore {
             path,
             users: Mutex::new(users),
@@ -239,6 +235,28 @@ mod tests {
         assert_eq!(again.history, ["a|1", "b|2"]);
         assert_eq!(again.counts["deezer"], 1);
         assert!(again.last_error.is_none() && !again.due);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_aside_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("discover.json");
+        std::fs::write(&path, "{ broken").unwrap();
+        let store = DiscoverStore::new(Some(path.clone()));
+        assert!(store.users().is_empty());
+        store.mark_due("anna");
+        let kept: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("discover.json.broken-")
+            })
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{ broken");
     }
 
     #[test]

@@ -57,6 +57,8 @@ enum Hearts {
     None,
     /// Three hearted library songs of 200 seconds.
     Three,
+    /// One hearted library song credited to two artists.
+    TwoArtists,
     /// Navidrome answers with a failure.
     Failing,
 }
@@ -99,6 +101,9 @@ impl Respond for LibraryNavidrome {
                 r#""starred2":{{"song":[{}]}}"#,
                 library_songs(3, 7000, 1).replace(r#""playCount":1"#, r#""playCount":1,"starred":"2026-11-01T00:00:00Z""#)
             )),
+            "rest/getStarred2" if *self.hearts.lock() == Hearts::TwoArtists => ok_json(
+                r#""starred2":{"song":[{"id":"own1","title":"Vermisse","artist":"Dardan & Azet","duration":180,"starred":"2026-11-01T00:00:00Z"}]}"#,
+            ),
             "rest/getStarred2" if *self.hearts.lock() == Hearts::Failing => {
                 r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":0,"message":"down"}}}"#
                     .to_string()
@@ -1511,6 +1516,68 @@ async fn liked_songs_counts_and_lengths_come_from_one_read_and_the_last_good_one
         (json!(3), json!(3 * 200)),
         "{row}"
     );
+}
+
+/// A Discover Weekly song whose hearted library copy credits more artists reads as that copy, with
+/// no heart held in memory (as after a restart), and as the outside song again once unhearted.
+#[tokio::test]
+async fn a_hearted_discover_weekly_song_is_the_library_copy_whatever_its_credit() {
+    use crate::services::discover::Pick;
+    use flakyfy_core::radio::discover_weekly::{song_key, week_index};
+
+    let fixture = mix_fixture().await;
+    let pick = |artist: &str, title: &str| Pick {
+        key: song_key(artist, title),
+        artist: artist.into(),
+        title: title.into(),
+        duration: Some(180),
+        ..Default::default()
+    };
+    fixture.state.discover.store.record_build(
+        "alice",
+        week_index(Utc::now(), 0),
+        vec![pick("Dardan", "Vermisse"), pick("Dardan", "Niemals")],
+        Utc::now(),
+    );
+    let list: Value =
+        serde_json::from_str(&get_string(&fixture.app, &format!("/rest/getPlaylists.view?{MIX_AUTH}")).await)
+            .unwrap();
+    let id = list["subsonic-response"]["playlists"]["playlist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Discover Weekly")
+        .expect("Discover Weekly is listed")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let entries = async || {
+        let detail: Value = serde_json::from_str(
+            &get_string(
+                &fixture.app,
+                &format!("/rest/getPlaylist.view?{MIX_AUTH}&id={id}"),
+            )
+            .await,
+        )
+        .unwrap();
+        detail["subsonic-response"]["playlist"]["entry"].clone()
+    };
+
+    *fixture.navidrome.hearts.lock() = Hearts::TwoArtists;
+    fixture.state.generated_playlists.forget_marks("alice");
+    assert!(!fixture.state.star_on_arrival.marks_anyone());
+    let hearted = entries().await;
+    assert_eq!(hearted[0]["id"], "own1", "{hearted}");
+    assert_eq!(hearted[0]["starred"], "2026-11-01T00:00:00Z", "{hearted}");
+    assert_eq!(hearted[1]["title"], "Niemals", "{hearted}");
+    assert!(hearted[1].get("starred").is_none(), "{hearted}");
+
+    *fixture.navidrome.hearts.lock() = Hearts::None;
+    fixture.state.generated_playlists.forget_marks("alice");
+    let unhearted = entries().await;
+    assert_eq!(unhearted[0]["artist"], "Dardan", "{unhearted}");
+    assert_ne!(unhearted[0]["id"], "own1", "{unhearted}");
+    assert!(unhearted[0].get("starred").is_none(), "{unhearted}");
 }
 
 /// The mix names getPlaylists lists for alice.

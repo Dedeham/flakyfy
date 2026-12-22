@@ -85,6 +85,28 @@ async fn a_saved_song_heart_is_queued_again_once_after_a_restart() {
 }
 
 #[tokio::test]
+async fn a_song_heart_queued_before_the_start_is_not_queued_again_by_it() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("song-hearts.json");
+    let lidarr = Arc::new(FakeLidarr::default().tracks(|_, _, _| Ok(true)));
+    let coordinator = after_restart(&path, lidarr.clone());
+
+    coordinator.queue_song_heart(
+        "soulseek",
+        "song-1",
+        "ext-soulseek-song-1",
+        "brandon",
+        AcquisitionTarget::Shared,
+        None,
+    );
+    coordinator.start_song_hearts(StartPhase::Owners);
+    until(|| saved(&path).is_empty()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    assert_eq!(lidarr.track_calls.lock().len(), 1, "one chain for one heart");
+}
+
+#[tokio::test]
 async fn a_song_heart_taken_back_is_no_longer_saved_and_is_not_queued_after_a_restart() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("song-hearts.json");

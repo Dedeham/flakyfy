@@ -108,6 +108,30 @@ fn a_not_found_song_is_tried_again_after_two_weeks_a_skipped_one_is_not() {
     assert_eq!(queue.retry("alice", &["b"]), 1);
 }
 
+/// A song not found two weeks ago goes again on its own, without its list being added again.
+#[test]
+fn a_not_found_song_is_taken_again_after_two_weeks_without_being_added() {
+    let (now, clock) = moving_clock();
+    let queue = TrickleQueue::default();
+    queue.set_clock(clock);
+    queue.add("alice", &[song("a")]);
+    queue.update("alice", "a", |job| {
+        job.state = import_track_states::NOT_FOUND.into();
+        job.attempts = 3;
+    });
+    *now.lock() += TimeDelta::days(13);
+    assert!(queue.take_next().is_none());
+    assert_eq!(
+        queue.get("alice", "a").expect("a").state,
+        import_track_states::NOT_FOUND
+    );
+    *now.lock() += TimeDelta::days(1);
+    let job = queue.take_next().expect("the stale song goes again");
+    assert_eq!(job.key, "a");
+    assert_eq!(job.attempts, 0);
+    assert_eq!(job.state, import_track_states::DOWNLOADING);
+}
+
 #[test]
 fn people_take_turns_and_a_paused_person_is_passed_over() {
     let (now, clock) = moving_clock();

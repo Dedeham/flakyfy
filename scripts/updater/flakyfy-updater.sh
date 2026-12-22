@@ -53,15 +53,18 @@ value_of() { sed -n "/^$1=/{s/^$1=//;s/\r\$//;p;q}" "$2"; }
 # One line per value, so a value can never add a key of its own.
 one_line() { printf '%s' "$1" | tr '\r\n' '  '; }
 
-# update/ is Flakyfy's to write, and this runs as root: a file is written under a name mktemp
-# just made (never one a link could already sit on) and renamed into place, which replaces a
-# link rather than following it.
+# update/ is Flakyfy's to write, and this runs as root: a file is written inside a folder mktemp
+# just made (root's, 0700, never one a link could already sit on) and renamed into place, which
+# replaces a link rather than following it. Created by the shell, the file gets 0644 from the
+# umask, so Flakyfy can read it even when its root is not the host's (rootless Docker,
+# userns-remap); mktemp's own files are 0600.
 write_file() { # path, then the lines to write
-  local path="$1" tmp
-  tmp="$(mktemp "$1.XXXXXX")"
+  local path="$1" dir
+  dir="$(mktemp -d "$1.XXXXXX")"
   shift
-  printf '%s\n' "$@" > "$tmp"
-  mv -f "$tmp" "$path"
+  printf '%s\n' "$@" > "$dir/file"
+  mv -f "$dir/file" "$path"
+  rmdir "$dir"
 }
 
 write_status() { # state, step, error
@@ -314,9 +317,10 @@ id="$(value_of id "$TAKEN")"
 tag="$(value_of tag "$TAKEN")"
 rm -f "$TAKEN"
 
-log_file="$(mktemp "$LOG.XXXXXX")"
-exec 8>> "$log_file"
-mv -f "$log_file" "$LOG"
+log_dir="$(mktemp -d "$LOG.XXXXXX")"
+exec 8>> "$log_dir/log"
+mv -f "$log_dir/log" "$LOG"
+rmdir "$log_dir"
 started="$(now)"
 # Anything that stops the script unplanned still reaches the dashboard.
 trap 'log "stopped at line $LINENO"; write_status failed "" "The helper stopped unexpectedly. The log has the details."; exit 0' ERR

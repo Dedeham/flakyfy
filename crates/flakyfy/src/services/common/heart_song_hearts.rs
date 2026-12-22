@@ -45,7 +45,7 @@ impl HeartAcquisitionCoordinator {
             heart.item_id = item_id.to_string();
             heart.catalog = self.catalog_of(external_id);
             // Whether the star waits to be a favorite (not Flakyfy's own Add), so a restart holds it again.
-            heart.star = self
+            heart.favorite = self
                 .extras
                 .stars
                 .as_ref()
@@ -115,7 +115,7 @@ impl HeartAcquisitionCoordinator {
         );
         let routing = self.catalog_of(&heart.album_id);
         // The favorite's hold lived in memory; held before the queue, as a star holds it.
-        if heart.star
+        if heart.favorite
             && let Some(stars) = self.extras.stars.as_ref()
         {
             stars.hold_again(&heart.provider, &heart.album_id, &heart.item_id, &heart.user);

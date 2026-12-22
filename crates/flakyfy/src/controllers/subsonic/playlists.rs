@@ -1222,6 +1222,10 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
             Ok(entries) => entries,
             Err(error) => return crate::http::error::AppError::Internal(error).into_response(),
         };
+        state
+            .generated_playlists
+            .prefer_hearted(&username, &call.parameters, &mut entries)
+            .await;
         // Drawn earlier, so hearts and ratings given since are put on as they are now.
         if let Some(marks) = state.generated_playlists.marks(&username, &call.parameters).await {
             state.generated_playlists.overlay(&username, &mut entries, &marks);

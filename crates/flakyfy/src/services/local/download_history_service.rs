@@ -10,6 +10,7 @@ use flakyfy_core::models::download::{AcquisitionEvent, DownloadHistoryEntry};
 use parking_lot::Mutex;
 use tracing::warn;
 
+use crate::services::family::store_file;
 use crate::services::state_file;
 
 /// Persistent, bounded log of songs Flakyfy has fetched. Written to a JSON file next
@@ -334,9 +335,10 @@ impl DownloadHistoryService {
         self.saves.fetch_add(1, Ordering::SeqCst);
         // Written without nulls: a saved log's copies are mostly missing figures, and the file
         // has to stay small enough to read whole.
-        if let Err(e) =
+        // Up to megabytes with logs: written off the async worker.
+        if let Err(e) = store_file::blocking(|| {
             state_file::save_atomic(&self.path, &flakyfy_core::json::to_string_without_nulls(list))
-        {
+        }) {
             warn!("Download history save failed: {e}");
         }
     }

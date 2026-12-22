@@ -334,14 +334,26 @@ impl TrickleWorker {
             owned: Arc::new(move |job| {
                 let (owned, matcher, queue) = (owned.clone(), matcher.clone(), look_queue.clone());
                 Box::pin(async move {
+                    // A library that cannot be read is no answer: the song waits rather than
+                    // being fetched again while the library may already have it.
                     let by_name = owned
-                        .find(
+                        .try_find(
                             Some(&job.artist),
                             Some(&job.title),
                             job.seconds,
                             job.album.as_deref(),
                         )
                         .await
+                        .map_err(|e| {
+                            debug!(
+                                "Trickle for '{} - {}' waits to read the library: {e}",
+                                job.artist, job.title
+                            );
+                            TrickleCheckLater {
+                                detail: READING_LIBRARY.to_string(),
+                                turn_back: false,
+                            }
+                        })?
                         .map(|copy| OwnedSong(copy.navidrome_id));
                     if by_name.is_none()
                         && matcher.as_ref().is_some_and(|matcher| {

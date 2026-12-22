@@ -172,6 +172,19 @@ impl LibraryOwnership {
             .await
     }
 
+    /// [`Self::find`], with an `Err` when the library could not be asked: for a caller that would
+    /// rather wait than fetch a song the library may already have.
+    pub async fn try_find(
+        &self,
+        artist: Option<&str>,
+        title: Option<&str>,
+        duration_seconds: Option<i32>,
+        album: Option<&str>,
+    ) -> anyhow::Result<Option<OwnedCopy>> {
+        self.try_find_coded_in(&LibraryScope::Shared, artist, title, duration_seconds, album, &[])
+            .await
+    }
+
     /// [`Self::find`] in one scope: the shared library, or the shared library and one member's
     /// own (never another member's). The shared library leaves members' own songs out for as
     /// long as members have libraries of their own; a member's view only while Family is on.
@@ -213,8 +226,36 @@ impl LibraryOwnership {
         album: Option<&str>,
         isrcs: &[String],
     ) -> Option<OwnedCopy> {
-        let artist = artist.filter(|a| !dotnet::is_blank(a))?;
-        let title = title.filter(|t| !dotnet::is_blank(t))?;
+        self.try_find_coded_in(scope, artist, title, duration_seconds, album, isrcs)
+            .await
+            .unwrap_or_else(|e| {
+                // Never a reason to hold a download back: it goes ahead, as before this check existed.
+                debug!(
+                    "Could not tell whether '{} - {}' is owned: {e}",
+                    artist.unwrap_or_default(),
+                    title.unwrap_or_default()
+                );
+                None
+            })
+    }
+
+    /// [`Self::find_coded_in`], with an `Err` when the library could not be asked and the song is
+    /// not among Flakyfy's own downloads either.
+    async fn try_find_coded_in(
+        &self,
+        scope: &LibraryScope,
+        artist: Option<&str>,
+        title: Option<&str>,
+        duration_seconds: Option<i32>,
+        album: Option<&str>,
+        isrcs: &[String],
+    ) -> anyhow::Result<Option<OwnedCopy>> {
+        let Some(artist) = artist.filter(|a| !dotnet::is_blank(a)) else {
+            return Ok(None);
+        };
+        let Some(title) = title.filter(|t| !dotnet::is_blank(t)) else {
+            return Ok(None);
+        };
         let resolver = self.seams.lock().scope.clone();
         let resolver = resolver
             .map(|resolver| match scope {
@@ -243,7 +284,7 @@ impl LibraryOwnership {
         if let Some((at, copy)) = self.cache.lock().get(&key).cloned()
             && self.now() - at < Self::CACHE_FOR
         {
-            return copy;
+            return Ok(copy);
         }
 
         let found: anyhow::Result<Option<OwnedCopy>> = async {
@@ -277,18 +318,23 @@ impl LibraryOwnership {
                 .filter(|copy| in_scope(None, &copy.absolute_path)))
         }
         .await;
-        match found {
-            Ok(copy) => {
-                self.remember(key, copy.clone());
-                copy
-            }
-            Err(e) => {
-                // Never a reason to hold a download back: it goes ahead, as before this check existed.
-                // An error is not an answer, so it is not remembered: the next ask looks again.
-                debug!("Could not tell whether '{artist} - {title}' is owned: {e}");
-                None
-            }
+        // Navidrome down: Flakyfy's own downloads on disk still answer.
+        let found = match found {
+            Err(e) => match self
+                .in_own_downloads(artist, title, album)
+                .await
+                .filter(|copy| in_scope(None, &copy.absolute_path))
+            {
+                Some(copy) => Ok(Some(copy)),
+                None => Err(e),
+            },
+            found => found,
+        };
+        // An error is not an answer, so it is not remembered: the next ask looks again.
+        if let Ok(copy) = &found {
+            self.remember(key, copy.clone());
         }
+        found
     }
 
     /// The library's copy of a song found by R's ids under artist names written in another script

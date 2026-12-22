@@ -52,6 +52,10 @@ impl HeartAcquisitionCoordinator {
                 .is_some_and(|stars| stars.names_song(provider, external_id, who));
             Some(store.add(heart))
         });
+        // Queued by this process, so a start that comes later (a member's) does not queue it again.
+        if let Some(number) = saved {
+            self.song_hearts_started.lock().insert(number);
+        }
         self.queue_heart_saved(provider, external_id, Some(who), target, run, saved);
     }
 

@@ -48,6 +48,10 @@ pub struct AlbumHeart {
     pub item_id: String,
     /// Whether the songs the album brings are starred for the person where they land.
     pub star: bool,
+    /// Song hearts only: whether the star waits to be the person's favorite (not Flakyfy's own
+    /// Add), so a restart holds it again. False in a record saved before it was kept, whose
+    /// `star` is true whatever the star was.
+    pub favorite: bool,
     /// Since when a Soulseek outage has been waited out for this heart, while it is.
     #[serde(with = "datetime::utc_option", skip_serializing_if = "Option::is_none")]
     pub outage_since_utc: Option<DateTime<Utc>>,
@@ -66,6 +70,7 @@ impl Default for AlbumHeart {
             album_id: String::new(),
             item_id: String::new(),
             star: true,
+            favorite: false,
             outage_since_utc: None,
             catalog: None,
         }

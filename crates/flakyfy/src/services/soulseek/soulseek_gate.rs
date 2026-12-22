@@ -2094,20 +2094,23 @@ pub(crate) async fn remux_audio(
     };
     std::fs::create_dir_all(folder).ok()?;
     let out = combine(folder, &format!("{video_id}-{}.{extension}", new_guid()));
-    let run = tokio::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-nostdin", "-y", "-i"])
-        .arg(copy)
-        .args(["-vn", "-map", "0:a:0", "-c:a", "copy"])
-        .arg(&out)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .output()
-        .await;
+    let run = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        tokio::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(copy)
+            .args(["-vn", "-map", "0:a:0", "-c:a", "copy"])
+            .arg(&out)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
     match run {
-        Ok(output) if output.status.success() && file_exists(&out) => Some(out),
-        Ok(output) => {
+        Ok(Ok(output)) if output.status.success() && file_exists(&out) => Some(out),
+        Ok(Ok(output)) => {
             warn!(
                 "ffmpeg could not remux the stream of {}: {}",
                 copy.display(),
@@ -2116,8 +2119,14 @@ pub(crate) async fn remux_audio(
             let _ = std::fs::remove_file(&out);
             None
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             warn!("ffmpeg could not run to remux a heard stream: {e}");
+            let _ = std::fs::remove_file(&out);
+            None
+        }
+        Err(_) => {
+            warn!("ffmpeg timed out remuxing the stream of {}", copy.display());
+            let _ = std::fs::remove_file(&out);
             None
         }
     }

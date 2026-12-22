@@ -40,6 +40,7 @@ use flakyfy_core::library::generated_playlist_service::{
 };
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind};
+use flakyfy_core::radio::discover_weekly::song_keys;
 use flakyfy_core::settings::{ExplicitFilter, GeneratedPlaylistSettings, SettingsStore};
 use flakyfy_subsonic::subsonic_response_builder::SubsonicResponseBuilder;
 use indexmap::IndexMap;
@@ -1906,6 +1907,42 @@ impl GeneratedPlaylistService {
         Some((marks, songs))
     }
 
+    /// The listener's hearted songs, read once and kept a minute. None when Navidrome did not
+    /// answer.
+    async fn hearted_songs(&self, username: &str, auth: &IndexMap<String, String>) -> Option<Arc<Vec<Node>>> {
+        match self.starred_songs.get(&marks_key(username)) {
+            Some(songs) => Some(songs),
+            None => self.read_starred(username, auth).await.map(|(_, songs)| songs),
+        }
+    }
+
+    /// Puts the listener's own hearted copy in place of each outside song that is the same song,
+    /// whichever of its artists either credit names, so its heart shows and can be taken back.
+    pub async fn prefer_hearted(&self, username: &str, auth: &IndexMap<String, String>, songs: &mut [Node]) {
+        let is_outside = |song: &Node| matches!(song.get("isExternal"), Some(Node::Bool(true)));
+        if !songs.iter().any(is_outside) {
+            return;
+        }
+        let Some(hearted) = self.hearted_songs(username, auth).await else {
+            return;
+        };
+        let keys = |song: &Node| match (str_of(song, "artist"), str_of(song, "title")) {
+            (Some(artist), Some(title)) => song_keys(artist, title),
+            _ => Vec::new(),
+        };
+        let mut by_key: HashMap<String, &Node> = HashMap::new();
+        for song in hearted.iter() {
+            for key in keys(song) {
+                by_key.entry(key).or_insert(song);
+            }
+        }
+        for song in songs.iter_mut().filter(|song| is_outside(song)) {
+            if let Some(copy) = keys(song).iter().find_map(|key| by_key.get(key)) {
+                *song = (*copy).clone();
+            }
+        }
+    }
+
     /// Liked Songs' id for this listener.
     pub fn liked_id(&self, username: &str) -> String {
         playlist_id(username, for_you_lists::LIKED_KIND)
@@ -1921,11 +1958,7 @@ impl GeneratedPlaylistService {
         }
         let settings = self.settings.current().generated_playlists.clone();
         let user = user_key(username);
-        let read = match self.starred_songs.get(&marks_key(username)) {
-            Some(songs) => Some(songs),
-            None => self.read_starred(username, auth).await.map(|(_, songs)| songs),
-        };
-        let songs = match read {
+        let songs = match self.hearted_songs(username, auth).await {
             Some(songs) => {
                 self.last_liked.lock().insert(user, Arc::clone(&songs));
                 songs

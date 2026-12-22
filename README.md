@@ -610,7 +610,7 @@ password itself is never held), and a restart drops it.
 
 ### What if all 5 Soulseek peers reject?
 
-The next source in your heart order is tried. If every one fails and notifications are set up, you get a **Download failed** message; your music app itself hears nothing, because the heart was answered straight away. The heart may clear on the app's next sync, since Navidrome never stored a favorite for a song it doesn't have. Try again later or grab the file by hand.
+The next source in your heart order is tried. If every one fails and notifications are set up, you get a **Download failed** message; your music app itself hears nothing, because the heart was answered straight away. The heart may clear on the app's next sync, since Navidrome never stored a favorite for a song it doesn't have. Flakyfy then puts the song on that person's import trickle, which tries it again later and every two weeks while it is not found; you can also grab the file by hand.
 
 ### Can it run without Last.fm?
 

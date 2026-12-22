@@ -46,6 +46,7 @@ use crate::services::fingerprint::music_brainz_client::HeartBusy;
 use crate::services::i_download_service::IDownloadService;
 use crate::services::i_music_metadata_service::IMusicMetadataService;
 use crate::services::imports::trickle_worker::{TrickleCheckLater, WAITING_FOR_ANSWER};
+use crate::services::imports::{ImportKeys, ImportTrack, TrickleQueue};
 use crate::services::library::{HeartOwnership, OwnedCopy};
 use crate::services::lidarr::{ILidarrHeartAcquisitionService, LidarrWaits, NOT_BROUGHT_YET, StillFetched};
 use crate::services::prefetch::heard_samples::STUCK_ROUNDS;
@@ -668,6 +669,10 @@ pub struct HeartAcquisitionCoordinator {
     // The parked hearts whose chain ended because Lidarr's follow still brings the album: the
     // follow's end removes their records.
     lidarr_followed: Mutex<HashSet<u64>>,
+
+    // The import trickle a failed song heart goes on, to be tried again later. Without it, a
+    // failed heart stays failed.
+    trickle: OnceLock<Arc<TrickleQueue>>,
 }
 
 /// Which people's saved album hearts a start runs: owners and the people whose music goes to the
@@ -894,6 +899,7 @@ impl HeartAcquisitionCoordinator {
             song_hearts_started: Mutex::new(HashSet::new()),
             hearts_parked: Mutex::new(HashSet::new()),
             lidarr_followed: Mutex::new(HashSet::new()),
+            trickle: OnceLock::new(),
         });
         // The tracks a walk of a hearted album holds are filed as held album tracks as each is
         // held, so a walk that never reaches its end leaves none of their files without a record.
@@ -934,6 +940,11 @@ impl HeartAcquisitionCoordinator {
         {
             store.restore_into(registry);
         }
+    }
+
+    /// Gives the coordinator the import trickle failed song hearts go on. Once only.
+    pub fn use_trickle(&self, queue: Arc<TrickleQueue>) {
+        let _ = self.trickle.set(queue);
     }
 
     /// The saved album hearts, when there are any.
@@ -5652,6 +5663,45 @@ impl HeartAcquisitionCoordinator {
         })
     }
 
+    /// A person's song heart whose every source failed goes on their import trickle, which tries
+    /// it again later (and every two weeks while it is not found).
+    // shortcut: only songs the registry knows by artist and title are queued; other providers' are not.
+    fn trickle_failed_heart(&self, external_id: &str, requested_by: Option<&str>) {
+        let (Some(trickle), Some(owner)) = (
+            self.trickle.get(),
+            requested_by.map(str::trim).filter(|user| !user.is_empty()),
+        ) else {
+            return;
+        };
+        let Some(routing) = self
+            .extras
+            .id_registry
+            .as_ref()
+            .and_then(|ids| ids.resolve_song(external_id, false))
+            .map(|shared| shared.snapshot())
+        else {
+            return;
+        };
+        let (Some(artist), Some(title)) = (routing.artist, routing.title) else {
+            return;
+        };
+        let track = ImportTrack {
+            key: ImportKeys::for_words(Some(&artist), Some(&title)),
+            title,
+            artist,
+            album: routing.album,
+            seconds: routing.duration,
+            isrc: routing.isrc,
+            ..Default::default()
+        };
+        if trickle.add(owner, [&track]) > 0 {
+            info!(
+                "A failed heart of {} - {} goes on {owner}'s trickle",
+                track.artist, track.title
+            );
+        }
+    }
+
     /// [`Self::acquire_track`] into one library, run for `origin`. An import whose identity
     /// MusicBrainz could not answer comes back as [`TrickleCheckLater`], so the trickle puts it
     /// back and starts it again on its next turn.
@@ -5674,6 +5724,9 @@ impl HeartAcquisitionCoordinator {
                 origin,
             )
             .await?;
+        if origin == AcquisitionOrigin::Heart && matches!(outcome, TrackOutcome::Failed(_)) {
+            self.trickle_failed_heart(external_id, requested_by);
+        }
         if origin == AcquisitionOrigin::Import
             && let TrackOutcome::Held(waiting) = outcome
             && trickle_waits(waiting)

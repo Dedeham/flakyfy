@@ -245,6 +245,21 @@ impl TrickleQueue {
     pub fn take_next_where(&self, may_go: impl Fn(&TrickleJob) -> bool) -> Option<TrickleJob> {
         let now = self.now();
         let mut state = self.state.lock();
+        // A song not found two weeks ago or more goes again without waiting for its list to sync.
+        let mut stale = false;
+        for job in state.jobs.values_mut() {
+            if job.state == import_track_states::NOT_FOUND && now - job.updated_utc >= RETRY_NOT_FOUND_AFTER {
+                job.state = import_track_states::QUEUED.to_string();
+                job.detail = None;
+                job.attempts = 0;
+                job.queued_utc = now;
+                job.updated_utc = now;
+                stale = true;
+            }
+        }
+        if stale {
+            self.write(&state);
+        }
         let last_by_owner = |state: &State, owner: &str| -> DateTime<Utc> {
             state
                 .jobs

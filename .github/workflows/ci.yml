@@ -20,11 +20,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Docs-only pull requests (Markdown, docs text, LICENSE) skip the Rust, shim, mornye and sonic
+  # jobs. Pushes to main and docker.yml's calls always run everything. Dashboard files are code:
+  # Rust tests read app/wwwroot.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # On a pull request the checkout is the merge commit, so HEAD^1 is the base.
+      - name: Does the change touch more than docs?
+        id: diff
+        run: |
+          code=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -qvE '^(.*\.md|docs/.*\.txt|LICENSE)$'; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   # The Rust server: the workspace in Cargo.toml, crates/. Lint and tests are two jobs that run
   # side by side (clippy and the test build are separate compiles anyway), so a clippy warning
   # shows after a few minutes instead of after the tests. `rust` below is the one check branch
   # protection asks for and is green only when both are.
   rust-lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -57,7 +81,12 @@ jobs:
         working-directory: sonic
         run: cargo metadata --format-version 1 --no-deps > /dev/null
 
-  rust-test:
+  # Build the test binaries once (nextest archive) and the server binary, then run the tests in
+  # three shards on separate runners. The build needs the swap: the flakyfy crate's test build
+  # runs out of memory on the runner otherwise, and the job is killed with no log.
+  rust-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -72,13 +101,71 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # ffmpeg for the Radio transcoder, loudness and spectrum tests; fpcalc for the
-      # fingerprint tests; Noto CJK, Symbola and DejaVu, as in the image, so the cover tests
-      # draw names in other scripts with the same fallback fonts. Tests that need a missing
-      # tool skip themselves, so a gap here shows up as a skip, not a failure.
-      # The packages are 129 MB, and a slow Ubuntu mirror once took 16 minutes to send them, so
-      # the .debs are cached once; apt then downloads only what Ubuntu updated since. Bump v1
-      # when that grows large again.
+      - name: Install nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
+
+      - name: Swap for the test build
+        run: |
+          sudo swapoff -a
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 12G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
+      - name: Build the test archive
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: cargo nextest archive --workspace --archive-file nextest-archive.tar.zst
+
+      - name: Keep the test archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: nextest-archive
+          path: nextest-archive.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+      # The server binary of this commit, for the dashboard's UI gate (`lab ui`), so nobody has to
+      # build it on a desktop: the build reuses the test build's dependencies.
+      - name: Build the server binary
+        run: cargo build --locked -p flakyfy --bin flakyfy -j 2
+
+      - name: Keep the server binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: flakyfy-bin
+          path: target/debug/flakyfy
+          retention-days: 3
+
+  # Every test runs in its own process under nextest, so no test sees another's statics. The
+  # shards split the tests evenly by count; threads stay at the runner's core count.
+  rust-test:
+    needs: rust-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
+
+      # Same packages as before: ffmpeg, fpcalc and the cover fonts. A missing tool makes its tests
+      # skip themselves, so a gap would show up as a skip, not a failure. The .debs are cached
+      # (129 MB, and a slow mirror once took 16 minutes); bump v1 when that grows large again.
       - name: Cache the apt packages
         uses: actions/cache@v6
         with:
@@ -93,60 +180,48 @@ jobs:
             ffmpeg libchromaprint-tools fonts-noto-cjk fonts-symbola fonts-dejavu-core
           sudo chown -R "$USER" ~/apt-debs
 
-      # Building the flakyfy crate's tests while others build beside it, then running them, needs
-      # more memory than the runner has; with no room to page, the runner is killed and the job
-      # says only that it lost communication. A 12 GB swap file and two compiles at a time keep
-      # it inside the machine.
-      - name: Swap for the test build
-        run: |
-          sudo swapoff -a
-          sudo rm -f /mnt/swapfile
-          sudo fallocate -l 12G /mnt/swapfile
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
-          free -h
+      - name: Fetch the test archive
+        uses: actions/download-artifact@v7
+        with:
+          name: nextest-archive
 
-      - name: Test
-        run: cargo test --workspace -j 2
-
-      # The server binary of this commit, for the dashboard's UI gate (`lab ui`), so nobody has to
-      # build it on a desktop: the build reuses the test build's dependencies.
-      - name: Build the server binary
-        run: cargo build --locked -p flakyfy --bin flakyfy -j 2
-
-      - name: Keep the server binary
-        uses: actions/upload-artifact@v7
+      # An integration test starts the server binary at the path it was built at (CARGO_BIN_EXE).
+      - name: Fetch the server binary
+        uses: actions/download-artifact@v7
         with:
           name: flakyfy-bin
-          path: target/debug/flakyfy
-          retention-days: 3
+          path: target/debug
 
-  # The required check. always() matters: without it a failed lint or test job would leave this
-  # one skipped, and branch protection counts a skipped check as passed.
+      - name: Test (shard ${{ matrix.shard }} of 3)
+        run: |
+          chmod +x target/debug/flakyfy
+          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . \
+            --partition count:${{ matrix.shard }}/3 --no-fail-fast
+
+  # The required check. always() matters: without it a failed job would leave this one skipped,
+  # and branch protection counts a skipped check as passed. It passes without the Rust jobs only
+  # when `changes` found a docs-only pull request.
   rust:
-    needs: [rust-lint, rust-test]
+    needs: [changes, rust-lint, rust-build, rust-test]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Lint and tests passed
+      - name: Lint, build and every test shard passed
         run: |
-          [ "${{ needs.rust-lint.result }}" = success ] && [ "${{ needs.rust-test.result }}" = success ] \
-            || { echo "rust-lint: ${{ needs.rust-lint.result }}, rust-test: ${{ needs.rust-test.result }}"; exit 1; }
+          echo "changes: ${{ needs.changes.result }} (code=${{ needs.changes.outputs.code }}), lint: ${{ needs.rust-lint.result }}, build: ${{ needs.rust-build.result }}, test: ${{ needs.rust-test.result }}"
+          [ "${{ needs.changes.result }}" = success ] || exit 1
+          [ "${{ needs.changes.outputs.code }}" = false ] && exit 0
+          [ "${{ needs.rust-lint.result }}" = success ] && [ "${{ needs.rust-build.result }}" = success ] \
+            && [ "${{ needs.rust-test.result }}" = success ]
 
-  # Licenses, banned or duplicated crates and unknown sources (deny.toml). Advisories run
-  # beside them but do not fail the build: a new RustSec advisory against a dependency is
-  # news to act on, not a fault of the commit that happened to run when it was published.
+  # Licenses, banned or duplicated crates and unknown sources (deny.toml). Advisories run daily
+  # in advisories.yml: a new RustSec advisory is news, not a fault of the commit that was running.
   rust-deny:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
         checks:
           - bans licenses sources
-          - advisories
-
-    continue-on-error: ${{ matrix.checks == 'advisories' }}
 
     steps:
       - name: Checkout
@@ -166,6 +241,8 @@ jobs:
   # the two minutes; the gate tests cover the concurrency logic that decides
   # whether a play queues behind background prewarm.
   shim:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -212,6 +289,8 @@ jobs:
   # pauses it ends, which browsers it shows, the order of pointer events) and the launcher are
   # tested here, with the library versions the pinned image ships.
   mornye:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -238,6 +317,8 @@ jobs:
   # flakyfy-sonic, the Sounds alike reader (Rust, bliss-rs over FFmpeg). Nothing else builds its
   # image, so the image build is checked here too.
   sonic:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

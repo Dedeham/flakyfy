@@ -318,23 +318,21 @@ impl LibraryOwnership {
                 .filter(|copy| in_scope(None, &copy.absolute_path)))
         }
         .await;
-        // Navidrome down: Flakyfy's own downloads on disk still answer.
-        let found = match found {
-            Err(e) => match self
+        match found {
+            Ok(copy) => {
+                self.remember(key, copy.clone());
+                Ok(copy)
+            }
+            // Navidrome down: Flakyfy's own downloads on disk still answer.
+            // An error is not an answer, so it is not remembered: the next ask looks again. Nor is
+            // the stand-in, which a working Navidrome may better (its own, lossless copy).
+            Err(e) => self
                 .in_own_downloads(artist, title, album)
                 .await
                 .filter(|copy| in_scope(None, &copy.absolute_path))
-            {
-                Some(copy) => Ok(Some(copy)),
-                None => Err(e),
-            },
-            found => found,
-        };
-        // An error is not an answer, so it is not remembered: the next ask looks again.
-        if let Ok(copy) = &found {
-            self.remember(key, copy.clone());
+                .map(Some)
+                .ok_or(e),
         }
-        found
     }
 
     /// The library's copy of a song found by R's ids under artist names written in another script

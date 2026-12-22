@@ -108,28 +108,36 @@ fn a_not_found_song_is_tried_again_after_two_weeks_a_skipped_one_is_not() {
     assert_eq!(queue.retry("alice", &["b"]), 1);
 }
 
-/// A song not found two weeks ago goes again on its own, without its list being added again.
+/// A failed heart not found two weeks ago goes again on its own; a list's song waits for its list.
 #[test]
-fn a_not_found_song_is_taken_again_after_two_weeks_without_being_added() {
+fn a_not_found_heart_is_taken_again_after_two_weeks_without_being_added() {
     let (now, clock) = moving_clock();
     let queue = TrickleQueue::default();
     queue.set_clock(clock);
-    queue.add("alice", &[song("a")]);
-    queue.update("alice", "a", |job| {
-        job.state = import_track_states::NOT_FOUND.into();
-        job.attempts = 3;
-    });
+    let heart = format!("{HEART_KEY_PREFIX}a");
+    queue.add("alice", &[song(&heart), song("b")]);
+    for key in [heart.as_str(), "b"] {
+        queue.update("alice", key, |job| {
+            job.state = import_track_states::NOT_FOUND.into();
+            job.attempts = 3;
+        });
+    }
     *now.lock() += TimeDelta::days(13);
     assert!(queue.take_next().is_none());
     assert_eq!(
-        queue.get("alice", "a").expect("a").state,
+        queue.get("alice", &heart).expect("heart").state,
         import_track_states::NOT_FOUND
     );
     *now.lock() += TimeDelta::days(1);
-    let job = queue.take_next().expect("the stale song goes again");
-    assert_eq!(job.key, "a");
+    let job = queue.take_next().expect("the stale heart goes again");
+    assert_eq!(job.key, heart);
     assert_eq!(job.attempts, 0);
     assert_eq!(job.state, import_track_states::DOWNLOADING);
+    assert!(queue.take_next().is_none(), "a list's song waits for its list");
+    assert_eq!(
+        queue.get("alice", "b").expect("b").state,
+        import_track_states::NOT_FOUND
+    );
 }
 
 #[test]

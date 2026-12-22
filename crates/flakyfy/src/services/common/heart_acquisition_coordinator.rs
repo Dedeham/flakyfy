@@ -45,6 +45,7 @@ use crate::services::fingerprint::imitation_play::{Imitated, ImitationHold, Lane
 use crate::services::fingerprint::music_brainz_client::HeartBusy;
 use crate::services::i_download_service::IDownloadService;
 use crate::services::i_music_metadata_service::IMusicMetadataService;
+use crate::services::imports::trickle_queue::HEART_KEY_PREFIX;
 use crate::services::imports::trickle_worker::{TrickleCheckLater, WAITING_FOR_ANSWER};
 use crate::services::imports::{ImportKeys, ImportTrack, TrickleQueue};
 use crate::services::library::{HeartOwnership, OwnedCopy};
@@ -5686,7 +5687,10 @@ impl HeartAcquisitionCoordinator {
             return;
         };
         let track = ImportTrack {
-            key: ImportKeys::for_words(Some(&artist), Some(&title)),
+            key: format!(
+                "{HEART_KEY_PREFIX}{}",
+                ImportKeys::for_words(Some(&artist), Some(&title))
+            ),
             title,
             artist,
             album: routing.album,

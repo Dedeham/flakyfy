@@ -399,6 +399,7 @@ EnvironmentFile=-/etc/flakyfy/flakyfy.env
 Restart=always
 RestartSec=5
 RestartPreventExitStatus=78
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target

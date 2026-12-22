@@ -115,3 +115,88 @@ async fn a_corrupt_song_hearts_file_starts_empty() {
     assert!(lidarr.track_calls.lock().is_empty());
     assert!(saved(&path).is_empty());
 }
+
+#[tokio::test]
+async fn a_saved_song_heart_holds_its_favorite_again_after_a_restart_for_a_member() {
+    use flakyfy_core::common::Clock;
+    use flakyfy_core::family::abilities::Preset;
+    use flakyfy_core::settings::FamilySettings;
+
+    use crate::services::family::family_store::{FamilyStore, Member, SharedLibraries};
+    use crate::services::family::{FamilyVault, MemberCredentials};
+
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("song-hearts.json");
+    let store = AlbumHeartStore::new(Some(path.clone()));
+    // brandon is a member, alice is not, and carol's star was Flakyfy's own Add.
+    for (who, song, star) in [
+        ("brandon", "song-1", true),
+        ("alice", "song-2", true),
+        ("carol", "song-3", false),
+    ] {
+        let mut heart = AlbumHeart::new(who, "soulseek", song);
+        heart.item_id = format!("ext-soulseek-{song}");
+        heart.star = star;
+        store.add(heart);
+    }
+    let settings = Arc::new(SettingsStore::for_tests(AppSettings {
+        subsonic: SubsonicSettings {
+            download_source: DownloadSource::Lidarr,
+            star_downloads_for_requester: true,
+            ..Default::default()
+        },
+        family: FamilySettings {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    let family = Arc::new(FamilyStore::in_memory());
+    let vault = Arc::new(FamilyVault::in_memory());
+    for name in ["brandon", "carol"] {
+        family.upsert_member(Member {
+            username: name.to_string(),
+            display_name: String::new(),
+            preset: Preset::Listener,
+            edits: Default::default(),
+            navidrome_user_id: format!("u-{name}"),
+            navidrome_password: vault.seal("hidden").expect("sealed"),
+            personal_library_id: None,
+            shared_libraries: SharedLibraries::All,
+            account_password: String::new(),
+            created: Utc::now(),
+            suspended: false,
+            ntfy_topic: String::new(),
+        });
+    }
+    let tracker = Arc::new(AcquisitionTracker::new(None, Clock::system()));
+    let stars = StarOnArrival::new(tracker.clone(), None, settings.clone(), Clock::system());
+    stars.use_member_credentials(Arc::new(MemberCredentials::new(family, vault, settings.clone())));
+    let coordinator = HeartAcquisitionCoordinator::new(
+        settings,
+        Arc::new(TrackAcquisitionQueue::new()),
+        Arc::new(FakeDownloads::default()),
+        Arc::new(FakeLidarr::default().tracks(|_, _, _| Ok(true))),
+        HeartCoordinatorExtras {
+            tracker: Some(tracker),
+            stars: Some(stars.clone()),
+            ..Default::default()
+        },
+    );
+    coordinator.use_song_hearts(Arc::new(AlbumHeartStore::new(Some(path))));
+
+    // Read before any await, so no chain has run and ended a hold yet.
+    coordinator.start_song_hearts(StartPhase::Owners);
+
+    assert!(stars.names_song("soulseek", "song-1", "brandon"));
+    assert_eq!(stars.waiting_songs("brandon")[0].song_id, "ext-soulseek-song-1");
+    assert!(
+        !stars.names_song("soulseek", "song-2", "alice"),
+        "no sign-in is kept for a non-member"
+    );
+    assert!(
+        !stars.names_song("soulseek", "song-3", "carol"),
+        "an Add is not a favorite"
+    );
+    assert_eq!(stars.held(), 1);
+}

@@ -44,6 +44,12 @@ impl HeartAcquisitionCoordinator {
             let mut heart = AlbumHeart::new(who, provider, external_id);
             heart.item_id = item_id.to_string();
             heart.catalog = self.catalog_of(external_id);
+            // Whether the star waits to be a favorite (not Flakyfy's own Add), so a restart holds it again.
+            heart.star = self
+                .extras
+                .stars
+                .as_ref()
+                .is_some_and(|stars| stars.names_song(provider, external_id, who));
             Some(store.add(heart))
         });
         self.queue_heart_saved(provider, external_id, Some(who), target, run, saved);
@@ -108,6 +114,12 @@ impl HeartAcquisitionCoordinator {
             heart.user, heart.album_id
         );
         let routing = self.catalog_of(&heart.album_id);
+        // The favorite's hold lived in memory; held before the queue, as a star holds it.
+        if heart.star
+            && let Some(stars) = self.extras.stars.as_ref()
+        {
+            stars.hold_again(&heart.provider, &heart.album_id, &heart.item_id, &heart.user);
+        }
         if let Some(tracker) = self.tracker() {
             tracker.begin(
                 &heart.provider,

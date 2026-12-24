@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use flakyfy_core::common::skipped_takes;
+use flakyfy_core::common::{SongIdentity, skipped_takes};
 use flakyfy_core::last_fm::last_fm_radio_placement::{self, Spacing};
 use flakyfy_core::last_fm::last_fm_radio_recommendation_service::{
     IgnoreCaseKeys, Randomizer, default_randomizer,
@@ -31,7 +31,7 @@ use crate::services::sonic::SonicStore;
 pub const PICK_HEADROOM: f64 = 1.5;
 
 /// The songs a radio holds already and its seed, so none plays twice: neither the same song nor
-/// another copy of it, by artist and title ([`seed_normalizer::track_key`]).
+/// another copy of it, by artist and title ([`SongIdentity::recording_key`]).
 struct Played {
     ids: HashSet<String>,
     keys: HashSet<String>,
@@ -62,7 +62,7 @@ impl Played {
     }
 
     fn key(artist: &str, title: &str) -> Option<String> {
-        (!title.trim().is_empty()).then(|| seed_normalizer::track_key(artist, title))
+        (!title.trim().is_empty()).then(|| SongIdentity::recording_key(artist, title))
     }
 }
 

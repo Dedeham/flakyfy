@@ -500,3 +500,14 @@ fn a_job_and_a_file_written_before_origins_read_as_imports() {
     // An import's job writes no Origin, so the file stays as it was.
     assert!(!flakyfy_core::json::to_string(&job).contains("Origin"));
 }
+
+#[test]
+fn a_song_queued_on_its_own_and_then_imported_is_the_persons_and_stays_queued() {
+    let queue = TrickleQueue::default();
+    queue.add_from("alice", &[song("t1"), song("t2")], Some("taste:pop"));
+    // Already queued, so nothing new is queued, but t1 is now Alice's own import.
+    assert_eq!(queue.add("alice", &[song("t1")]), 0);
+    assert_eq!(queue.get("alice", "t1").expect("t1").origin, None);
+    assert_eq!(queue.cancel_origin("alice", "taste:pop"), 1);
+    assert!(queue.get("alice", "t1").is_some() && queue.get("alice", "t2").is_none());
+}

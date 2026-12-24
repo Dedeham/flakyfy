@@ -180,8 +180,8 @@ impl TrickleQueue {
     ) -> i32 {
         let now = self.now();
         let mut state = self.state.lock();
-        let added = add_locked(&mut state, now, owner, tracks, origin, usize::MAX);
-        if added > 0 {
+        let (added, claimed) = add_locked(&mut state, now, owner, tracks, origin, usize::MAX);
+        if added > 0 || claimed {
             self.write(&state);
         }
         added as i32
@@ -211,7 +211,7 @@ impl TrickleQueue {
         if room == 0 {
             return 0;
         }
-        let added = add_locked(&mut state, now, owner, &tracks, Some(origin), room);
+        let (added, _) = add_locked(&mut state, now, owner, &tracks, Some(origin), room);
         if added > 0 {
             state.auto_weeks.insert(
                 who,
@@ -638,7 +638,8 @@ impl TrickleQueue {
 }
 
 // Called with the lock held. Queues at most `limit` of the songs not already queued, running,
-// fetched or skipped, a song not found two weeks ago or more again, and answers how many.
+// fetched or skipped, a song not found two weeks ago or more again, and answers how many, and
+// whether an import (`origin` none) made a song already queued on its own the person's own.
 fn add_locked<'a>(
     state: &mut State,
     now: DateTime<Utc>,
@@ -646,8 +647,9 @@ fn add_locked<'a>(
     tracks: impl IntoIterator<Item = &'a ImportTrack>,
     origin: Option<&str>,
     limit: usize,
-) -> usize {
+) -> (usize, bool) {
     let mut added = 0;
+    let mut claimed = false;
     let mut seen: Vec<&str> = Vec::new();
     for track in tracks {
         if added >= limit {
@@ -661,6 +663,13 @@ fn add_locked<'a>(
             continue;
         }
         let key = key_of(owner, &track.key);
+        // Imported by hand, a song queued on its own is the person's: no origin takes it back.
+        if origin.is_none()
+            && let Some(existing) = state.jobs.get_mut(&key)
+            && existing.origin.take().is_some()
+        {
+            claimed = true;
+        }
         if let Some(existing) = state.jobs.get(&key) {
             let stale = existing.state == import_track_states::NOT_FOUND
                 && now - existing.updated_utc >= RETRY_NOT_FOUND_AFTER;
@@ -687,7 +696,7 @@ fn add_locked<'a>(
         );
         added += 1;
     }
-    added
+    (added, claimed)
 }
 
 // Called with the lock held. Fetched songs go after a week; the list itself says they are there.

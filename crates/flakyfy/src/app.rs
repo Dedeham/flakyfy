@@ -642,6 +642,9 @@ pub struct AppInner {
     pub family_pool: Arc<FamilyPoolStore>,
     /// `listening/`: each person's completed plays, for their Listening page.
     pub listening: Arc<crate::services::listening::ListeningLog>,
+    /// `taste-listeners.json`: each person's genre list choices from the dashboard, and what the
+    /// last taste refresh found.
+    pub taste_listeners: Arc<crate::services::library::TasteListenerStore>,
     /// `crash-reports/`: what the apps upload when they crash, grouped by signature.
     pub crash_reports: Arc<crate::services::crash_reports::store::CrashStore>,
     /// The server's own panics: the slot table and the group each location belongs to.
@@ -2026,6 +2029,7 @@ struct Stores {
     family_playlists: Arc<FamilyPlaylistStore>,
     family_pool: Arc<FamilyPoolStore>,
     listening: Arc<crate::services::listening::ListeningLog>,
+    taste_listeners: Arc<crate::services::library::TasteListenerStore>,
 }
 
 impl Stores {
@@ -2211,6 +2215,9 @@ impl Stores {
                 config_dir.join("listening"),
                 settings.clone(),
             )),
+            taste_listeners: Arc::new(crate::services::library::TasteListenerStore::new(Some(
+                config_dir.join("taste-listeners.json"),
+            ))),
         }
     }
 
@@ -4829,6 +4836,7 @@ impl AppState {
             ))),
             family_pool: stores.family_pool,
             listening: stores.listening,
+            taste_listeners: stores.taste_listeners,
             navidrome_admin: family_navidrome.0,
             library_index: family_navidrome.1,
             library_scope: family_navidrome.2,
@@ -5419,6 +5427,7 @@ impl AppState {
             ))),
             family_pool: stores.family_pool,
             listening: stores.listening,
+            taste_listeners: stores.taste_listeners,
             navidrome_admin: family_navidrome.0,
             library_index: family_navidrome.1,
             library_scope: family_navidrome.2,

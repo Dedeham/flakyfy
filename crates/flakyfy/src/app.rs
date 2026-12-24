@@ -3120,7 +3120,6 @@ impl Radio {
             settings.clone(),
             stores.external_id_registry.clone(),
         ));
-        // Needs `music_graph_store` from the Open Music Graph port (upstream 4c2f30b5).
         let library_radio = Arc::new(LibraryRadio::new(music_graph_store.clone(), settings.clone()));
         library_radio.use_plays(state.clone());
         let refresh_queue = Arc::new(LastFmRadioRefreshQueue::new());

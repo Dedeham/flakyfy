@@ -489,13 +489,8 @@ impl DiscoverWeekly {
         // A clean-only account gets no explicit song, so none is fetched for it either.
         let filter = kid_filter::explicit_filter_for(&settings, self.family.as_deref(), Some(user));
         // The unmarked-is-explicit rule is the kid filter's: for a kid profile only.
-        let kid = settings.family.enabled
-            && self
-                .family
-                .as_deref()
-                .and_then(|family| family.member(user))
-                .is_some_and(|member| member.abilities().clean_only);
-        let unrated_is_explicit = kid && settings.family.kid_unrated_is_explicit;
+        let unrated_is_explicit =
+            kid_filter::unrated_is_explicit_for(&settings, self.family.as_deref(), Some(user));
         found.retain(|song| explicit_allowed(song.track.explicit_content, filter, unrated_is_explicit));
         let mut known = known_keys(library);
         if let Some(radio_state) = &self.radio_state {

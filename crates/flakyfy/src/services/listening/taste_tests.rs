@@ -289,3 +289,16 @@ fn hours_a_week_average_over_the_window() {
     assert!((hours_per_week(&plays, now(), 14) - 5.0).abs() < 1e-9);
     assert_eq!(hours_per_week(&[], now(), WINDOW_DAYS), 0.0);
 }
+
+#[test]
+fn a_key_in_any_spelling_names_one_bucket() {
+    let key_of = |raw: &str| parse_key(raw).map(|bucket| bucket.key);
+    assert_eq!(key_of(" Hip Hop@DACH ").as_deref(), Some("taste:hip-hop@dach"));
+    // Every genre taste makes reads back, Dance too, whose name no tag pattern holds.
+    assert_eq!(key_of("taste:dance@us").as_deref(), Some("taste:dance@us"));
+    assert_eq!(key_of("r&b@gb").as_deref(), Some("taste:r&b@gb"));
+    assert_eq!(key_of("schlager@dach").as_deref(), Some("taste:schlager"));
+    for bad in ["", "taste:", "pop@fr", "<b>", "pop@"] {
+        assert_eq!(key_of(bad), None, "{bad}");
+    }
+}

@@ -1216,7 +1216,11 @@ impl GeneratedPlaylistService {
         }
 
         let blocked: Vec<String> = mine.blocked.iter().filter_map(|key| bucket_key(key)).collect();
-        let mut chosen: Vec<Bucket> = mine.pinned.iter().filter_map(|key| pinned_bucket(key)).collect();
+        let mut chosen: Vec<Bucket> = mine
+            .pinned
+            .iter()
+            .filter_map(|key| taste::parse_key(key))
+            .collect();
         let pinned = chosen.len();
         for bucket in detected {
             match chosen.iter_mut().find(|pin| pin.key == bucket.key) {
@@ -2928,46 +2932,16 @@ fn taste_period(now: DateTime<Utc>, days: i32) -> (i64, DateTime<Utc>, DateTime<
     (period, start, start + TimeDelta::hours(i64::from(hours)))
 }
 
-/// A region by the word a bucket key writes it with.
-fn region_from(word: &str) -> Option<Region> {
-    [Region::Dach, Region::Us, Region::Gb]
-        .into_iter()
-        .find(|region| region.key() == word)
-}
-
 /// A stored taste list's bucket, as far as naming it needs.
 fn bucket_of(key: &str, mix: &TasteMix) -> Bucket {
     Bucket {
         key: key.to_string(),
         genre: mix.genre.clone(),
-        region: region_from(&mix.region),
+        region: Region::from_key(&mix.region),
         share: 0.0,
         plays: 0,
         artists: 0,
     }
-}
-
-/// The bucket an admin pinned, by its key; None for a genre the taste lists do not know.
-fn pinned_bucket(key: &str) -> Option<Bucket> {
-    let key = bucket_key(key)?;
-    let rest = key.strip_prefix(TASTE_PREFIX).unwrap_or_default();
-    let (genre, region) = match rest.split_once('@') {
-        Some((genre, region)) => (genre, Some(region_from(region)?)),
-        None => (rest, None),
-    };
-    let genre = taste::genre_of(genre)?;
-    let key = match region {
-        Some(region) => format!("{TASTE_PREFIX}{}@{}", genre.to_lowercase(), region.key()),
-        None => format!("{TASTE_PREFIX}{}", genre.to_lowercase()),
-    };
-    Some(Bucket {
-        key,
-        genre: genre.to_string(),
-        region,
-        share: 0.0,
-        plays: 0,
-        artists: 0,
-    })
 }
 
 /// Apple's genre chart for a bucket's genre, and the country it is read for (None: the

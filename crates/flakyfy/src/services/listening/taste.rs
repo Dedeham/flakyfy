@@ -81,6 +81,13 @@ impl Region {
             Region::Gb => "gb",
         }
     }
+
+    /// The region a bucket key writes as `word`.
+    pub fn from_key(word: &str) -> Option<Region> {
+        [Region::Dach, Region::Us, Region::Gb]
+            .into_iter()
+            .find(|region| region.key() == word)
+    }
 }
 
 /// One genre in one region the listener plays enough of to get a list.
@@ -119,6 +126,40 @@ pub fn genre_of(tag: &str) -> Option<&'static str> {
         .iter()
         .find(|(pattern, _)| key.contains(pattern.as_str()))
         .map(|(_, genre)| genre.as_str())
+}
+
+/// A bucket's key: "taste:hip-hop@dach", or "taste:pop" without a region.
+pub fn key(genre: &str, region: Option<Region>) -> String {
+    match region {
+        Some(region) => format!("taste:{}@{}", genre.to_lowercase(), region.key()),
+        None => format!("taste:{}", genre.to_lowercase()),
+    }
+}
+
+/// The bucket a key names, in any spelling ("taste:hip-hop@dach", " Hip Hop@DACH ", "rock"),
+/// with its key in the one spelling [`key`] writes; None for a genre or region taste does not
+/// know. A genre that is one list wherever its artists are from loses its region.
+pub fn parse_key(raw: &str) -> Option<Bucket> {
+    let raw = raw.trim().to_lowercase();
+    let rest = raw.strip_prefix("taste:").unwrap_or(raw.as_str());
+    let (genre, region) = match rest.split_once('@') {
+        Some((genre, region)) => (genre.trim(), Some(Region::from_key(region.trim())?)),
+        None => (rest.trim(), None),
+    };
+    let genre = TABLE
+        .iter()
+        .map(|(_, genre)| genre.as_str())
+        .find(|known| known.eq_ignore_ascii_case(genre))
+        .or_else(|| genre_of(genre))?;
+    let region = region.filter(|_| !REGIONLESS.contains(&genre));
+    Some(Bucket {
+        key: key(genre, region),
+        genre: genre.to_string(),
+        region,
+        share: 0.0,
+        plays: 0,
+        artists: 0,
+    })
 }
 
 /// The region of a country code; without one, a tag that says German ("Deutschrap", "german
@@ -223,10 +264,7 @@ pub fn taste_of(
     let remove = f64::from(settings.effective_taste_remove_share());
     let min_artists = settings.effective_taste_min_artists() as usize;
     let bucket = |genre: &str, region: Option<Region>, tally: &Tally| -> Option<Bucket> {
-        let key = match region {
-            Some(region) => format!("taste:{}@{}", genre.to_lowercase(), region.key()),
-            None => format!("taste:{}", genre.to_lowercase()),
-        };
+        let key = key(genre, region);
         let share = tally.weight / total * 100.0;
         let bar = if previous.iter().any(|shown| shown.eq_ignore_ascii_case(&key)) {
             remove

@@ -3,6 +3,7 @@
 //! (`radio-outcomes.json`). The records and the blend are `flakyfy_core::radio`.
 
 pub mod last_fm_radio_source;
+pub mod library_radio;
 pub mod listen_brainz_radio_source;
 pub mod radio_outcome_store;
 pub mod radio_source;
@@ -12,6 +13,7 @@ pub mod sounds_alike_radio_source;
 pub mod you_tube_music_radio_source;
 
 pub use last_fm_radio_source::LastFmRadioSource;
+pub use library_radio::LibraryRadio;
 pub use listen_brainz_radio_source::ListenBrainzRadioSource;
 pub use radio_outcome_store::{OutcomeCounts, OutcomeState, ProviderOutcome, RadioOutcomeStore};
 pub use radio_source::IRadioSource;

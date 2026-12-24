@@ -551,6 +551,19 @@ fn a_line_torn_by_a_crash_is_left_out() {
 }
 
 #[test]
+fn a_line_torn_inside_a_character_does_not_hide_the_other_plays() {
+    let f = Fixture::new();
+    f.log.record("winters", play("a", start(), 100));
+    f.log.flush();
+    let file = f.path.join("winters.jsonl");
+    let mut bytes = std::fs::read(&file).unwrap();
+    // A write cut short by a full disk, inside the two bytes of a German umlaut.
+    bytes.extend_from_slice(b"{\"title\":\"Mo\xC3");
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(f.reopened().plays_of("winters").len(), 1);
+}
+
+#[test]
 fn any_name_is_a_safe_file_name() {
     for key in ["winters", "a.b", ".hidden", "../up", "名前", "x y/z"] {
         let stem = file_stem(key);

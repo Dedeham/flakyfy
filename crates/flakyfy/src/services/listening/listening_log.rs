@@ -1184,7 +1184,8 @@ fn meta_json(meta: &Meta) -> Option<String> {
 /// of its song that it came during; and whether the file had heart lines to fold. A line torn
 /// by a crash mid-append is left out.
 fn read_log(path: &Path) -> (Vec<Play>, bool) {
-    let Ok(Some(text)) = state_file::read_text(path) else {
+    // Lossy: a line torn mid-character (a full disk, a crash) must not hide every play.
+    let Ok(text) = state_file::read_all_text(path) else {
         return (Vec::new(), false);
     };
     let mut rows: Vec<Play> = Vec::new();

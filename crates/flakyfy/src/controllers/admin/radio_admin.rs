@@ -83,7 +83,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let router = app((*state).clone());
+        let router = app(state.clone());
 
         let status_reply = get(&router, "/api/admin/music-graph/status").await;
         assert_eq!(status_reply.status, StatusCode::OK);
@@ -143,7 +143,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let router = app((*state).clone());
+        let router = app(state.clone());
 
         let status_reply = get(&router, "/api/admin/music-graph/status").await;
         assert_eq!(status_reply.status, StatusCode::OK);

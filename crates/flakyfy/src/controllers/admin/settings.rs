@@ -2022,7 +2022,7 @@ mod tests {
         settings.radio_sources.open_music_graph_quiet_start = 99;
         settings.radio_sources.open_music_graph_quiet_end = 24;
         let state = AppState::for_tests(settings);
-        let router = app((*state).clone());
+        let router = app(state.clone());
 
         let reply = get(&router, "/api/admin/settings").await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -2035,7 +2035,7 @@ mod tests {
         let mut invalid_sched = flakyfy_core::settings::AppSettings::default();
         invalid_sched.radio_sources.open_music_graph_schedule = "hourly".to_string();
         let state2 = AppState::for_tests(invalid_sched);
-        let reply2 = get(&app((*state2).clone()), "/api/admin/settings").await;
+        let reply2 = get(&app(state2.clone()), "/api/admin/settings").await;
         assert_eq!(reply2.json()["RadioSources"]["OpenMusicGraphSchedule"], "weekly");
 
         let bad_weight = admin_write(

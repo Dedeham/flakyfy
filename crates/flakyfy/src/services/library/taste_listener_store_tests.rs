@@ -130,6 +130,14 @@ fn no_row_follows_the_server_in_everything() {
     assert!(mine.may_download(Some(5.0)));
     assert!(!mine.may_download(Some(4.9)), "below TasteActiveHoursPerWeek");
     assert!(!mine.may_download(None), "hours not known");
+    let charts = EffectiveTaste {
+        source: TasteSource::ChartsOnly,
+        ..mine
+    };
+    assert!(
+        charts.may_download(Some(5.0)),
+        "a chart list fetches its missing songs"
+    );
 }
 
 #[test]

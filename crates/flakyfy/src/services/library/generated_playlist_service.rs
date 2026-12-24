@@ -1274,7 +1274,9 @@ impl GeneratedPlaylistService {
                     seed(username, &bucket.key, period),
                 ),
             };
-            if let Some(queue) = queue {
+            // ChartsOnly fetches its chart's missing songs only: Last.fm's tag songs would never be
+            // in its list.
+            if let Some(queue) = queue.filter(|_| !charts_only || !chart.is_empty()) {
                 let tracks = self
                     .taste_fetches(
                         username,

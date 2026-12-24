@@ -25,7 +25,8 @@ pub enum TasteSource {
     LibraryAndDownload,
     /// The library only; nothing is fetched.
     LibraryOnly,
-    /// The genre's charts only.
+    /// The genre's charts only; the chart songs not in the library are fetched as for
+    /// LibraryAndDownload.
     ChartsOnly,
 }
 

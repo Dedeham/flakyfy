@@ -1381,9 +1381,10 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     // Subsonic:DownloadOnPlay, Subsonic:YouTubeDownloadFormat beside Subsonic:DownloadSource, the
     // YouTube check's, LibraryActions:YoutubeCheckAutoReplace, and the replacing of unsure songs,
     // LibraryActions:YoutubeUnsureAutoReplace, then the taste lists' thirteen,
-    // GeneratedPlaylists:TasteMixes to :TasteCommentFormat, listed last,
+    // GeneratedPlaylists:TasteMixes to :TasteCommentFormat, then the Music Graph's six
+    // RadioSources keys, listed last,
     // then Metadata:LyricsBesideDownloads beside Metadata:FetchLyrics.
-    assert_eq!(rows.len(), 232);
+    assert_eq!(rows.len(), 238);
     assert!(!rows.iter().any(|r| {
         r["Key"]
             .as_str()
@@ -1436,6 +1437,20 @@ async fn config_sources_masks_secrets_and_shows_lists() {
         "LibraryAndDownload"
     );
     assert_eq!(row("GeneratedPlaylists:TasteNames")["IsSecret"], false);
+    for (offset, key) in [
+        "RadioSources:OpenMusicGraph",
+        "RadioSources:OpenMusicGraphWeight",
+        "RadioSources:OpenMusicGraphSchedule",
+        "RadioSources:OpenMusicGraphQuietStart",
+        "RadioSources:OpenMusicGraphQuietEnd",
+        "RadioSources:OpenMusicGraphUrl",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(rows[232 + offset]["Key"], key);
+        assert_eq!(row(key)["IsSecret"], false, "{key}");
+    }
     assert_eq!(row("Subsonic:CoverBadge")["IsSecret"], false);
     assert_eq!(row("Subsonic:DownloadAlbumOnSongStar")["IsSecret"], false);
     assert_eq!(
@@ -1506,7 +1521,7 @@ async fn last_fm_and_listen_brainz_reads_have_the_recorded_shapes() {
     let radio = get(&app, "/api/admin/lastfm/radio").await;
     assert_eq!(
         radio.text(),
-        r#"{"enabled":false,"hasApiKey":false,"keyUsable":false,"personalizedEnabled":false,"discoveryEnabled":false,"playlistsEnabled":false,"streamsEnabled":false,"streamBitrateKbps":192,"icyMetadataEnabled":true,"minimumPlays":10,"selectedUser":null,"users":[],"learning":null,"stations":[],"notes":{"tag":"Without a Last.fm key, a tag station plays the listener's own songs with that tag.","artistGenre":"Without a Last.fm key or a ListenBrainz token, genre stations don't appear and artist stations draw on YouTube Music only.","discovery":"Without a Last.fm key, Discovery Radio doesn't appear."}}"#
+        r#"{"enabled":false,"hasApiKey":false,"keyUsable":false,"personalizedEnabled":false,"discoveryEnabled":false,"playlistsEnabled":false,"streamsEnabled":false,"streamBitrateKbps":192,"icyMetadataEnabled":true,"minimumPlays":10,"selectedUser":null,"users":[],"learning":null,"stations":[],"notes":{"tag":"Without a Last.fm key, a tag station plays the listener's own songs with that tag.","artistGenre":"Without a Last.fm key or a ListenBrainz token, genre stations don't appear and artist stations draw on YouTube Music only.","discovery":"Without a Last.fm key, Discovery Radio doesn't appear.","artistMix":"Without a Last.fm key, an artist mix is that artist's songs only."}}"#
     );
     let radio = get(&app, "/api/admin/lastfm/radio?user=admin").await.json();
     assert_eq!(radio["selectedUser"], "admin");

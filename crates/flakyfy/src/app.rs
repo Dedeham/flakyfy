@@ -3236,7 +3236,9 @@ impl Radio {
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
             .with_discover(discover.clone())
-            .with_library_radio(library_radio.clone()),
+            .with_library_radio(library_radio.clone())
+            .with_listening(stores.listening.clone())
+            .with_recommendations(recommendations.clone()),
         );
         Radio {
             discover,
@@ -4400,6 +4402,11 @@ impl AppState {
         );
         charts.register_workers(&workers);
         catalog_stand_in.use_store_of(&settings, &charts.top_songs);
+        // The taste lists read the genre charts, and keep their outside songs playable as the
+        // chart lists do.
+        radio
+            .generated_playlists
+            .use_charts(charts.top_songs.clone(), (*charts.playlists).clone());
         let deezer_reach = Some(Arc::clone(&catalog_stand_in.reach));
         let apple_catalog = Some(Arc::clone(&catalog_stand_in.apple));
         let sync_catalog = Arc::new(SyncCatalogService::new(
@@ -4593,6 +4600,8 @@ impl AppState {
         imports.register_workers(&workers);
         // Discover Weekly picks are fetched through the import trickle, into the library.
         radio.discover.use_queue(imports.trickle.queue());
+        // Songs for the taste lists of active listeners too, each into the listener's own library.
+        radio.generated_playlists.use_taste_queue(imports.trickle.queue());
         imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
@@ -5087,6 +5096,9 @@ impl AppState {
         if let Some(wired) = &catalog_stand_in {
             wired.use_store_of(&settings, &charts.top_songs);
         }
+        radio
+            .generated_playlists
+            .use_charts(charts.top_songs.clone(), (*charts.playlists).clone());
         let sync_catalog = Arc::new(SyncCatalogService::new(
             navidrome.subsonic_proxy.clone(),
             metadata_service.clone(),

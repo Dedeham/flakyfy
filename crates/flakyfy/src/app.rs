@@ -3247,6 +3247,19 @@ impl Radio {
             .with_listening(stores.listening.clone())
             .with_recommendations(recommendations.clone()),
         );
+        // Each listener's taste choices from the dashboard: their taste lists, and whether they
+        // get Discover Weekly.
+        generated_playlists.use_taste_listeners(stores.taste_listeners.clone());
+        {
+            let (listeners, settings) = (stores.taste_listeners.clone(), settings.clone());
+            discover.use_discover_on(Arc::new(move |user: &str| {
+                crate::services::library::taste_listener_store::effective(
+                    listeners.get(user).as_ref(),
+                    &settings.current().generated_playlists,
+                )
+                .discover_weekly
+            }));
+        }
         Radio {
             discover,
             state,

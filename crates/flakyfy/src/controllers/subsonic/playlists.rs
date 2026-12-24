@@ -117,14 +117,9 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
     let stations = playlist_stations(&state, &username);
     queue_refresh_if_stale(&state, &username);
     let mix_settings = state.settings.current().generated_playlists.clone();
-    // The listener's own taste settings over the server's, for their taste lists' comments.
-    let row_settings = state.generated_playlists.taste_settings(&username).0;
-    // The mixes, and Made for you and the taste lists, which are on whatever the mixes switch says.
-    let generated = if mix_settings.enabled || mix_settings.any_for_you() || row_settings.taste_mixes {
-        state.generated_playlists.list(&username, &call.parameters).await
-    } else {
-        Vec::new()
-    };
+    // The mixes, Made for you and the taste lists, each switched on its own: the service
+    // answers none when none is on.
+    let generated = state.generated_playlists.list(&username, &call.parameters).await;
     let stations = without_taste_genres(stations, &generated);
     // The chart lists, on whether or not the mixes are: after the stations, before the mixes.
     let charts = state.chart_playlists.list(&username, &call.parameters).await;
@@ -185,7 +180,7 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
         rows.push(chart_row(&state, &username, list));
     }
     for mix in &generated {
-        rows.push(mix_row(&state, &username, mix, &row_settings));
+        rows.push(mix_row(&state, &username, mix, &mix_settings));
     }
     let listed: Vec<String> = rows
         .iter()
@@ -370,6 +365,7 @@ fn mix_row(
     let mut fields = state
         .subsonic_response_builder
         .generated_playlist_fields(mix, settings);
+    taste_comment(state, username, mix, &mut fields);
     let drawn = state.generated_playlists.drawn(username, mix).unwrap_or_default();
     let (count, seconds) = node_totals(state, &drawn);
     fields.insert("songCount".into(), count.into());
@@ -377,6 +373,19 @@ fn mix_row(
     kept_cover(&mut fields, mix, count);
     served_changed(state, username, &mut fields, &outside_ids(&drawn));
     fields
+}
+
+/// A taste list's comment as the dashboard set it for this listener, over the server's.
+fn taste_comment(
+    state: &AppState,
+    username: &str,
+    mix: &GeneratedPlaylist,
+    fields: &mut serde_json::Map<String, Value>,
+) {
+    if mix.key.starts_with(TASTE_PREFIX) {
+        let comment = state.generated_playlists.taste_comment(username, &mix.name);
+        fields.insert("comment".into(), comment.into());
+    }
 }
 
 /// A mix's cover id from the count of its kept rows, as the row and its getPlaylist both say it:
@@ -1263,8 +1272,9 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
         if let Some(marks) = state.generated_playlists.marks(&username, &call.parameters).await {
             state.generated_playlists.overlay(&username, &mut entries, &marks);
         }
-        let settings = state.generated_playlists.taste_settings(&username).0;
+        let settings = state.settings.current().generated_playlists.clone();
         let mut fields = builder.generated_playlist_fields(&mix, &settings);
+        taste_comment(state, &username, &mix, &mut fields);
         kept_cover(&mut fields, &mix, entries.len());
         served_changed(state, &username, &mut fields, &outside_ids(&entries));
         return builder

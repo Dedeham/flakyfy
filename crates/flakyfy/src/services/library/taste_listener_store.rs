@@ -185,30 +185,10 @@ pub fn effective(row: Option<&ListenerTaste>, settings: &GeneratedPlaylistSettin
     }
 }
 
-/// A bucket key as rows keep it: "taste:<genre>" or "taste:<genre>@<dach|us|gb>", lower case,
-/// trimmed. "hip-hop@dach" gains its "taste:". None for anything else.
+/// A bucket key as rows keep it: [`taste::parse_key`]'s one spelling. None for a genre or
+/// region the taste lists do not know.
 pub fn bucket_key(raw: &str) -> Option<String> {
-    let key = raw.trim().to_lowercase();
-    let key = if key.starts_with("taste:") {
-        key
-    } else {
-        format!("taste:{key}")
-    };
-    let rest = &key["taste:".len()..];
-    let (genre, region) = match rest.split_once('@') {
-        Some((genre, region)) => (genre.trim(), Some(region.trim())),
-        None => (rest.trim(), None),
-    };
-    let genre_ok = !genre.is_empty()
-        && genre.chars().count() <= 40
-        && genre
-            .chars()
-            .all(|c| c.is_alphanumeric() || " -&/+'.".contains(c));
-    let region_ok = region.is_none_or(|region| ["dach", "us", "gb"].contains(&region));
-    (genre_ok && region_ok).then(|| match region {
-        Some(region) => format!("taste:{genre}@{region}"),
-        None => format!("taste:{genre}"),
-    })
+    taste::parse_key(raw).map(|bucket| bucket.key)
 }
 
 /// The file's shape: the rows and the last revision handed out.

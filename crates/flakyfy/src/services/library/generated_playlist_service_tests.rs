@@ -2368,7 +2368,7 @@ async fn a_clean_only_listener_gets_nothing_explicit_fetched() {
         .map(|song| Node::parse(song).unwrap())
         .collect();
     let owned = library_keys(&library);
-    let bucket = pinned_bucket("hip-hop@dach").expect("a bucket");
+    let bucket = crate::services::listening::taste::parse_key("hip-hop@dach").expect("a bucket");
     let titles =
         |tracks: Vec<ImportTrack>| -> Vec<String> { tracks.into_iter().map(|track| track.title).collect() };
 

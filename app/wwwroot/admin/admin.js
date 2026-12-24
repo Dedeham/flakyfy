@@ -429,6 +429,7 @@ if (name === 'accuracy' && window.FlakyfyAccuracyPage) window.FlakyfyAccuracyPag
   if (name === 'lastfm' && typeof loadLastFmScrobbling === 'function') loadLastFmScrobbling();
   if (name === 'lastfm' && typeof loadLastFmAccount === 'function') loadLastFmAccount();
   if (name === 'mixes' && typeof loadRadioKeyState === 'function') loadRadioKeyState();
+  if (name === 'mixes' && typeof loadTastePeople === 'function') loadTastePeople();
   if (name === 'listenbrainz' && typeof loadListenBrainzListeners === 'function') loadListenBrainzListeners();
   if (name === 'checks' && typeof loadAcoustIdLink === 'function') loadAcoustIdLink();
   if (name === 'about' && typeof loadUpdate === 'function') loadUpdate();
@@ -16089,7 +16090,14 @@ async function loadFamily() {
             familyEl('span', { class: 'family-chip' }, familyRoles[m.role] || m.role),
             m.suspended ? familyEl('span', { class: 'family-chip warn' }, 'Paused') : null,
             m.joined ? null : familyEl('span', { class: 'family-chip warn' }, "Hasn't joined yet"))),
-        familyEl('span', { class: 'family-devices' }, `${m.devices} ${m.devices === 1 ? 'device' : 'devices'}`))))));
+        familyEl('span', { class: 'family-devices' }, `${m.devices} ${m.devices === 1 ? 'device' : 'devices'}`),
+        familyEl('button', {
+          type: 'button',
+          class: 'link-button',
+          'data-open-tab': 'mixes/taste-people',
+          'aria-label': `Edit genres of ${m.displayName || m.username}`,
+          onclick: () => { tastePeopleUser = m.username; },
+        }, 'Edit genres'))))));
   }
 
   // Section 3: the outside address, which invite links and device codes use away from home, and where the alerts are.
@@ -16109,8 +16117,239 @@ async function loadFamily() {
     sections.push(section('Away from home and alerts', familyEl('div', { class: 'set-card' }, ...away)));
   }
   box.replaceChildren(...sections);
+  const globals = document.getElementById('family-globals');
+  if (globals) globals.hidden = !data.enabled;
 }
 // ── end Family
+
+// ── Taste people
+// Each person's genre lists on the Mixes page, from /api/admin/taste/listeners: the genres the last
+// refresh found they play, and the dashboard's own choices for them, where an empty choice follows
+// the settings above it. The Save button sends them with the row's revision; a row changed
+// elsewhere is refused (409) and the latest is shown. Words from the server go on the page as text.
+let tastePeople = null;
+let tastePeopleUser = null;
+const TASTE_SOURCES = {
+  LibraryAndDownload: 'The library, and songs fetched for the list',
+  LibraryOnly: 'The library only',
+  ChartsOnly: "The genre's charts only",
+};
+const TASTE_ROLES = { Owner: 'Owner', CoAdmin: 'Co-admin', Member: 'Member', Listener: 'Listener', Kid: 'Kid', Unmanaged: 'Not in the family' };
+
+async function loadTastePeople() {
+  const card = document.getElementById('taste-people');
+  if (!card) return;
+  let r;
+  try {
+    r = await api('/api/admin/taste/listeners', { cache: 'no-store' });
+  } catch {
+    card.hidden = true;
+    return;
+  }
+  // Someone who may not see everyone's listening sees no one's genres.
+  if (!r.ok) {
+    card.hidden = true;
+    return;
+  }
+  tastePeople = await r.json();
+  card.hidden = false;
+  renderTastePeople();
+}
+
+// A genre as the server keeps it: "taste:hip-hop@dach".
+function tasteKey(raw) {
+  const key = String(raw ?? '').trim().toLowerCase();
+  if (!key) return '';
+  return key.startsWith('taste:') ? key : `taste:${key}`;
+}
+
+// A select whose empty choice follows the server.
+function tasteSelect(id, label, follow, options, chosen) {
+  const wanted = chosen === null || chosen === undefined ? '' : String(chosen);
+  return familyEl('select', { class: 'set-input', id, 'aria-label': label },
+    familyEl('option', { value: '', selected: wanted === '' }, `Follow the server (${follow})`),
+    ...options.map(([value, text]) => familyEl('option', { value, selected: wanted === value }, text)));
+}
+
+function tasteRow(id, title, desc, control) {
+  return familyEl('div', { class: 'set-row' },
+    familyEl('label', { class: 'set-info', for: id },
+      familyEl('span', { class: 'set-info-t' }, title),
+      desc ? familyEl('span', { class: 'set-info-d' }, desc) : null),
+    control);
+}
+
+// One genre: what was found, Always or Never, and the person's own name for its list.
+function tasteGenreRow(key, found, state, name) {
+  const plain = key.replace(/^taste:/, '');
+  const label = found?.name || plain;
+  return familyEl('div', { class: 'set-row', 'data-taste-key': key },
+    familyEl('div', { class: 'set-info' },
+      familyEl('span', { class: 'set-info-t' }, label),
+      familyEl('span', { class: 'set-info-d' }, found
+        ? `${plain}: ${Math.round(found.share)} % of their listening, ${found.plays} plays`
+        : `${plain}: not in their listening now`)),
+    familyEl('select', { class: 'set-input', 'aria-label': `${label}: list` },
+      familyEl('option', { value: '', selected: state === '' }, 'By taste'),
+      familyEl('option', { value: 'pin', selected: state === 'pin' }, 'Always'),
+      familyEl('option', { value: 'block', selected: state === 'block' }, 'Never')),
+    familyEl('input', { class: 'set-input', type: 'text', maxlength: 80, value: name || '', placeholder: label, 'aria-label': `${label}: list name` }));
+}
+
+function renderTastePeople() {
+  const body = document.getElementById('taste-people-body');
+  if (!body) return;
+  const people = tastePeople?.people || [];
+  if (!people.length) {
+    body.replaceChildren(familyEl('div', { class: 'set-row' },
+      familyEl('div', { class: 'set-info-d' }, 'People show up here once someone has played something.')));
+    return;
+  }
+  const asked = String(tastePeopleUser ?? '').toLowerCase();
+  tastePeopleUser = (people.find(p => p.user.toLowerCase() === asked) || people[0]).user;
+  const mine = people.find(p => p.user === tastePeopleUser);
+  const server = tastePeople.server || {};
+  const own = mine.choices || {};
+  const onOff = [['true', 'On'], ['false', 'Off']];
+  const number = (id, value, [min, max], follow) =>
+    familyEl('input', { class: 'set-input', id, type: 'number', min, max, value: value ?? '', placeholder: String(follow) });
+  const limits = tastePeople.limits || {};
+
+  const person = familyEl('select', { class: 'set-input', id: 'taste-person', onchange: event => {
+    tastePeopleUser = event.currentTarget.value;
+    renderTastePeople();
+  } }, ...people.map(p => familyEl('option', { value: p.user, selected: p.user === tastePeopleUser },
+    `${p.user} (${TASTE_ROLES[p.role] || p.role})`)));
+  const hours = typeof mine.hoursPerWeek === 'number' ? ` About ${mine.hoursPerWeek.toFixed(1)} hours a week.` : '';
+  const found = mine.profileReady
+    ? `Enough plays for genre lists.${hours}`
+    : `Not enough plays yet for genre lists, so the genre mixes stand in.${hours}`;
+
+  const keys = [];
+  const add = key => { if (key && !keys.includes(key)) keys.push(key); };
+  (mine.detected || []).forEach(d => add(d.key));
+  (own.pinned || []).forEach(add);
+  (own.blocked || []).forEach(add);
+  Object.keys(own.names || {}).forEach(add);
+  const genres = familyEl('div', { id: 'taste-genres' }, ...keys.map(key => tasteGenreRow(key,
+    (mine.detected || []).find(d => d.key === key),
+    (own.pinned || []).includes(key) ? 'pin' : (own.blocked || []).includes(key) ? 'block' : '',
+    own.names?.[key])));
+  const typed = familyEl('input', { class: 'set-input', id: 'taste-add', type: 'text', maxlength: 60, placeholder: 'hip-hop@dach' });
+  const addGenre = familyEl('button', { type: 'button', class: 'btn btn-ghost', onclick: () => {
+    const key = tasteKey(typed.value);
+    if (!key || genres.querySelector(`[data-taste-key="${CSS.escape(key)}"]`)) return;
+    genres.append(tasteGenreRow(key, null, 'pin', ''));
+    typed.value = '';
+  } }, 'Add genre');
+
+  body.replaceChildren(
+    tasteRow('taste-person', 'Person', found, person),
+    tasteRow('taste-p-on', 'Genre lists', null,
+      tasteSelect('taste-p-on', 'Genre lists', server.tasteMixes ? 'On' : 'Off', onOff, own.tasteMixes)),
+    tasteRow('taste-p-dw', 'Discover Weekly', 'Once they have played enough.',
+      tasteSelect('taste-p-dw', 'Discover Weekly', 'On', onOff, own.discoverWeekly)),
+    tasteRow('taste-p-auto', 'Fetch songs for their lists', null,
+      tasteSelect('taste-p-auto', 'Fetch songs for their lists', `while they listen ${server.activeHoursPerWeek ?? 5} hours a week or more`,
+        [['true', 'Always'], ['false', 'Never']], own.autoDownloads)),
+    tasteRow('taste-p-source', 'Songs come from', null,
+      tasteSelect('taste-p-source', 'Songs come from', TASTE_SOURCES[server.source] || server.source,
+        Object.entries(TASTE_SOURCES), own.source)),
+    tasteRow('taste-p-count', 'Lists', null, number('taste-p-count', own.count, limits.count || [1, 10], server.count)),
+    tasteRow('taste-p-size', 'Songs per list', null, number('taste-p-size', own.size, limits.size || [10, 200], server.size)),
+    tasteRow('taste-p-days', 'Draw again every (days)', null,
+      number('taste-p-days', own.refreshDays, limits.refreshDays || [1, 90], server.refreshDays)),
+    tasteRow('taste-p-dl', 'Songs fetched a week', null,
+      number('taste-p-dl', own.downloadsPerWeek, limits.downloadsPerWeek || [0, 500], server.downloadsPerWeek)),
+    familyEl('div', { class: 'set-row stack' },
+      familyEl('div', { class: 'set-info' },
+        familyEl('span', { class: 'set-info-t' }, 'Genres'),
+        familyEl('span', { class: 'set-info-d' }, 'By taste gives a list while they play enough of it. A name here replaces the list name for them alone.')),
+      genres,
+      familyEl('div', { class: 'set-row' }, typed, addGenre)),
+    familyEl('div', { class: 'set-row stack' },
+      familyEl('label', { class: 'set-info', for: 'taste-p-comment' },
+        familyEl('span', { class: 'set-info-t' }, 'List comment'),
+        familyEl('span', { class: 'set-info-d' }, "{0} becomes the list's name. Empty follows the server.")),
+      familyEl('input', { class: 'set-input', id: 'taste-p-comment', type: 'text', maxlength: 200, value: own.comment || '',
+        placeholder: currentSettings?.GeneratedPlaylists?.TasteCommentFormat || 'Weil du viel {0} hörst' })),
+    familyEl('div', { class: 'set-row' },
+      familyEl('div', { class: 'inline-note', id: 'taste-people-note', role: 'status', 'aria-live': 'polite' }),
+      familyEl('button', { type: 'button', class: 'btn btn-primary', onclick: saveTastePerson }, 'Save')));
+}
+
+// What the page holds for the person on screen, as the PUT takes it. Empty follows the server.
+function tasteChoicesOnPage() {
+  const value = id => document.getElementById(id)?.value ?? '';
+  const flag = id => ({ true: true, false: false })[value(id)] ?? null;
+  const number = id => (value(id).trim() === '' ? null : Number(value(id)));
+  const pinned = [];
+  const blocked = [];
+  const names = {};
+  document.querySelectorAll('#taste-genres [data-taste-key]').forEach(row => {
+    const key = row.getAttribute('data-taste-key');
+    const state = row.querySelector('select')?.value;
+    if (state === 'pin') pinned.push(key);
+    if (state === 'block') blocked.push(key);
+    const name = (row.querySelector('input')?.value || '').trim();
+    if (name) names[key] = name;
+  });
+  return {
+    tasteMixes: flag('taste-p-on'),
+    discoverWeekly: flag('taste-p-dw'),
+    autoDownloads: flag('taste-p-auto'),
+    source: value('taste-p-source') || null,
+    count: number('taste-p-count'),
+    size: number('taste-p-size'),
+    refreshDays: number('taste-p-days'),
+    downloadsPerWeek: number('taste-p-dl'),
+    pinned,
+    blocked,
+    names,
+    comment: value('taste-p-comment').trim() || null,
+  };
+}
+
+function tastePeopleNote(message, kind = 'ok') {
+  const holder = document.getElementById('taste-people-note');
+  if (!holder) return;
+  holder.className = `inline-note ${kind}`;
+  holder.textContent = message;
+}
+
+async function saveTastePerson() {
+  const user = tastePeopleUser;
+  const mine = (tastePeople?.people || []).find(p => p.user === user);
+  if (!mine) return;
+  const body = { revision: mine.revision || 0, ...tasteChoicesOnPage() };
+  let r;
+  try {
+    r = await api(`/api/admin/taste/listeners/${encodeURIComponent(user)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    tastePeopleNote(failureWords(error, 'Not saved. Try again in a moment.'), 'error');
+    return;
+  }
+  if (r.status === 409) {
+    // The refusal carries the latest rows: show them, and say so.
+    const latest = await r.clone().json().catch(() => null);
+    if (latest?.people) tastePeople = latest;
+    renderTastePeople();
+    tastePeopleNote('Changed elsewhere just now. The latest is shown; make your change again.', 'error');
+    return;
+  }
+  if (!r.ok) {
+    tastePeopleNote((await failure(r, 'Not saved. Try again in a moment.')).message, 'error');
+    return;
+  }
+  tastePeople = await r.json();
+  renderTastePeople();
+  tastePeopleNote(`Saved. ${user}'s lists are drawn again soon.`);
+}
+// ── end Taste people
 
 // ────────────────────────────────────────────────────────────────
 // Boot

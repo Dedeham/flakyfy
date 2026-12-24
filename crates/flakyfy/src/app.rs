@@ -3184,7 +3184,8 @@ impl Radio {
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
-            .with_discover(discover.clone()),
+            .with_discover(discover.clone())
+            .with_library_radio(library_radio.clone()),
         );
         Radio {
             discover,

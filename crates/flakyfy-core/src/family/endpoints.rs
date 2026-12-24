@@ -195,7 +195,14 @@ pub fn rest_endpoint_name(path: &str) -> Option<&str> {
         return None;
     }
     Some(match rest.len().checked_sub(5) {
-        Some(at) if rest[at..].eq_ignore_ascii_case(".view") => &rest[..at],
+        // `get`: a name like `é1234` puts `at` inside a character, which slicing panics on.
+        Some(at)
+            if rest
+                .get(at..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(".view")) =>
+        {
+            &rest[..at]
+        }
         _ => rest,
     })
 }
@@ -369,6 +376,14 @@ mod tests {
         assert_eq!(rest_endpoint_name("/rest/"), None);
         assert_eq!(rest_endpoint_name("/api/song"), None);
         assert_eq!(classify("/REST/Stream.VIEW", &Method::POST), Audio);
+    }
+
+    #[test]
+    fn a_name_with_a_wide_character_near_its_end_never_panics() {
+        // `/rest/%C3%A91234` decoded by the gate: byte 1 of `é1234` is inside the `é`.
+        assert_eq!(rest_endpoint_name("/rest/é1234"), Some("é1234"));
+        assert_eq!(rest_endpoint_name("/rest/aé.view"), Some("aé"));
+        assert_eq!(classify("/rest/é1234", &Method::GET), Refused);
     }
 
     #[test]

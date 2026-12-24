@@ -131,7 +131,7 @@ impl EffectiveTaste {
     /// Whether songs may be fetched for the listener's taste lists, given their average hours a
     /// week (None when not known, which fetches nothing unless the dashboard said yes).
     pub fn may_download(&self, hours_per_week: Option<f64>) -> bool {
-        self.source == TasteSource::LibraryAndDownload
+        self.source != TasteSource::LibraryOnly
             && self.downloads_per_week > 0
             && self.auto_downloads.unwrap_or_else(|| {
                 hours_per_week.is_some_and(|hours| hours >= f64::from(self.active_hours_per_week))

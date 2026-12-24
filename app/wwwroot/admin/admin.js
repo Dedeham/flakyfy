@@ -16132,7 +16132,7 @@ let tastePeopleUser = null;
 const TASTE_SOURCES = {
   LibraryAndDownload: 'The library, and songs fetched for the list',
   LibraryOnly: 'The library only',
-  ChartsOnly: "The genre's charts only",
+  ChartsOnly: "The genre's charts, missing songs fetched",
 };
 const TASTE_ROLES = { Owner: 'Owner', CoAdmin: 'Co-admin', Member: 'Member', Listener: 'Listener', Kid: 'Kid', Unmanaged: 'Not in the family' };
 

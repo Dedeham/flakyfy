@@ -102,7 +102,7 @@ impl ListenerTaste {
 /// A dashboard save built on an older row: the row as it is now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
-    pub current: ListenerTaste,
+    pub current: Box<ListenerTaste>,
 }
 
 /// One listener's genre lists with the server's settings filled in for every choice left open.
@@ -307,7 +307,9 @@ impl TasteListenerStore {
             let mut users = self.users.lock();
             let before = users.by_name.get(&key).cloned().unwrap_or_default();
             if before.revision != expected {
-                return Err(Conflict { current: before });
+                return Err(Conflict {
+                    current: Box::new(before),
+                });
             }
             let mut mine = before.clone();
             let moved = mine.choices != choices;

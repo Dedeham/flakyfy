@@ -1,0 +1,238 @@
+use super::*;
+
+fn choices() -> TasteChoices {
+    TasteChoices {
+        count: Some(5),
+        pinned: vec!["Hip-Hop@DACH".into()],
+        ..Default::default()
+    }
+}
+
+fn found() -> Vec<DetectedBucket> {
+    vec![DetectedBucket {
+        key: "taste:hip-hop@dach".into(),
+        name: "Deutschrap".into(),
+        share: 41.5,
+        plays: 120,
+    }]
+}
+
+#[test]
+fn a_save_survives_a_reload_with_keys_in_their_one_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("taste-listeners.json");
+    let store = TasteListenerStore::new(Some(path.clone()));
+    let saved = store.update_if("Anna", 0, choices()).unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.choices.pinned, vec!["taste:hip-hop@dach"]);
+
+    let again = TasteListenerStore::new(Some(path));
+
+    assert_eq!(again.get("anna"), Some(saved));
+}
+
+#[test]
+fn a_stale_save_is_refused_with_the_row_as_it_is() {
+    let store = TasteListenerStore::new(None);
+    store.update_if("anna", 0, choices()).unwrap();
+
+    let refused = store.update_if("anna", 0, TasteChoices::default()).unwrap_err();
+
+    assert_eq!(refused.current.revision, 1);
+    assert_eq!(refused.current.choices.count, Some(5));
+    assert_eq!(store.get("anna").unwrap().choices.count, Some(5));
+}
+
+#[test]
+fn what_the_refresh_writes_never_moves_the_revision() {
+    let store = TasteListenerStore::new(None);
+    let saved = store.update_if("anna", 0, choices()).unwrap();
+
+    store.record_detected("Anna", Some("u1"), found(), Some(6.5), true);
+
+    let row = store.get("anna").unwrap();
+    assert_eq!(row.revision, saved.revision);
+    assert_eq!(row.detected, found());
+    assert_eq!(row.hours_per_week, Some(6.5));
+    assert!(row.profile_ready);
+    assert_eq!(row.navidrome_id, "u1");
+    assert!(
+        store
+            .update_if("anna", saved.revision, TasteChoices::default())
+            .is_ok()
+    );
+    assert_eq!(
+        store.get("anna").unwrap().detected,
+        found(),
+        "the refresh's half stays"
+    );
+}
+
+#[test]
+fn a_save_marks_the_listener_due_once() {
+    let store = TasteListenerStore::new(None);
+    assert!(!store.take_due("anna"));
+    store.update_if("anna", 0, choices()).unwrap();
+
+    assert!(store.take_due("ANNA"));
+    assert!(!store.take_due("anna"));
+    // Saving the same choices again changes nothing, so nothing is drawn again.
+    store.update_if("anna", 1, choices()).unwrap();
+    assert!(!store.take_due("anna"));
+}
+
+#[test]
+fn a_renamed_person_keeps_their_row_by_navidrome_id() {
+    let store = TasteListenerStore::new(None);
+    store.update_if("anna", 0, choices()).unwrap();
+    store.record_detected("bob", None, found(), None, false);
+    store.reconcile(
+        &[
+            ("u1".to_string(), "anna".to_string()),
+            ("u2".to_string(), "bob".to_string()),
+        ],
+        &store.revisions(),
+    );
+
+    let done = store.reconcile(&[("u1".to_string(), "Anne".to_string())], &store.revisions());
+
+    assert_eq!(done.renamed, vec![("anna".to_string(), "anne".to_string())]);
+    assert_eq!(done.dropped, vec!["bob".to_string()]);
+    assert_eq!(store.get("anne").unwrap().choices.count, Some(5));
+    assert!(store.get("anna").is_none());
+    assert!(store.is_known("Anne"));
+    assert!(!store.is_known("bob"));
+}
+
+#[test]
+fn clearing_every_choice_of_a_row_with_nothing_found_removes_it() {
+    let store = TasteListenerStore::new(None);
+    store.update_if("anna", 0, choices()).unwrap();
+
+    let cleared = store.update_if("anna", 1, TasteChoices::default()).unwrap();
+
+    assert_eq!(cleared.revision, 0);
+    assert!(store.get("anna").is_none());
+}
+
+#[test]
+fn no_row_follows_the_server_in_everything() {
+    let settings = GeneratedPlaylistSettings::default();
+
+    let mine = effective(None, &settings);
+
+    assert!(mine.on);
+    assert_eq!((mine.count, mine.size, mine.refresh_days), (3, 50, 14));
+    assert_eq!(mine.source, TasteSource::LibraryAndDownload);
+    assert_eq!(mine.downloads_per_week, 30);
+    assert_eq!(mine.auto_downloads, None);
+    assert!(mine.discover_weekly);
+    assert!(mine.may_download(Some(5.0)));
+    assert!(!mine.may_download(Some(4.9)), "below TasteActiveHoursPerWeek");
+    assert!(!mine.may_download(None), "hours not known");
+}
+
+#[test]
+fn a_listeners_choices_win_and_the_servers_clamps_still_apply() {
+    let settings = GeneratedPlaylistSettings::default();
+    let row = ListenerTaste {
+        choices: TasteChoices {
+            taste_mixes: Some(false),
+            count: Some(99),
+            size: Some(20),
+            source: Some(TasteSource::LibraryOnly),
+            auto_downloads: Some(true),
+            discover_weekly: Some(false),
+            names: BTreeMap::from([("taste:hip-hop@dach".to_string(), "Rap auf Deutsch".to_string())]),
+            comment: Some("Für {0}".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mine = effective(Some(&row), &settings);
+
+    assert!(!mine.on);
+    assert_eq!(mine.count, 10, "TasteMixCount's clamp");
+    assert_eq!(mine.size, 20);
+    assert_eq!(mine.refresh_days, 14, "left open: the server's");
+    assert!(!mine.discover_weekly);
+    assert!(!mine.may_download(Some(50.0)), "the library only fetches nothing");
+    let bucket = Bucket {
+        key: "taste:hip-hop@dach".into(),
+        genre: "Hip-Hop".into(),
+        region: Some(taste::Region::Dach),
+        share: 40.0,
+        plays: 100,
+        artists: 5,
+    };
+    assert_eq!(mine.name(&bucket, &settings), "Rap auf Deutsch");
+    assert_eq!(mine.comment("Rap auf Deutsch", &settings), "Für Rap auf Deutsch");
+    let other = Bucket {
+        key: "taste:pop".into(),
+        genre: "Pop".into(),
+        region: None,
+        ..bucket
+    };
+    assert_eq!(effective(None, &settings).name(&other, &settings), "Best of Pop");
+    assert_eq!(
+        effective(None, &settings).comment("Best of Pop", &settings),
+        "Weil du viel Best of Pop hörst"
+    );
+}
+
+#[test]
+fn bucket_keys_take_one_spelling_and_refuse_the_rest() {
+    assert_eq!(
+        bucket_key(" Hip-Hop@DACH ").as_deref(),
+        Some("taste:hip-hop@dach")
+    );
+    assert_eq!(bucket_key("taste:pop").as_deref(), Some("taste:pop"));
+    assert_eq!(bucket_key("r&b@us").as_deref(), Some("taste:r&b@us"));
+    let long = "x".repeat(41);
+    for bad in ["", "taste:", "pop@fr", "<b>", "pop@", long.as_str()] {
+        assert_eq!(bucket_key(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_key_both_pinned_and_blocked_is_blocked_and_names_need_a_key() {
+    let store = TasteListenerStore::new(None);
+    let saved = store
+        .update_if(
+            "anna",
+            0,
+            TasteChoices {
+                pinned: vec!["pop".into(), "rock".into(), "pop".into()],
+                blocked: vec!["taste:pop".into(), "bad@zz".into()],
+                names: BTreeMap::from([
+                    ("pop".to_string(), " Pop! ".to_string()),
+                    ("??".to_string(), "x".to_string()),
+                    ("rock".to_string(), "  ".to_string()),
+                ]),
+                comment: Some("  ".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    assert_eq!(saved.choices.pinned, vec!["taste:rock"]);
+    assert_eq!(saved.choices.blocked, vec!["taste:pop"]);
+    assert_eq!(
+        saved.choices.names,
+        BTreeMap::from([("taste:pop".to_string(), "Pop!".to_string())])
+    );
+    assert_eq!(saved.choices.comment, None);
+}
+
+#[test]
+fn an_unreadable_file_is_moved_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("taste-listeners.json");
+    std::fs::write(&path, b"{ not json").unwrap();
+
+    let store = TasteListenerStore::new(Some(path.clone()));
+
+    assert!(store.all().is_empty());
+    assert!(!path.exists());
+}

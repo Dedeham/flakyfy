@@ -5,6 +5,7 @@
 pub mod genres;
 pub mod listening_log;
 pub mod rollups;
+pub mod taste;
 
 use std::sync::Arc;
 

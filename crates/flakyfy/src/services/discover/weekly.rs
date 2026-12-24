@@ -97,16 +97,12 @@ pub fn listened_enough(plays: Option<&[Play]>, library: &[Node], now: DateTime<U
     }
 }
 
-/// Whether an outside song with the catalog's explicit mark may be on a list made with `filter`:
-/// for clean only, a song with no mark is kept out only when `unrated_is_explicit`, as the kid
-/// filter does.
+/// Whether an outside song with the catalog's explicit mark may be on a list made with `filter`,
+/// as the served list is filtered: `filter` first, then a song with no mark is kept out only when
+/// `unrated_is_explicit` (a kid profile's family setting), as the kid filter does.
 pub fn explicit_allowed(explicit: Option<i32>, filter: ExplicitFilter, unrated_is_explicit: bool) -> bool {
-    match filter {
-        ExplicitFilter::CleanOnly => {
-            !ExplicitMark::from_catalog(explicit).blocks_clean_only(unrated_is_explicit)
-        }
-        _ => for_you_lists::explicit_allowed(explicit, filter),
-    }
+    for_you_lists::explicit_allowed(explicit, filter)
+        && !(unrated_is_explicit && ExplicitMark::from_catalog(explicit) == ExplicitMark::Unrated)
 }
 
 /// The keys of the songs the account rated one star, one per artist of each credit.
@@ -492,7 +488,14 @@ impl DiscoverWeekly {
 
         // A clean-only account gets no explicit song, so none is fetched for it either.
         let filter = kid_filter::explicit_filter_for(&settings, self.family.as_deref(), Some(user));
-        let unrated_is_explicit = settings.family.kid_unrated_is_explicit;
+        // The unmarked-is-explicit rule is the kid filter's: for a kid profile only.
+        let kid = settings.family.enabled
+            && self
+                .family
+                .as_deref()
+                .and_then(|family| family.member(user))
+                .is_some_and(|member| member.abilities().clean_only);
+        let unrated_is_explicit = kid && settings.family.kid_unrated_is_explicit;
         found.retain(|song| explicit_allowed(song.track.explicit_content, filter, unrated_is_explicit));
         let mut known = known_keys(library);
         if let Some(radio_state) = &self.radio_state {
@@ -819,6 +822,8 @@ mod tests {
         assert!(explicit_allowed(Some(0), clean, true));
         assert!(explicit_allowed(None, clean, false));
         assert!(!explicit_allowed(None, clean, true));
+        // A partly explicit song is left out of a clean list, as the served list leaves it out.
+        assert!(!explicit_allowed(Some(4), clean, false));
         // Everyone else gets explicit songs.
         assert!(explicit_allowed(Some(1), ExplicitFilter::default(), true));
         // The mark is kept on the pick, so the song served from the list carries it.

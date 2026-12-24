@@ -147,6 +147,7 @@ test('Family on: head, four numbers, owner, members\' music, members, outside ad
   assert.equal(buttons(sections, 'Turn off').length, 1);
   assert.equal(find(sections, node => node.tag === 'a' && node.textContent === 'Open Family').length, 1);
   assert.match(text, /Members\s*Ann \(ann\)/);
+  assert.deepEqual(buttons(sections, 'Edit genres').map(node => node.attrs['data-open-tab']), ['mixes/taste-people', 'mixes/taste-people']);
   assert.deepEqual(classed(sections, 'family-chip').map(node => node.textContent), ['Member', 'Kid', 'Paused', "Hasn't joined yet"]);
   assert.match(text, /2 devices/);
   assert.match(text, /0 devices/);

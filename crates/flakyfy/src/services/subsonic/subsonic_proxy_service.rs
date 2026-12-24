@@ -1011,7 +1011,7 @@ where
 {
     // Ordinal lookups by the spelling each key was first sent with.
     let lookup = |source: Option<&StringValuesCollection>, key: &str| -> Option<Vec<String>> {
-        source?.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_vec())
+        source?.get_spelled(key).map(<[String]>::to_vec)
     };
     let unchanged = |value: &str, sent: &[String]| !sent.is_empty() && value == join_values(sent);
 

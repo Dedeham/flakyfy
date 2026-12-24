@@ -155,9 +155,10 @@ impl TidyJournal {
             return self.memory.lock().clone();
         };
         let _guard = self.lock.lock();
-        let text = match state_file::read_text(path) {
-            Ok(Some(text)) => text,
-            Ok(None) => return Vec::new(),
+        // Lossy: a line torn mid-character must cost that line, not every undo.
+        let text = match state_file::read_all_text(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
             Err(error) => {
                 warn!("tidy journal could not be read: {error}");
                 return Vec::new();
@@ -266,6 +267,22 @@ mod tests {
         let entries = journal.read_all();
         assert_eq!(entries.len(), 1);
         assert!(matches!(&entries[0], TidyJournalEntry::Tags { path, .. } if path == "/m/a.flac"));
+    }
+
+    #[test]
+    fn a_last_line_torn_inside_a_character_is_skipped_not_fatal() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("tidy-journal.jsonl");
+        let journal = TidyJournal::new(Some(path.clone()));
+        journal.append(&tags("/m/a.flac")).expect("written");
+        // Cut short by a full disk inside the two bytes of an "e" with an accent.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(b"{\"kind\":\"tags\",\"path\":\"/m/Beyonc\xC3"))
+            .expect("torn");
+
+        assert_eq!(journal.read_all().len(), 1);
     }
 
     #[test]

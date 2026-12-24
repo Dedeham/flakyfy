@@ -422,6 +422,7 @@ if (name === 'accuracy' && window.FlakyfyAccuracyPage) window.FlakyfyAccuracyPag
   if (name !== 'unsure' && typeof unsureTeardown === 'function') unsureTeardown();
   if (name === 'imports' && typeof loadImports === 'function') loadImports();
   if (name === 'radio' && typeof loadRadioStatus === 'function') loadRadioStatus();
+  if (name === 'radio' && typeof loadMusicGraph === 'function') loadMusicGraph();
   if (name === 'radio' && typeof loadSonic === 'function') loadSonic();
   if (name === 'radio' && window.FlakyfyRadioPage) window.FlakyfyRadioPage.load();
   if (name === 'radio' && typeof loadRadioOutcomes === 'function') loadRadioOutcomes();
@@ -1119,6 +1120,12 @@ toastEl.addEventListener('click', () => { toastEl.className = ''; });
 // The toast is for news from elsewhere, like Flakyfy coming back after a restart. What a button did
 // is said beside that button, where the eye already is, and stays until the next thing happens
 // there. An error is also put in the assertive region, so a screen reader hears it.
+function announceError(message) {
+  if (!srAlert) return;
+  srAlert.textContent = '';
+  setTimeout(() => { srAlert.textContent = message; }, 50);
+}
+
 const noteTimers = new WeakMap();
 function note(anchor, message, kind = 'ok') {
   if (!anchor) return;
@@ -1135,10 +1142,7 @@ function note(anchor, message, kind = 'ok') {
   holder.className = `inline-note ${kind}`;
   holder.innerHTML = `${icon(glyph)}<span>${esc(message)}</span>`;
   holder.hidden = false;
-  if (kind === 'error' && srAlert) {
-    srAlert.textContent = '';
-    setTimeout(() => { srAlert.textContent = message; }, 50);
-  }
+  if (kind === 'error') announceError(message);
   // Good news fades after a while; a problem stays until it is dealt with.
   if (kind === 'ok') noteTimers.set(holder, setTimeout(() => { holder.hidden = true; }, 8000));
 }
@@ -1833,6 +1837,7 @@ async function loadSettings() {
   syncMornyeNotifyRow();
   syncNotificationsPage();
   updateStreamSettings();
+  syncMusicGraphQuietHours();
   renderHeartSourceOrder(currentSettings?.Subsonic?.HeartDownloadSources);
   updateYouTubeFormat();
   renderLyricsSources(currentSettings?.Metadata?.LyricsSources ?? '');
@@ -2190,6 +2195,7 @@ function revertForm(form) {
   syncSaveSongsInControl();
   updateStreamSettings();
   updateYouTubeFormat();
+  if (typeof syncMusicGraphQuietHours === 'function') syncMusicGraphQuietHours();
   syncMinSizeMb();
   syncAlbumHeartsWarning();
   syncGenreUnknownRow();
@@ -2452,6 +2458,7 @@ async function saveFormRun(form) {
     if (form.dataset.section === 'generated-playlists-draw') renderNewShareMirror();
     if (form.dataset.section === 'listenbrainz') syncLbReach();
     if (form.dataset.section === 'lastfm') loadRadioKeyState();
+    if (form.dataset.section === 'radio-sources') setTimeout(loadMusicGraph, 700);
     if (form.dataset.section === 'animated-art') setTimeout(loadAnimatedArt, 700);
     if (form.dataset.section === 'prefetch') setTimeout(loadPrefetch, 700);
     if (['subsonic', 'library'].includes(form.dataset.section)) refreshLibraryStatus();
@@ -6221,6 +6228,277 @@ document.getElementById('tag-check-reset')?.addEventListener('click', event => {
 });
 ready.then(loadTagCheck);
 setInterval(() => { if (document.visibilityState === 'visible' && !gatePromise) loadTagCheck(); }, 30000);
+
+let musicGraphUpdatePending = false;
+let musicGraphLastStatus = null;
+
+function musicGraphChanged(before, after) {
+  if (!before || !before.mounted) return true;
+  return before.sha256Prefix !== after.sha256Prefix
+    || before.source !== after.source
+    || before.lastUpdatedUtc !== after.lastUpdatedUtc
+    || Number(before.overlayEntries || 0) !== Number(after.overlayEntries || 0);
+}
+
+function musicGraphCount(n, one, many = `${one}s`) {
+  const num = Number(n || 0);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${safe.toLocaleString('en-US')} ${safe === 1 ? one : many}`;
+}
+
+function musicGraphFormatSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  if (num >= 1073741824) return `${(num / 1073741824).toFixed(2)} GB`;
+  if (num >= 1048576) return `${(num / 1048576).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(num / 1024))} KB`;
+}
+
+function musicGraphFormatTime(iso) {
+  if (!iso) return '';
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function musicGraphErrorLine(err) {
+  const text = String(err || '').trim();
+  if (!text) return '';
+  const ended = /[.!?]$/.test(text) ? text : `${text}.`;
+  return `Last update issue: ${ended}`;
+}
+
+function musicGraphStatusText(status) {
+  if (!status || typeof status !== 'object') return 'Not loaded yet.';
+  if (status.updating) return 'Updating catalog now...';
+  if (!status.mounted) return 'No catalog loaded yet.';
+  const artists = musicGraphCount(status.artists, 'artist');
+  const songs = musicGraphCount(status.recordings, 'song');
+  const styles = musicGraphCount(status.tags, 'style');
+  const size = musicGraphFormatSize(status.sizeBytes);
+  const tail = `and ${styles}${size ? ` (${size})` : ''}.`.replaceAll(' ', ' ');
+  const parts = [`${artists}, ${songs}, ${tail}`];
+  if (Number(status.overlayEntries) > 0) {
+    parts.push(`Learned ${musicGraphCount(status.overlayEntries, 'fresh release link')}.`);
+  }
+  return parts.join(' ');
+}
+
+function musicGraphNoteText(status) {
+  if (!status || typeof status !== 'object' || status.updating) return '';
+  const note = String(status.note || '').trim();
+  if (note) return note;
+  if (status.mounted) return '';
+  return 'If this copy of Flakyfy was built without its music catalog, download the file named in music-graph.pin into your server config folder once, then click Update now.';
+}
+
+function musicGraphNoteIsWarning(status) {
+  return Boolean(status && !status.mounted && String(status.note || '').trim());
+}
+
+function musicGraphIssueText(status) {
+  if (!status || typeof status !== 'object' || status.updating) return '';
+  return musicGraphErrorLine(status.lastError);
+}
+
+function musicGraphPillState(status) {
+  if (!status || typeof status !== 'object') return null;
+  if (status.updating) return { label: 'Updating', tone: 'busy' };
+  if (status.lastError && !status.mounted) return { label: 'Needs attention', tone: 'warn' };
+  if (status.mounted && status.lastError) return { label: 'Ready, update failed', tone: 'warn' };
+  if (status.mounted && status.enabled === false) return { label: 'Paused', tone: 'off' };
+  if (status.mounted) return { label: 'Ready', tone: 'ok' };
+  if (status.note) return { label: 'Needs attention', tone: 'warn' };
+  return { label: 'Not loaded', tone: 'off' };
+}
+
+function musicGraphBuiltMonth(builtUnixS) {
+  const seconds = Number(builtUnixS);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  return new Date(seconds * 1000).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function musicGraphSourceText(status) {
+  if (!status || typeof status !== 'object' || !status.mounted) return '';
+  if (status.source === 'builtIn') {
+    const month = musicGraphBuiltMonth(status.builtUnixS);
+    return month ? `Built in, ${month}` : 'Built in';
+  }
+  if (status.source === 'named') return 'From the file set in FLAKYFY_MUSIC_GRAPH_FILE';
+  if (status.source !== 'configFolder') return '';
+  if (!status.sourceUrlConfigured) return 'From your config folder';
+  const when = musicGraphFormatTime(status.lastUpdatedUtc);
+  return when ? `Downloaded ${when}` : 'Downloaded';
+}
+
+function musicGraphMetricsItems(status) {
+  if (!status || typeof status !== 'object' || !status.mounted || status.updating) return [];
+  const source = musicGraphSourceText(status);
+  const items = source ? [source] : [];
+  if (Number(status.artistEdges) > 0) items.push(musicGraphCount(status.artistEdges, 'artist link'));
+  if (Number(status.recordingEdges) > 0) items.push(musicGraphCount(status.recordingEdges, 'song link'));
+  const downloaded = status.source === 'configFolder' && Boolean(status.sourceUrlConfigured);
+  const carried = status.source === 'builtIn' || status.source === 'named';
+  if (status.lastUpdatedUtc && !carried && !downloaded) {
+    const updated = musicGraphFormatTime(status.lastUpdatedUtc);
+    if (updated) items.push(`Updated ${updated}`);
+  }
+  const schedule = String(status.schedule || '').toLowerCase();
+  if (schedule && schedule !== 'off' && status.nextScheduledUtc) {
+    const next = musicGraphFormatTime(status.nextScheduledUtc);
+    if (next) items.push(`Next check ${next}`);
+  }
+  return items;
+}
+
+function musicGraphMetricsText(status) {
+  return musicGraphMetricsItems(status).join(' · ');
+}
+
+function syncMusicGraphQuietHours() {
+  const schedule = document.getElementById('f-music-graph-schedule');
+  const row = document.getElementById('music-graph-quiet-row');
+  const start = document.getElementById('f-music-graph-quiet-start');
+  const end = document.getElementById('f-music-graph-quiet-end');
+  if (!schedule) return;
+  const isOff = String(schedule.value || '').toLowerCase() === 'off';
+  if (row) {
+    row.hidden = isOff;
+    row.classList.toggle('is-disabled', isOff);
+  }
+  if (start) start.disabled = isOff;
+  if (end) end.disabled = isOff;
+}
+
+function musicGraphSetText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function applyMusicGraphStatus(status) {
+  if (status && typeof status === 'object' && !status.updating) musicGraphLastStatus = status;
+  const shown = status?.updating && musicGraphLastStatus ? musicGraphLastStatus : status;
+  musicGraphSetText(document.getElementById('music-graph-status'), musicGraphStatusText(shown));
+  const pill = document.getElementById('music-graph-pill');
+  if (pill) {
+    const state = musicGraphPillState(status);
+    pill.hidden = !state;
+    if (state) {
+      pill.textContent = state.label;
+      pill.className = `music-graph-pill is-${state.tone}`;
+    }
+  }
+  const metrics = document.getElementById('music-graph-metrics');
+  if (metrics) {
+    const items = musicGraphMetricsItems(shown);
+    metrics.replaceChildren(...items.map((text) => {
+      const fact = document.createElement('span');
+      fact.textContent = text;
+      return fact;
+    }));
+    metrics.hidden = items.length === 0;
+  }
+  const noteEl = document.getElementById('music-graph-note');
+  if (noteEl) {
+    const text = musicGraphNoteText(shown);
+    musicGraphSetText(document.getElementById('music-graph-note-text'), text);
+    noteEl.classList?.toggle?.('is-warn', musicGraphNoteIsWarning(shown));
+    noteEl.hidden = !text;
+  }
+  const issueEl = document.getElementById('music-graph-issue');
+  if (issueEl) {
+    const text = musicGraphIssueText(shown);
+    musicGraphSetText(issueEl, text);
+    issueEl.hidden = !text;
+  }
+  const button = document.getElementById('music-graph-update');
+  if (button) {
+    const busy = Boolean(status?.updating) || musicGraphUpdatePending;
+    button.disabled = busy;
+    button.classList?.toggle?.('is-busy', busy);
+    const label = button.querySelector?.('span');
+    if (label) label.textContent = busy ? 'Updating...' : 'Update now';
+  }
+}
+
+async function loadMusicGraph() {
+  const statusEl = document.getElementById('music-graph-status');
+  if (!statusEl) return false;
+  try {
+    const response = await api('/api/admin/music-graph/status');
+    if (!response.ok) throw await failure(response, 'Could not load catalog status right now.');
+    const s = await response.json();
+    applyMusicGraphStatus(s);
+    return true;
+  } catch (error) {
+    statusEl.textContent = failureWords(error, 'Could not load catalog status right now.');
+    for (const id of ['music-graph-pill', 'music-graph-metrics', 'music-graph-note', 'music-graph-issue']) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = true;
+    }
+    return false;
+  }
+}
+
+async function triggerMusicGraphUpdate(button) {
+  if (!button || musicGraphUpdatePending) return;
+  musicGraphUpdatePending = true;
+  button.disabled = true;
+  button.classList?.add?.('is-busy');
+  const label = button.querySelector?.('span');
+  if (label) label.textContent = 'Updating...';
+  const earlier = button.nextElementSibling;
+  if (earlier?.classList?.contains('inline-note')) earlier.hidden = true;
+  const before = musicGraphLastStatus;
+  let said = null;
+  let drawn = false;
+  try {
+    const response = await api('/api/admin/music-graph/update', { method: 'POST' });
+    if (!response.ok) throw await failure(response, 'Could not update the catalog right now.');
+    const body = await response.json().catch(() => ({}));
+    applyMusicGraphStatus(body);
+    said = musicGraphUpdateAnswer(before, body);
+  } catch (error) {
+    const words = failureWords(error, 'Could not update the catalog right now.');
+    if (words) said = [words, 'error'];
+  } finally {
+    musicGraphUpdatePending = false;
+    button.disabled = false;
+    button.classList?.remove?.('is-busy');
+    if (label) label.textContent = 'Update now';
+    drawn = await loadMusicGraph();
+  }
+  if (!said) return;
+  if (!drawn || !musicGraphCardSays(musicGraphLastStatus, said[0])) note(button, ...said);
+  else if (said[1] === 'error') announceError(said[0]);
+}
+
+function musicGraphUpdateAnswer(before, body) {
+  if (body.lastError) return [body.lastError, 'error'];
+  if (body.updating) return ['Catalog update started.', 'info'];
+  if (body.note && body.note !== before?.note) return [body.note, 'info'];
+  if (body.mounted && musicGraphChanged(before, body)) return ['Catalog updated.', 'ok'];
+  if (body.mounted && body.source === 'builtIn' && !body.sourceUrlConfigured) return ['No newer file found.', 'ok'];
+  if (body.mounted) return ['Already up to date.', 'ok'];
+  return ['No catalog file found yet.', 'info'];
+}
+
+function musicGraphCardSays(status, message) {
+  const plain = (text) => String(text || '').trim().replace(/[.!?]$/, '');
+  const words = plain(message);
+  if (!words || !status || typeof status !== 'object') return false;
+  return [status.note, status.lastError].some((line) => plain(line) === words);
+}
+
+document.getElementById('music-graph-update')?.addEventListener('click', (event) => {
+  triggerMusicGraphUpdate(event.currentTarget);
+});
+document.getElementById('f-music-graph-schedule')?.addEventListener('change', syncMusicGraphQuietHours);
+syncMusicGraphQuietHours();
 
 // flakyfy-sonic's analysis of every song (how it sounds, and its transition profile), on the radio page.
 const sonicStates = { Off: 'Off', Paused: 'Paused', Waiting: 'Waiting', Running: 'Analyzing', Done: 'Up to date' };
@@ -15844,6 +16122,8 @@ ready.then(() => {
   activityTick();
   loadSignedIn();
   loadUpdate();
+  loadMusicGraph();
+  setInterval(() => { if (document.visibilityState === 'visible') loadMusicGraph(); }, 30000);
   renderSlskdOpen();
 });
 

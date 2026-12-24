@@ -45,6 +45,7 @@ pub mod rejections;
 pub mod replacement_handoff;
 pub mod stamp_written;
 mod state_dictionary;
+pub mod taste_listener_store;
 pub mod tidy;
 pub mod unsure_songs;
 pub mod upgrade_queue;
@@ -106,6 +107,7 @@ pub use quality_upgrade_worker::{
 };
 pub use rejections::RejectionStore;
 pub use replacement_handoff::{ReplacementHandoff, ReplacementRejectedException};
+pub use taste_listener_store::TasteListenerStore;
 pub use upgrade_queue::{
     AudioSummary, UpgradeAsk, UpgradeJob, UpgradeQueue, UpgradeResult, UpgradeStates, UpgradeWorker,
     UpgradeWorkerParts, UpgradeWorkerSeams,

@@ -116,8 +116,8 @@ pub async fn get_last_fm_radio(
 
     // The same test the radio's Last.fm source makes before it asks.
     let key_usable = state.last_fm.key_usable_for("track.getsimilar");
-    let own_catalog =
-        state.settings.current().radio_sources.open_music_graph && state.music_graph.store().has_data();
+    let own_catalog = state.settings.current().radio_sources.open_music_graph_counts()
+        && state.music_graph.store().has_data();
     let notes = radio_notes(key_usable || own_catalog, &state.settings.current().listen_brainz);
     ok(&json!({
         "enabled": settings.enable_radio,

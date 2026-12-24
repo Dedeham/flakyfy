@@ -17,7 +17,8 @@ use flakyfy_core::common::dotnet;
 use flakyfy_core::common::dotnet::eq_ignore_case;
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::library::for_you_lists;
-use flakyfy_core::models::radio::LastFmRadioStation;
+use flakyfy_core::library::generated_playlist_service::TASTE_PREFIX;
+use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind};
 use flakyfy_core::settings::GeneratedPlaylistSettings;
 use flakyfy_core::settings::NoticeKind;
 use flakyfy_core::soulseek::row_facts::ServeShape;
@@ -49,6 +50,7 @@ use crate::services::library::library_action_playlist_provisioner::{
     REMOVE_PLAYLIST, REQUEST_FLAC_PLAYLIST, REQUEST_PLAYLIST,
 };
 use crate::services::library::{GeneratedPlaylist, LibraryActionPlaylistProvisioner};
+use crate::services::listening::taste::genre_of;
 use crate::services::playlists::held_playlists::ListedPlaylist;
 use crate::services::playlists::held_store::HeldEntry;
 use crate::services::subsonic::SubsonicResponseBuilderExt;
@@ -115,12 +117,15 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
     let stations = playlist_stations(&state, &username);
     queue_refresh_if_stale(&state, &username);
     let mix_settings = state.settings.current().generated_playlists.clone();
-    // The mixes, and Made for you, which is on by default whatever the mixes switch says.
-    let generated = if mix_settings.enabled || mix_settings.any_for_you() {
+    // The listener's own taste settings over the server's, for their taste lists' comments.
+    let row_settings = state.generated_playlists.taste_settings(&username).0;
+    // The mixes, and Made for you and the taste lists, which are on whatever the mixes switch says.
+    let generated = if mix_settings.enabled || mix_settings.any_for_you() || row_settings.taste_mixes {
         state.generated_playlists.list(&username, &call.parameters).await
     } else {
         Vec::new()
     };
+    let stations = without_taste_genres(stations, &generated);
     // The chart lists, on whether or not the mixes are: after the stations, before the mixes.
     let charts = state.chart_playlists.list(&username, &call.parameters).await;
     // Liked Songs, listed before every other playlist, its count and its length from one read
@@ -180,7 +185,7 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
         rows.push(chart_row(&state, &username, list));
     }
     for mix in &generated {
-        rows.push(mix_row(&state, &username, mix, &mix_settings));
+        rows.push(mix_row(&state, &username, mix, &row_settings));
     }
     let listed: Vec<String> = rows
         .iter()
@@ -225,6 +230,34 @@ pub async fn get_playlists(State(state): State<AppState>, req: Request) -> Respo
             call.file(&relay.body, relay.content_type.as_deref())
         }
     }
+}
+
+/// The stations without each genre station whose genre a taste list has: the taste list stands in
+/// for it, as for the library's genre mix. A taste list's bucket key starts with its genre
+/// ("taste:hip-hop@dach").
+fn without_taste_genres(
+    stations: Vec<LastFmRadioStation>,
+    generated: &[GeneratedPlaylist],
+) -> Vec<LastFmRadioStation> {
+    let genres: Vec<&str> = generated
+        .iter()
+        .filter_map(|mix| mix.key.strip_prefix(TASTE_PREFIX))
+        .map(|bucket| bucket.split('@').next().unwrap_or(bucket))
+        .collect();
+    if genres.is_empty() {
+        return stations;
+    }
+    stations
+        .into_iter()
+        .filter(|station| {
+            station.kind != LastFmRadioStationKind::Genre
+                || !station
+                    .seeds
+                    .first()
+                    .and_then(|tag| genre_of(tag))
+                    .is_some_and(|genre| genres.contains(&genre.to_lowercase().as_str()))
+        })
+        .collect()
 }
 
 /// A chart list as a playlist row: the keys a mix has, read-only, with its own comment and its
@@ -1230,7 +1263,7 @@ async fn get_playlist_inner(state: &AppState, req: Request, aborted: &RequestAbo
         if let Some(marks) = state.generated_playlists.marks(&username, &call.parameters).await {
             state.generated_playlists.overlay(&username, &mut entries, &marks);
         }
-        let settings = state.settings.current().generated_playlists.clone();
+        let settings = state.generated_playlists.taste_settings(&username).0;
         let mut fields = builder.generated_playlist_fields(&mix, &settings);
         kept_cover(&mut fields, &mix, entries.len());
         served_changed(state, &username, &mut fields, &outside_ids(&entries));
@@ -2110,4 +2143,37 @@ fn outside_song_id(state: &AppState, provider: &str, external_id: &str) -> Strin
         return external_id.to_string();
     }
     format!("ext-{provider}-song-{external_id}")
+}
+
+#[cfg(test)]
+mod taste_station_tests {
+    use super::*;
+
+    #[test]
+    fn a_taste_list_hides_the_genre_station_of_its_genre_only() {
+        let station = |kind: LastFmRadioStationKind, tag: &str| LastFmRadioStation {
+            kind,
+            name: format!("{tag} Radio"),
+            seeds: vec![tag.to_string()],
+            ..Default::default()
+        };
+        let stations = vec![
+            station(LastFmRadioStationKind::Genre, "Hip Hop"),
+            station(LastFmRadioStationKind::Genre, "Rock"),
+            station(LastFmRadioStationKind::Artist, "Hip-Hop"),
+        ];
+        let deutschrap = GeneratedPlaylist {
+            key: "taste:hip-hop@dach".into(),
+            kind: "taste".into(),
+            ..Default::default()
+        };
+        let names = |stations: Vec<LastFmRadioStation>| -> Vec<String> {
+            stations.into_iter().map(|station| station.name).collect()
+        };
+        assert_eq!(
+            names(without_taste_genres(stations.clone(), &[deutschrap])),
+            ["Rock Radio", "Hip-Hop Radio"]
+        );
+        assert_eq!(names(without_taste_genres(stations, &[])).len(), 3);
+    }
 }

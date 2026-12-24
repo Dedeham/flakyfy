@@ -83,18 +83,15 @@ pub fn hearts_of(library: &[Node]) -> HashSet<String> {
 }
 
 /// Whether the account has played enough for a list: `min_plays` plays in the listening log's
-/// last 90 days, or, with no log (`plays` none), as many in its library's play counts.
+/// last 90 days, or as many in its library's play counts. The play counts also count with the log
+/// on, so an account whose log is new or empty keeps the list Navidrome's history already earned.
 pub fn listened_enough(plays: Option<&[Play]>, library: &[Node], now: DateTime<Utc>, min_plays: i32) -> bool {
-    match plays {
-        Some(plays) => taste::profile_ready(plays, now, min_plays),
-        None => {
-            library
-                .iter()
-                .map(|song| i64::from(int_of(song, "playCount").max(0)))
-                .sum::<i64>()
-                >= i64::from(min_plays)
-        }
-    }
+    plays.is_some_and(|plays| taste::profile_ready(plays, now, min_plays))
+        || library
+            .iter()
+            .map(|song| i64::from(int_of(song, "playCount").max(0)))
+            .sum::<i64>()
+            >= i64::from(min_plays)
 }
 
 /// Whether an outside song with the catalog's explicit mark may be on a list made with `filter`,
@@ -807,6 +804,8 @@ mod tests {
             .collect();
         assert!(listened_enough(None, &songs, now, 30));
         assert!(!listened_enough(None, &songs[..1], now, 30));
+        // A log that is on but new does not take away what the play counts earned.
+        assert!(listened_enough(Some(&[][..]), &songs, now, 30));
     }
 
     #[test]

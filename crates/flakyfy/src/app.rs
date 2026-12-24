@@ -172,9 +172,11 @@ use crate::services::prefetch::{
     AppKeepReadySources, HeardSampleParts, HeardSamples, KeepReadyService, KeepReadyStore, PrefetchParts,
     PrefetchService, PrefetchStore, PrefetchedFiles, PreviewCopies,
 };
+use crate::services::radio::library_radio::{LibraryRadio, SWEEP_EVERY};
 use crate::services::radio::{
-    IRadioSource, LastFmRadioSource, ListenBrainzRadioSource, RadioOutcomeStore, RadioSourceSet,
-    SongRadioService, SoundsAlikeRadioSource, YouTubeMusicRadioSource,
+    IRadioSource, LastFmRadioSource, ListenBrainzRadioSource, OpenMusicGraphRadioSource, OpenMusicGraphStore,
+    OpenMusicGraphUpdater, RadioOutcomeStore, RadioSourceSet, SongRadioService, SoundsAlikeRadioSource,
+    YouTubeMusicRadioSource, build_graph_http_client,
 };
 use crate::services::sonic::{
     BackfillOn, BackfillPace, ISonicClient, NavidromeSonicLibrary, SonicAnalysisWorker, SonicClient,
@@ -517,6 +519,9 @@ pub struct AppInner {
     pub last_fm_radio_refresh_worker: Arc<LastFmRadioRefreshWorker>,
     /// `RadioSourceSet`: every radio source (`IRadioSource`), asked together.
     pub radio_sources: Arc<RadioSourceSet>,
+    /// `OpenMusicGraphUpdater`: the Music Graph radio reads, its status and its updates; its
+    /// schedule is the "OpenMusicGraphUpdater" worker.
+    pub music_graph: Arc<OpenMusicGraphUpdater>,
     /// Discover Weekly: per-account lists and builds, and the source canary.
     pub discover: Arc<DiscoverWeekly>,
     /// `SongRadioService`: getSimilarSongs over the sources; each request hands it its own
@@ -2980,7 +2985,10 @@ struct Radio {
     generated_playlists: Arc<GeneratedPlaylistService>,
     discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
+    music_graph: Arc<OpenMusicGraphUpdater>,
     song_radio: Arc<SongRadioService>,
+    /// Flakyfy's own radio over each listener's library, over the Open Music Graph.
+    library_radio: Arc<LibraryRadio>,
     outcomes: Arc<RadioOutcomeStore>,
     sonic_store: Arc<SonicStore>,
     sonic_worker: Arc<SonicAnalysisWorker>,
@@ -3050,6 +3058,40 @@ impl Radio {
                 .with_pacing(std::time::Duration::ZERO, ListenBrainzRadioClient::MAX_QUEUE_WAIT),
             None => ListenBrainzRadioClient::new(settings.clone()),
         });
+        // The Music Graph: the newest of the one the install carries and the config folder's.
+        let (bundled_graph, bundled_graph_source, built_in_graph_fallback, graph_named_by_env) = {
+            use crate::services::radio::open_music_graph_store::{
+                BUNDLED_GRAPH_FILE_ENV, GraphSource, built_in_graph_beside_binary, bundled_graph_file,
+            };
+            match overrides.music_graph_bundled.clone() {
+                Some(bundled) => (bundled, GraphSource::BuiltIn, None, false),
+                None if std::env::var(BUNDLED_GRAPH_FILE_ENV).is_ok_and(|value| !value.trim().is_empty()) => {
+                    (
+                        bundled_graph_file(),
+                        GraphSource::Named,
+                        built_in_graph_beside_binary(),
+                        true,
+                    )
+                }
+                None => (bundled_graph_file(), GraphSource::BuiltIn, None, false),
+            }
+        };
+        let music_graph_store = Arc::new(OpenMusicGraphStore::with_bundled_as(
+            config_dir,
+            bundled_graph,
+            bundled_graph_source,
+            built_in_graph_fallback,
+        ));
+        if !music_graph_store.is_mounted() && !graph_named_by_env {
+            tracing::warn!(
+                "No Music Graph beside the binary or in the config folder, so radio goes without it. Download the file named in music-graph.pin once into the config folder, then click Update now on the dashboard's Radio page."
+            );
+        }
+        let music_graph = Arc::new(OpenMusicGraphUpdater::new(
+            music_graph_store.clone(),
+            settings.clone(),
+            build_graph_http_client(),
+        ));
         let source_list: Vec<Arc<dyn IRadioSource>> = vec![
             Arc::new(LastFmRadioSource::new(integrations.last_fm.clone())),
             Arc::new(YouTubeMusicRadioSource::new(
@@ -3058,6 +3100,10 @@ impl Radio {
             )),
             Arc::new(ListenBrainzRadioSource::new(
                 listen_brainz.clone(),
+                settings.clone(),
+            )),
+            Arc::new(OpenMusicGraphRadioSource::new(
+                music_graph_store.clone(),
                 settings.clone(),
             )),
             Arc::new(SoundsAlikeRadioSource::new(sonic_store.clone(), settings.clone())),
@@ -3081,6 +3127,8 @@ impl Radio {
             settings.clone(),
             stores.external_id_registry.clone(),
         ));
+        let library_radio = Arc::new(LibraryRadio::new(music_graph_store.clone(), settings.clone()));
+        library_radio.use_plays(state.clone());
         let refresh_queue = Arc::new(LastFmRadioRefreshQueue::new());
         let sessions = Arc::new(LastFmRadioStreamSessionStore::new());
         let cache = Arc::new(match &overrides.radio_cache_dir {
@@ -3119,6 +3167,10 @@ impl Radio {
             recommendations: Some(recommendations.clone()),
         });
         streams.use_listening(stores.listening.clone());
+        let genre_sources = sources.clone();
+        stores
+            .listening
+            .use_own_genres(move |artist| genre_sources.artist_genres(artist, 1).into_iter().next());
         let warmup = Arc::new(LastFmRadioWarmupService::new(streams.clone(), state.clone()));
         let refresh_worker = Arc::new(
             LastFmRadioRefreshWorker::new(
@@ -3185,7 +3237,8 @@ impl Radio {
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
-            .with_discover(discover.clone()),
+            .with_discover(discover.clone())
+            .with_library_radio(library_radio.clone()),
         );
         Radio {
             discover,
@@ -3199,7 +3252,9 @@ impl Radio {
             refresh_worker,
             generated_playlists,
             sources,
+            music_graph,
             song_radio,
+            library_radio,
             outcomes,
             sonic_store,
             sonic_worker,
@@ -3237,6 +3292,14 @@ impl Radio {
         let outcomes = self.outcomes.clone();
         workers.register("RadioOutcomeStore", move |stopping| {
             outcomes.clone().run_flusher(stopping)
+        });
+        let library_radio = self.library_radio.clone();
+        workers.register("LibraryRadioSweep", move |stopping| {
+            library_radio.clone().run_sweeper(SWEEP_EVERY, stopping)
+        });
+        let music_graph = self.music_graph.clone();
+        workers.register("OpenMusicGraphUpdater", move |stopping| {
+            music_graph.clone().run_scheduler(stopping)
         });
     }
 }
@@ -3447,6 +3510,10 @@ pub struct TestServices {
     pub sonic_client: Option<Arc<dyn ISonicClient>>,
     /// Where `ListenBrainzRadioClient` sends its labs and API calls, unpaced.
     pub listen_brainz_radio_urls: Option<(String, String)>,
+    /// The Music Graph the install carries, in place of `data/music-graph/` beside the binary
+    /// and `FLAKYFY_MUSIC_GRAPH_FILE`. Handler tests set `Some(None)` when they name none, so the
+    /// shell's environment never reaches them; only production leaves it `None`.
+    pub music_graph_bundled: Option<Option<PathBuf>>,
     /// `Admin:SignIn`. None runs the test with the sign-in off, for the tests of what an
     /// endpoint does rather than who may call it; the sign-in tests set it.
     pub sign_in: Option<String>,
@@ -4704,6 +4771,7 @@ impl AppState {
             last_fm_radio_refresh_worker: radio.refresh_worker,
             discover: radio.discover.clone(),
             radio_sources: radio.sources,
+            music_graph: radio.music_graph,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
             sonic_store: radio.sonic_store,
@@ -4802,7 +4870,8 @@ impl AppState {
     }
 
     /// [`AppState::for_tests`] with some services swapped for a test's fakes.
-    pub fn for_tests_with(settings: AppSettings, overrides: TestServices) -> AppState {
+    pub fn for_tests_with(settings: AppSettings, mut overrides: TestServices) -> AppState {
+        overrides.music_graph_bundled.get_or_insert(None);
         let mut settings = settings;
         settings.admin.sign_in = overrides.sign_in.clone().unwrap_or_else(|| "off".to_string());
         let store = if overrides.environment.is_empty() {
@@ -5290,6 +5359,7 @@ impl AppState {
             last_fm_radio_refresh_worker: radio.refresh_worker,
             discover: radio.discover.clone(),
             radio_sources: radio.sources,
+            music_graph: radio.music_graph,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
             sonic_store: radio.sonic_store,
@@ -5768,6 +5838,7 @@ mod tests {
             "SonicAnalysisWorker",
             "TransitionBpmBackfill",
             "RadioOutcomeStore",
+            "OpenMusicGraphUpdater",
         ] {
             assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
         }
@@ -5789,7 +5860,7 @@ mod tests {
         assert!(state.sonic_store.path().ends_with("sonic-features.json"));
         assert!(state.sonic_worker.transitions().stamps_ids());
         assert_eq!(state.sonic_worker.status().state, "Waiting");
-        assert_eq!(state.radio_sources.weights(None, false).len(), 5);
+        assert_eq!(state.radio_sources.weights(None, false).len(), 6);
         let token = state
             .last_fm_radio_stream_sessions
             .issue("alice", "or1", [("u", "alice")], None);

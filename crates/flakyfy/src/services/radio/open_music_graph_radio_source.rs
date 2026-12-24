@@ -667,10 +667,6 @@ impl OpenMusicGraphUpdater {
         flight.await
     }
 
-    pub async fn maybe_run_scheduled(&self, now: DateTime<Utc>) -> bool {
-        self.maybe_run_scheduled_in_tz(now, &Local).await
-    }
-
     pub async fn maybe_run_scheduled_in_tz<Tz: TimeZone>(&self, now: DateTime<Utc>, tz: &Tz) -> bool {
         let radio = self.settings.current().radio_sources.clone();
         let schedule = radio.effective_open_music_graph_schedule();
@@ -720,16 +716,6 @@ impl OpenMusicGraphUpdater {
                 }
             }
         }
-    }
-
-    pub fn spawn_scheduler(self: &Arc<Self>, cancel: CancellationToken) {
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let updater = Arc::clone(self);
-        handle.spawn(async move {
-            let _ = updater.run_scheduler(cancel).await;
-        });
     }
 }
 
@@ -1631,7 +1617,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scheduler_respects_quiet_window_and_cancels_cleanly() {
+    async fn scheduler_respects_quiet_window() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/scheduled.octograph"))
@@ -1665,10 +1651,6 @@ mod tests {
         assert!(store.is_mounted());
 
         assert!(!updater.maybe_run_scheduled_in_tz(quiet_4am, &Utc).await);
-
-        let cancel = CancellationToken::new();
-        updater.spawn_scheduler(cancel.clone());
-        cancel.cancel();
     }
 
     #[test]

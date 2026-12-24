@@ -289,6 +289,11 @@ refresh_helper() {
   run "$source/install-updater.sh" --config "$(dirname "$UPDATE_DIR")" --quiet || log "Reinstalling the helper failed; the old one stays"
 }
 
+# A link here would have root write the lock, log and status wherever the container points it.
+if [ -L "$UPDATE_DIR" ]; then
+  printf 'flakyfy-updater: %s is a link; refusing to follow it\n' "$UPDATE_DIR" >&2
+  exit 1
+fi
 mkdir -p "$UPDATE_DIR"
 cd "$FLAKYFY_DIR"
 

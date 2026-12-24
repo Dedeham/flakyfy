@@ -1513,6 +1513,7 @@ the image).
 - [**Navidrome**](https://www.navidrome.org/): the music server Flakyfy proxies.
 - [**slskd**](https://github.com/slskd/slskd): Soulseek with a REST API.
 - [**GeoNames**](https://www.geonames.org/): place data from GeoNames ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted and simplified by Flakyfy, behind `getPlace`; the image carries GeoNames' readme as `licenses/GeoNames-postal-codes.txt`.
+- [**Octo Music Graph**](https://github.com/winters27/octo): the music catalog radio reads without a Last.fm key, built by the Octo project and licensed [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (noncommercial use, with credit to Octo); the image carries it in `data/music-graph/` and its license as `licenses/Octo-Music-Graph.txt`. `FLAKYFY_MUSIC_GRAPH_FILE` names another file; a newer copy in the config folder wins.
 - [**Lidarr**](https://github.com/Lidarr/Lidarr): optional album acquisition and import manager.
 - [**yt-dlp**](https://github.com/yt-dlp/yt-dlp): makes streaming from YouTube feasible.
 - [**Last.fm**](https://www.last.fm/api): similar-tracks API.

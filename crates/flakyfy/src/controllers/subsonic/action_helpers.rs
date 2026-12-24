@@ -402,11 +402,12 @@ fn collect_playlist_names(element: &XElement, names: &mut Vec<String>) {
 // Radio stations, as the controller exposes them.
 // -------------------------------------------------------------------------------------
 
-/// The Discovery Radio station, for an account that has a Discover Weekly list while it is on: it
-/// is not offered then. An account without a list (never built, or every build failed) keeps it.
+/// The Discovery Radio station, for an account that has a Discover Weekly list while it is on for
+/// that account: it is not offered then. An account without a list (never built, or every build failed) keeps it.
 pub fn replaced_by_discover_weekly(state: &AppState, username: &str, station: &LastFmRadioStation) -> bool {
     station.kind == LastFmRadioStationKind::Discovery
         && state.discover.enabled()
+        && state.discover.on_for(username)
         && !state.discover.store.get(username).list.is_empty()
 }
 

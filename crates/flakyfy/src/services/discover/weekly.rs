@@ -214,7 +214,8 @@ impl DiscoverWeekly {
         let _ = self.discover_on.set(on);
     }
 
-    fn on_for(&self, user: &str) -> bool {
+    /// Whether the account's own switch lets it have Discover Weekly.
+    pub fn on_for(&self, user: &str) -> bool {
         self.discover_on.get().is_none_or(|on| on(user))
     }
 

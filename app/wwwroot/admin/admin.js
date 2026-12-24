@@ -16221,7 +16221,9 @@ function renderTastePeople() {
   } }, ...people.map(p => familyEl('option', { value: p.user, selected: p.user === tastePeopleUser },
     `${p.user} (${TASTE_ROLES[p.role] || p.role})`)));
   const hours = typeof mine.hoursPerWeek === 'number' ? ` About ${mine.hoursPerWeek.toFixed(1)} hours a week.` : '';
-  const found = mine.profileReady
+  const found = mine.profileHidden
+    ? 'Sign in to the dashboard to see what each person listens to.'
+    : mine.profileReady
     ? `Enough plays for genre lists.${hours}`
     : `Not enough plays yet for genre lists, so the genre mixes stand in.${hours}`;
 

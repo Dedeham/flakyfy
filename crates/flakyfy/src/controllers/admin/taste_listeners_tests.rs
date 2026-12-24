@@ -67,6 +67,27 @@ fn genres_are_for_whoever_sees_everyones_listening() {
     assert!(!may_see_taste(&None));
 }
 
+#[test]
+fn choices_are_for_whoever_changes_the_dashboards_settings() {
+    let may = |kind| may_edit_taste(&as_kind(kind));
+    for kind in [
+        AdminCallerKind::Dashboard,
+        AdminCallerKind::NavidromeAdmin,
+        AdminCallerKind::SignInOff,
+    ] {
+        assert!(may(kind), "{kind:?}");
+    }
+    for kind in [
+        AdminCallerKind::Listener,
+        AdminCallerKind::Recovery,
+        AdminCallerKind::FamilyMember,
+        AdminCallerKind::FamilyManager,
+    ] {
+        assert!(!may(kind), "{kind:?}");
+    }
+    assert!(!may_edit_taste(&None));
+}
+
 #[tokio::test]
 async fn the_list_holds_listeners_with_the_servers_settings_filled_in() {
     let state = AppState::for_tests(AppSettings::default());

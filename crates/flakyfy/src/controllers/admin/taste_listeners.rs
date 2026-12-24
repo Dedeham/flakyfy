@@ -18,6 +18,7 @@ use super::listening::{Scope, scope_of};
 use super::plumbing::{error_json, object_result, ok};
 use crate::app::AppState;
 use crate::middleware::admin_sign_in_gate::{Caller, caller_of};
+use crate::services::admin::AdminCallerKind;
 use crate::services::family::FamilyService;
 use crate::services::library::taste_listener_store::{self, EffectiveTaste, TasteChoices, bucket_key};
 
@@ -94,7 +95,7 @@ async fn taste_people(state: &AppState) -> Vec<String> {
     names
 }
 
-async fn listeners_value(state: &AppState) -> Value {
+async fn listeners_value(state: &AppState, show_profile: bool) -> Value {
     let settings = state.settings.current().generated_playlists.clone();
     let people: Vec<Value> = taste_people(state)
         .await
@@ -103,7 +104,7 @@ async fn listeners_value(state: &AppState) -> Value {
             let row = state.taste_listeners.get(&user);
             let mine = taste_listener_store::effective(row.as_ref(), &settings);
             let row = row.unwrap_or_default();
-            json!({
+            let mut person = json!({
                 "user": user,
                 "role": FamilyService::role_of(state, &user),
                 "revision": row.revision,
@@ -113,7 +114,15 @@ async fn listeners_value(state: &AppState) -> Value {
                 "hoursPerWeek": row.hours_per_week,
                 "profileReady": row.profile_ready,
                 "updatedAt": row.updated_at,
-            })
+            });
+            // What someone listens to stays behind the Listening page's rule; the choices do not.
+            if !show_profile {
+                person["detected"] = json!([]);
+                person["hoursPerWeek"] = Value::Null;
+                person["profileReady"] = Value::Null;
+                person["profileHidden"] = json!(true);
+            }
+            person
         })
         .collect();
     json!({
@@ -129,17 +138,29 @@ async fn listeners_value(state: &AppState) -> Value {
     })
 }
 
-/// Whether a caller may see and change anyone's genres: whoever sees everyone's listening.
+/// Whether a caller may see what each person listens to: whoever sees everyone's listening.
 fn may_see_taste(caller: &Caller) -> bool {
     scope_of(caller_of(caller)) == Ok(Scope::Everyone)
 }
 
-/// `GET /api/admin/taste/listeners`: every person, with what was found and what was chosen.
+/// Whether a caller may change anyone's genre choices: whoever may change the dashboard's other
+/// settings, so the owner can with the dashboard sign-in off too.
+fn may_edit_taste(caller: &Caller) -> bool {
+    caller_of(caller).is_some_and(|caller| {
+        matches!(
+            caller.kind,
+            AdminCallerKind::Dashboard | AdminCallerKind::NavidromeAdmin | AdminCallerKind::SignInOff
+        )
+    })
+}
+
+/// `GET /api/admin/taste/listeners`: every person, with what was chosen, and what was found for
+/// callers who may see everyone's listening.
 pub async fn get_listeners(State(state): State<AppState>, caller: Caller) -> Response {
-    if !may_see_taste(&caller) {
+    if !may_edit_taste(&caller) {
         return error_json(StatusCode::FORBIDDEN, SIGN_IN_FOR_TASTE);
     }
-    ok(&listeners_value(&state).await)
+    ok(&listeners_value(&state, may_see_taste(&caller)).await)
 }
 
 /// A save as the page sends it. Every choice may be null, which follows the server.
@@ -241,9 +262,10 @@ pub async fn put_listener(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Response {
-    if !may_see_taste(&caller) {
+    if !may_edit_taste(&caller) {
         return error_json(StatusCode::FORBIDDEN, SIGN_IN_FOR_TASTE);
     }
+    let show_profile = may_see_taste(&caller);
     let user = name.trim().to_string();
     if user.is_empty() {
         return error_json(StatusCode::BAD_REQUEST, "Name the person.");
@@ -260,12 +282,12 @@ pub async fn put_listener(
         Err(words) => return error_json(StatusCode::BAD_REQUEST, &words),
     };
     if state.taste_listeners.update_if(&user, revision, choices).is_err() {
-        let mut latest = listeners_value(&state).await;
+        let mut latest = listeners_value(&state, show_profile).await;
         latest["error"] = json!("Changed elsewhere just now; showing the latest.");
         return object_result(StatusCode::CONFLICT, &latest);
     }
     info!("Genre lists for {user} set on the dashboard");
-    ok(&listeners_value(&state).await)
+    ok(&listeners_value(&state, show_profile).await)
 }
 
 #[cfg(test)]

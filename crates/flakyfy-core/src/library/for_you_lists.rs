@@ -455,7 +455,8 @@ fn parse_instant(text: &str) -> Option<DateTime<Utc>> {
     None
 }
 
-fn score(song: &Node) -> f64 {
+/// How much a listener likes a library song: plays, a heart worth 5, each star worth 2.
+pub fn score(song: &Node) -> f64 {
     f64::from(int_of(song, "playCount"))
         + if is_starred(song) { 5.0 } else { 0.0 }
         + 2.0 * f64::from(int_of(song, "userRating"))

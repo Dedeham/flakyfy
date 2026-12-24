@@ -1,0 +1,291 @@
+use chrono::TimeZone;
+
+use super::*;
+
+fn now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap()
+}
+
+fn play(artist: &str, genre: &str, seconds: i64, days_ago: i64) -> Play {
+    Play {
+        artist: artist.into(),
+        genre: Some(genre.into()),
+        seconds,
+        played_at: now() - TimeDelta::days(days_ago),
+        ..Default::default()
+    }
+}
+
+/// `count` plays of `genre` yesterday, spread over `artists` artists named "`prefix` 0",
+/// "`prefix` 1", ...
+fn many(prefix: &str, artists: usize, count: usize, genre: &str, seconds: i64) -> Vec<Play> {
+    (0..count)
+        .map(|i| play(&format!("{prefix} {}", i % artists), genre, seconds, 1))
+        .collect()
+}
+
+/// An artist named "AT 0" is from Austria; a first word that is not two letters, nowhere known.
+fn country(play: &Play) -> Option<String> {
+    let code = play.artist.split(' ').next()?;
+    (code.len() == 2).then(|| code.to_string())
+}
+
+fn keys(buckets: &[Bucket]) -> Vec<&str> {
+    buckets.iter().map(|b| b.key.as_str()).collect()
+}
+
+fn defaults() -> GeneratedPlaylistSettings {
+    GeneratedPlaylistSettings::default()
+}
+
+#[test]
+fn tags_fall_into_broad_genres_with_taste_fixes() {
+    for (tag, expected) in [
+        ("Hip Hop", Some("Hip-Hop")),
+        ("Hip-Hop", Some("Hip-Hop")),
+        ("HipHop", Some("Hip-Hop")),
+        ("Rap", Some("Hip-Hop")),
+        ("Deutschrap", Some("Hip-Hop")),
+        ("german hip hop", Some("Hip-Hop")),
+        ("Garage Rock", Some("Rock")),
+        ("garage", Some("Dance")),
+        ("Funk Rock", Some("Rock")),
+        ("Funk Metal", Some("Metal")),
+        ("funk", Some("R&B")),
+        ("Hardcore Punk", Some("Rock")),
+        ("Schlager", Some("Schlager")),
+        ("Volksmusik", Some("Volksmusik")),
+        ("Neue Deutsche Welle", Some("NDW")),
+        ("Liedermacher", Some("Liedermacher")),
+        ("Afrobeats", Some("Afrobeats")),
+        ("K-Pop", Some("K-Pop")),
+        ("Deutschpop", Some("Pop")),
+        ("Pop", Some("Pop")),
+        ("Music", None),
+        ("", None),
+    ] {
+        assert_eq!(genre_of(tag), expected, "{tag:?}");
+    }
+}
+
+#[test]
+fn regions_come_from_the_country_else_a_german_tag() {
+    for (code, tag, expected) in [
+        (Some("AT"), "Hip-Hop", Some(Region::Dach)),
+        (Some("de"), "Pop", Some(Region::Dach)),
+        (Some("CH"), "Rock", Some(Region::Dach)),
+        (Some("US"), "Hip-Hop", Some(Region::Us)),
+        (Some("GB"), "Hip-Hop", Some(Region::Gb)),
+        (Some("FR"), "Deutschrap", None),
+        (None, "Deutschrap", Some(Region::Dach)),
+        (Some(""), "german hip hop", Some(Region::Dach)),
+        (None, "Austropop", Some(Region::Dach)),
+        (None, "Pop", None),
+    ] {
+        assert_eq!(region_of(code, tag), expected, "{code:?} {tag:?}");
+    }
+}
+
+#[test]
+fn a_play_weighs_its_seconds_radio_less_and_hearts_twice() {
+    let base = play("A", "Pop", 100, 1);
+    let radio = Play {
+        source: "internet-radio".into(),
+        ..base.clone()
+    };
+    let hearted = Play {
+        hearted: true,
+        ..base.clone()
+    };
+    assert_eq!(play_weight(&base), 100.0);
+    assert_eq!(play_weight(&radio), 100.0 * RADIO_PLAY_WEIGHT);
+    assert_eq!(play_weight(&hearted), 200.0);
+    assert_eq!(play_weight(&Play { seconds: -5, ..base }), 0.0);
+}
+
+#[test]
+fn austrian_rap_is_deutschrap() {
+    let plays = many("AT", 3, 30, "Hip-Hop", 200);
+    let buckets = taste(&plays, now(), country, &defaults(), &[]);
+    assert_eq!(keys(&buckets), ["taste:hip-hop@dach"]);
+    assert_eq!(buckets[0].region, Some(Region::Dach));
+    assert_eq!((buckets[0].plays, buckets[0].artists), (30, 3));
+    assert_eq!(name(&buckets[0], &defaults()), "Deutschrap");
+}
+
+#[test]
+fn the_largest_buckets_come_first_up_to_the_count() {
+    let mut plays = many("DE", 4, 40, "Deutschrap", 200); // 8000, 38%
+    plays.extend(many("US", 3, 30, "Hip Hop", 200)); // 6000, 29%
+    plays.extend(many("Pop", 5, 25, "Pop", 200)); // 5000, 24%
+    plays.extend(many("Jazz", 3, 10, "Jazz", 200)); // 2000, 10%: too few plays anyway
+    let buckets = taste(&plays, now(), country, &defaults(), &[]);
+    assert_eq!(
+        keys(&buckets),
+        ["taste:hip-hop@dach", "taste:hip-hop@us", "taste:pop"]
+    );
+    let names: Vec<String> = buckets.iter().map(|b| name(b, &defaults())).collect();
+    assert_eq!(names, ["Deutschrap", "US-Rap", "Best of Pop"]);
+    assert!((buckets[0].share - 8000.0 / 21000.0 * 100.0).abs() < 1e-9);
+
+    let one = GeneratedPlaylistSettings {
+        taste_mix_count: 1,
+        ..defaults()
+    };
+    assert_eq!(
+        keys(&taste(&plays, now(), country, &one, &[])),
+        ["taste:hip-hop@dach"]
+    );
+}
+
+#[test]
+fn a_region_too_small_alone_joins_its_genre() {
+    let mut plays = many("GB", 3, 20, "Rap", 50); // 1000, 5%
+    plays.extend(many("Artist", 3, 30, "Hip-Hop", 200)); // 6000
+    plays.extend(many("Pop", 5, 65, "Pop", 200)); // 13000
+    let buckets = taste(&plays, now(), country, &defaults(), &[]);
+    assert_eq!(keys(&buckets), ["taste:pop", "taste:hip-hop"]);
+    assert_eq!((buckets[1].plays, buckets[1].artists), (50, 6));
+    assert!((buckets[1].share - 35.0).abs() < 1e-9);
+    assert_eq!(name(&buckets[1], &defaults()), "Best of Hip-Hop");
+}
+
+#[test]
+fn spellings_of_one_genre_are_one_bucket() {
+    let mut plays = Vec::new();
+    for tag in ["Hip Hop", "Hip-Hop", "Rap", "HipHop", "hip hop"] {
+        plays.extend(many("Artist", 3, 6, tag, 100));
+    }
+    let buckets = taste(&plays, now(), country, &defaults(), &[]);
+    assert_eq!(keys(&buckets), ["taste:hip-hop"]);
+    assert_eq!(buckets[0].plays, 30);
+}
+
+#[test]
+fn a_shown_bucket_stays_until_it_falls_below_the_remove_share() {
+    // Rock at 12%: under the create share (15), over the remove share (10).
+    let mut plays = many("Rock", 3, 24, "Rock", 100);
+    plays.extend(many("Pop", 5, 88, "Pop", 200));
+    assert_eq!(
+        keys(&taste(&plays, now(), country, &defaults(), &[])),
+        ["taste:pop"]
+    );
+    let shown = ["taste:rock".to_string()];
+    assert_eq!(
+        keys(&taste(&plays, now(), country, &defaults(), &shown)),
+        ["taste:pop", "taste:rock"]
+    );
+
+    // Rock at 8%: gone although shown.
+    let mut plays = many("Rock", 3, 24, "Rock", 100);
+    plays.extend(many("Pop", 5, 138, "Pop", 200));
+    assert_eq!(
+        keys(&taste(&plays, now(), country, &defaults(), &shown)),
+        ["taste:pop"]
+    );
+}
+
+#[test]
+fn a_bucket_needs_enough_plays_and_artists() {
+    // All the listening, but two artists.
+    let two = many("Rock", 2, 40, "Rock", 200);
+    assert!(taste(&two, now(), country, &defaults(), &[]).is_empty());
+    // Three artists, 19 plays.
+    let few = many("Rock", 3, 19, "Rock", 200);
+    assert!(taste(&few, now(), country, &defaults(), &[]).is_empty());
+    let fewer_artists = GeneratedPlaylistSettings {
+        taste_min_artists: 2,
+        ..defaults()
+    };
+    assert_eq!(
+        keys(&taste(&two, now(), country, &fewer_artists, &[])),
+        ["taste:rock"]
+    );
+}
+
+#[test]
+fn a_cold_start_has_no_taste() {
+    assert!(taste(&[], now(), country, &defaults(), &[]).is_empty());
+    let untagged: Vec<Play> = many("Pop", 5, 50, "Pop", 200)
+        .into_iter()
+        .map(|p| Play { genre: None, ..p })
+        .collect();
+    assert!(taste(&untagged, now(), country, &defaults(), &[]).is_empty());
+    let old: Vec<Play> = (0..50)
+        .map(|i| play(&format!("Pop {}", i % 5), "Pop", 200, WINDOW_DAYS + 1))
+        .collect();
+    assert!(taste(&old, now(), country, &defaults(), &[]).is_empty());
+}
+
+#[test]
+fn regionless_genres_are_one_list_and_names_can_be_set() {
+    let mut plays = many("DE", 3, 30, "Schlager", 200);
+    plays.extend(many("AT", 3, 30, "Hip-Hop", 200));
+    let settings = GeneratedPlaylistSettings {
+        taste_names: "hip-hop@dach=Rap auf Deutsch".into(),
+        ..defaults()
+    };
+    let buckets = taste(&plays, now(), country, &settings, &[]);
+    assert_eq!(keys(&buckets), ["taste:hip-hop@dach", "taste:schlager"]);
+    assert_eq!(name(&buckets[0], &settings), "Rap auf Deutsch");
+    assert_eq!(name(&buckets[1], &settings), "Best of Schlager");
+}
+
+#[test]
+fn built_in_names_are_german() {
+    let bucket = |genre: &str, region| Bucket {
+        key: String::new(),
+        genre: genre.into(),
+        region,
+        share: 0.0,
+        plays: 0,
+        artists: 0,
+    };
+    for (genre, region, expected) in [
+        ("Hip-Hop", Some(Region::Dach), "Deutschrap"),
+        ("Hip-Hop", Some(Region::Us), "US-Rap"),
+        ("Hip-Hop", Some(Region::Gb), "UK-Rap"),
+        ("Hip-Hop", None, "Best of Hip-Hop"),
+        ("Pop", Some(Region::Dach), "Deutschpop"),
+        ("Pop", None, "Best of Pop"),
+        ("Rock", Some(Region::Dach), "Deutschrock"),
+        ("Rock", None, "Best of Rock"),
+        ("Metal", Some(Region::Us), "US-Metal"),
+        ("Metal", Some(Region::Dach), "DACH-Metal"),
+        ("Classical", None, "Best of Klassik"),
+    ] {
+        assert_eq!(
+            name(&bucket(genre, region), &defaults()),
+            expected,
+            "{genre} {region:?}"
+        );
+    }
+    assert_eq!(
+        defaults().taste_comment("Deutschrap"),
+        "Weil du viel Deutschrap hörst"
+    );
+}
+
+#[test]
+fn a_profile_needs_enough_recent_plays() {
+    let mut plays = many("Pop", 5, 29, "Pop", 200);
+    assert!(!profile_ready(&plays, now(), 30));
+    plays.push(play("Pop 0", "Pop", 200, WINDOW_DAYS + 5));
+    assert!(!profile_ready(&plays, now(), 30));
+    plays.push(play("Pop 0", "Pop", 200, 3));
+    assert!(profile_ready(&plays, now(), 30));
+    assert!(profile_ready(&[], now(), 0));
+}
+
+#[test]
+fn hours_a_week_average_over_the_window() {
+    // Five hours in the last week; ten in the last two weeks; one play older than both.
+    let plays = vec![
+        play("A", "Pop", 5 * 3600, 2),
+        play("A", "Pop", 5 * 3600, 10),
+        play("A", "Pop", 100 * 3600, 30),
+    ];
+    assert!((hours_per_week(&plays, now(), 7) - 5.0).abs() < 1e-9);
+    assert!((hours_per_week(&plays, now(), 14) - 5.0).abs() < 1e-9);
+    assert_eq!(hours_per_week(&[], now(), WINDOW_DAYS), 0.0);
+}

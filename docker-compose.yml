@@ -283,6 +283,22 @@ services:
       GeneratedPlaylists__MaxYearPlaylists: ${MIX_MAX_YEAR_PLAYLISTS:-10}
       GeneratedPlaylists__Artists: ${MIXES_ARTISTS:-false}
       GeneratedPlaylists__ArtistCount: ${MIX_ARTIST_COUNT:-5}
+      # ----- Taste lists: the genres each listener plays most ("Deutschrap", "Best of Pop") -----
+      # On whether or not the mixes are; drawn again every TASTE_REFRESH_DAYS.
+      GeneratedPlaylists__TasteMixes: ${TASTE_MIXES:-true}
+      GeneratedPlaylists__TasteMixCount: ${TASTE_MIX_COUNT:-3}
+      GeneratedPlaylists__TasteMixSize: ${TASTE_MIX_SIZE:-50}
+      GeneratedPlaylists__TasteRefreshDays: ${TASTE_REFRESH_DAYS:-14}
+      GeneratedPlaylists__TasteSource: ${TASTE_SOURCE:-LibraryAndDownload}
+      GeneratedPlaylists__TasteDownloadsPerWeek: ${TASTE_DOWNLOADS_PER_WEEK:-30}
+      GeneratedPlaylists__TasteMinPlays: ${TASTE_MIN_PLAYS:-30}
+      GeneratedPlaylists__TasteActiveHoursPerWeek: ${TASTE_ACTIVE_HOURS_PER_WEEK:-5}
+      GeneratedPlaylists__TasteCreateShare: ${TASTE_CREATE_SHARE:-15}
+      GeneratedPlaylists__TasteRemoveShare: ${TASTE_REMOVE_SHARE:-10}
+      GeneratedPlaylists__TasteMinArtists: ${TASTE_MIN_ARTISTS:-3}
+      GeneratedPlaylists__TasteNames: ${TASTE_NAMES:-}
+      # Empty means "Weil du viel {0} hörst", for the same reason as MIX_NAME_FORMAT.
+      GeneratedPlaylists__TasteCommentFormat: ${TASTE_COMMENT_FORMAT:-}
       # ----- Made for you: New Releases, Rediscover, Deep Cuts -----
       # Three lists per listener, on whether or not the mixes are, made again
       # every day from their own plays. New Releases asks Deezer (no key).

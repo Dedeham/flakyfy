@@ -269,6 +269,12 @@ const CONFIG_SOURCE_KEYS: &[&str] = &[
     "GeneratedPlaylists:TasteMinArtists",
     "GeneratedPlaylists:TasteNames",
     "GeneratedPlaylists:TasteCommentFormat",
+    "RadioSources:OpenMusicGraph",
+    "RadioSources:OpenMusicGraphWeight",
+    "RadioSources:OpenMusicGraphSchedule",
+    "RadioSources:OpenMusicGraphQuietStart",
+    "RadioSources:OpenMusicGraphQuietEnd",
+    "RadioSources:OpenMusicGraphUrl",
 ];
 
 /// What a set secret reads as on the config-sources page: always the same eight bullets, so the

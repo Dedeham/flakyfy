@@ -4,12 +4,15 @@
 //! what someone plays is theirs.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use flakyfy_core::settings::generated_playlist::TasteSource;
+use flakyfy_core::settings::generated_playlist::{
+    TASTE_DOWNLOADS_PER_WEEK, TASTE_MIX_COUNTS, TASTE_MIX_SIZES, TASTE_REFRESH_DAYS, TasteSource,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::info;
@@ -26,7 +29,7 @@ use crate::services::library::taste_listener_store::{self, EffectiveTaste, Taste
 pub const SIGN_IN_FOR_TASTE: &str = "Sign in with your Navidrome admin account to see each person's genres.";
 
 /// The sources a save may name, as the settings spell them.
-const SOURCES: [(&str, TasteSource); 3] = [
+pub const SOURCES: [(&str, TasteSource); 3] = [
     ("LibraryAndDownload", TasteSource::LibraryAndDownload),
     ("LibraryOnly", TasteSource::LibraryOnly),
     ("ChartsOnly", TasteSource::ChartsOnly),
@@ -130,10 +133,10 @@ async fn listeners_value(state: &AppState, show_profile: bool) -> Value {
         "server": effective_json(&taste_listener_store::effective(None, &settings)),
         "sources": SOURCES.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         "limits": {
-            "count": [1, 10],
-            "size": [10, 200],
-            "refreshDays": [1, 90],
-            "downloadsPerWeek": [0, 500],
+            "count": bounds(&TASTE_MIX_COUNTS),
+            "size": bounds(&TASTE_MIX_SIZES),
+            "refreshDays": bounds(&TASTE_REFRESH_DAYS),
+            "downloadsPerWeek": bounds(&TASTE_DOWNLOADS_PER_WEEK),
         },
     })
 }
@@ -183,8 +186,13 @@ struct TasteSave {
     comment: Option<String>,
 }
 
-/// A number in `low..=high`, or the words that say so.
-fn in_range(value: Option<i64>, low: i32, high: i32, what: &str) -> Result<Option<i32>, String> {
+fn bounds(range: &RangeInclusive<i32>) -> [i32; 2] {
+    [*range.start(), *range.end()]
+}
+
+/// A number in `range`, or the words that say so.
+fn in_range(value: Option<i64>, range: &RangeInclusive<i32>, what: &str) -> Result<Option<i32>, String> {
+    let [low, high] = bounds(range);
     match value {
         None => Ok(None),
         Some(n) if (i64::from(low)..=i64::from(high)).contains(&n) => Ok(Some(n as i32)),
@@ -239,11 +247,15 @@ fn choices_of(save: TasteSave) -> Result<TasteChoices, String> {
     }
     Ok(TasteChoices {
         taste_mixes: save.taste_mixes,
-        count: in_range(save.count, 1, 10, "Lists")?,
-        size: in_range(save.size, 10, 200, "Songs per list")?,
-        refresh_days: in_range(save.refresh_days, 1, 90, "Draw again every")?,
+        count: in_range(save.count, &TASTE_MIX_COUNTS, "Lists")?,
+        size: in_range(save.size, &TASTE_MIX_SIZES, "Songs per list")?,
+        refresh_days: in_range(save.refresh_days, &TASTE_REFRESH_DAYS, "Draw again every")?,
         source,
-        downloads_per_week: in_range(save.downloads_per_week, 0, 500, "Songs fetched a week")?,
+        downloads_per_week: in_range(
+            save.downloads_per_week,
+            &TASTE_DOWNLOADS_PER_WEEK,
+            "Songs fetched a week",
+        )?,
         auto_downloads: save.auto_downloads,
         discover_weekly: save.discover_weekly,
         pinned: keys(&save.pinned, "Always")?,

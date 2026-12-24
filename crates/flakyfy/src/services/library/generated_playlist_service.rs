@@ -63,13 +63,14 @@ use tracing::{debug, info, warn};
 pub use flakyfy_core::library::generated_playlist_service::GeneratedPlaylist;
 
 use super::artist_country::{ArtistCountryLookup, CountryLibrary};
-use super::chart_playlist_service::{ChartPlaylistService, assemble, passes};
+use super::chart_playlist_service::{ChartPlaylistService, assemble};
 use super::for_you_lists::{CatalogSeed, Entry, NewReleasesBuilder, mint};
 use super::taste_listener_store::{
     DetectedBucket, EffectiveTaste, TasteListenerStore, bucket_key, effective,
 };
 use crate::services::common::{TopSong, TopSongsService};
 use crate::services::discover::DiscoverWeekly;
+use crate::services::discover::weekly::explicit_allowed;
 use crate::services::family::{FamilyStore, kid_filter};
 use crate::services::framework::{DotnetDictionary, MemoryCache};
 use crate::services::imports::{ImportTrack, TrickleQueue};
@@ -1415,9 +1416,9 @@ impl GeneratedPlaylistService {
     }
 
     /// What to fetch for a taste list, at most `cap`: the chart's songs the listener does not
-    /// own, else (a genre with no chart) the songs Last.fm tags with it. A clean-only listener
-    /// gets no song marked explicit, nor one not known to be clean while unknown counts as
-    /// explicit (KidUnratedIsExplicit).
+    /// own, else (a genre with no chart) the songs Last.fm tags with it, each let through by
+    /// Discover Weekly's explicit rule: the listener's filter, and for a kid profile with
+    /// KidUnratedIsExplicit no unmarked song.
     #[allow(clippy::too_many_arguments)]
     async fn taste_fetches(
         &self,
@@ -1430,14 +1431,16 @@ impl GeneratedPlaylistService {
         cancellation_token: &CancellationToken,
     ) -> Vec<ImportTrack> {
         let cap = usize::try_from(cap).unwrap_or(0);
-        let unknown_is_explicit =
-            explicit == ExplicitFilter::CleanOnly && self.settings.current().family.kid_unrated_is_explicit;
+        let unrated_is_explicit = kid_filter::unrated_is_explicit_for(
+            &self.settings.current(),
+            self.family.as_deref(),
+            Some(username),
+        );
         let mut tracks: Vec<ImportTrack> = chart
             .iter()
             .map(|row| &row.song)
             .filter(|song| owned_copy(owned, &song.artist, &song.title).is_none())
-            .filter(|song| passes(song, explicit))
-            .filter(|song| !(unknown_is_explicit && song.explicit_content_lyrics.is_none()))
+            .filter(|song| explicit_allowed(song.explicit_content_lyrics, explicit, unrated_is_explicit))
             .take(cap)
             .map(|song| ImportTrack {
                 key: song_key(&song.artist, &song.title),
@@ -1449,7 +1452,8 @@ impl GeneratedPlaylistService {
                 ..Default::default()
             })
             .collect();
-        if !tracks.is_empty() || chart_of(bucket).is_some() || unknown_is_explicit {
+        // Last.fm's songs carry no mark: none for a kid whose unmarked songs count as explicit.
+        if !tracks.is_empty() || chart_of(bucket).is_some() || unrated_is_explicit {
             return tracks;
         }
         let Some(recommendations) = &self.recommendations else {

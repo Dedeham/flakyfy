@@ -2390,6 +2390,8 @@ async fn a_clean_only_listener_gets_nothing_explicit_fetched() {
         )
         .await;
     assert_eq!(titles(clean), ["Clean", "Unknown"]);
+    // KidUnratedIsExplicit is the kid filter's rule: a clean-only account that is no kid profile
+    // still gets the unmarked song.
     let strict = fetches(true)
         .taste_fetches(
             "tina",
@@ -2397,9 +2399,9 @@ async fn a_clean_only_listener_gets_nothing_explicit_fetched() {
             &chart,
             &owned,
             ExplicitFilter::CleanOnly,
-            1,
+            30,
             &token,
         )
         .await;
-    assert_eq!(titles(strict), ["Clean"]);
+    assert_eq!(titles(strict), ["Clean", "Unknown"]);
 }

@@ -331,6 +331,7 @@ fn kinds_and_staleness_follow_the_settings() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     let all = ExplicitFilter::All;
@@ -354,16 +355,16 @@ fn kinds_and_staleness_follow_the_settings() {
     let defaults = GeneratedPlaylistSettings::default();
     assert_eq!(
         kinds_of(&defaults, all, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x0,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x0,m6,taste3x50d14s0"
     );
     assert_eq!(
         kinds_of(&defaults, ExplicitFilter::CleanOnly, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x2,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x2,m6,taste3x50d14s0"
     );
     // Skip covers and instrumentals is part of New Releases' kinds only while it is on.
     assert_eq!(
         kinds_of(&defaults, all, true),
-        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6,taste3x50d14s0"
     );
     let saved = UserMixes {
         counts_utc: now(),
@@ -381,7 +382,7 @@ fn kinds_and_staleness_follow_the_settings() {
             all,
             false
         ),
-        ",,rediscover+deepCuts,m6"
+        ",,rediscover+deepCuts,m6,taste3x50d14s0"
     );
     assert_eq!(
         describe("decade:1990"),
@@ -411,6 +412,7 @@ fn country_mixes_are_part_of_the_kinds_only_when_on() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     assert_eq!(kinds_of(&mixes, all, false), "genre,decade,");
@@ -552,6 +554,7 @@ fn year_and_artist_mixes_are_part_of_the_kinds_only_when_on() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     assert_eq!(kinds_of(&mixes, all, false), "genre,decade,");
@@ -792,4 +795,42 @@ fn a_mix_keeps_remixes_takes_and_movements_apart() {
         let drawn = select(&library, 50, 50, 0, 30, now(), seed);
         assert_eq!(drawn.len(), titles.len(), "{}", ids(&drawn));
     }
+}
+
+#[test]
+fn taste_lists_are_their_own_kind_and_never_counted_with_the_mixes() {
+    let all = ExplicitFilter::All;
+    let off = GeneratedPlaylistSettings {
+        new_releases: false,
+        rediscover: false,
+        deep_cuts: false,
+        taste_mixes: false,
+        ..Default::default()
+    };
+    assert_eq!(kinds_of(&off, all, false), ",,");
+    // On without the mixes switch, and what decides the lists is part of the kinds.
+    let on = GeneratedPlaylistSettings {
+        taste_mixes: true,
+        taste_mix_count: 2,
+        taste_mix_size: 40,
+        taste_refresh_days: 7,
+        taste_source: crate::settings::generated_playlist::TasteSource::ChartsOnly,
+        ..off.clone()
+    };
+    assert!(taste_mixes_on(&on) && !mixes_on(&on));
+    assert_eq!(kinds_of(&on, all, false), ",,,taste2x40d7s2");
+    assert_eq!(
+        describe("taste:hip-hop@dach"),
+        ("taste".to_string(), "hip-hop@dach".to_string())
+    );
+    let counts: IndexMap<String, i32> = [("genre:Rock", 40), ("taste:rock", 90)]
+        .into_iter()
+        .map(|(key, count)| (key.to_string(), count))
+        .collect();
+    let one = GeneratedPlaylistSettings {
+        enabled: true,
+        max_playlists: 1,
+        ..Default::default()
+    };
+    assert_eq!(active_mixes(&counts, &[], &one), ["genre:Rock"]);
 }

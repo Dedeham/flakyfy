@@ -11,7 +11,6 @@ use flakyfy_core::settings::GeneratedPlaylistSettings;
 use flakyfy_core::settings::generated_playlist::TasteSource;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
 use tracing::warn;
 
 use crate::services::charts::chart_country_store::{Reconciled, user_key};
@@ -244,7 +243,6 @@ pub struct TasteListenerStore {
     last_verified: Mutex<Option<HashSet<String>>>,
     /// People whose choices changed since their lists were last drawn.
     due: Mutex<HashSet<String>>,
-    changed: Notify,
 }
 
 impl TasteListenerStore {
@@ -296,7 +294,6 @@ impl TasteListenerStore {
             written: Mutex::new(0),
             last_verified: Mutex::new(None),
             due: Mutex::new(HashSet::new()),
-            changed: Notify::new(),
         }
     }
 
@@ -317,7 +314,7 @@ impl TasteListenerStore {
 
     /// Saves the dashboard's choices for a listener only if their row is still at revision
     /// `expected` (0 for a row that does not exist). The check and the write are one step. A
-    /// saved change bumps the revision, marks the listener due and wakes [`Self::changed`].
+    /// saved change bumps the revision and marks the listener due.
     pub fn update_if(
         &self,
         user: &str,
@@ -353,7 +350,6 @@ impl TasteListenerStore {
         }
         if moved {
             self.due.lock().insert(key);
-            self.changed.notify_waiters();
         }
         Ok(mine)
     }
@@ -393,11 +389,6 @@ impl TasteListenerStore {
     /// Whether the listener's choices changed since this was last asked; asking clears it.
     pub fn take_due(&self, user: &str) -> bool {
         self.due.lock().remove(&user_key(user))
-    }
-
-    /// Wakes whoever waits on it each time a dashboard save changes someone's choices.
-    pub fn changed(&self) -> &Notify {
-        &self.changed
     }
 
     /// The key and revision of every row now, to hand to [`Self::reconcile`] later.

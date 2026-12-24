@@ -1363,6 +1363,22 @@ impl LastFmRadioRecommendationService {
         Ok(result)
     }
 
+    /// [`Self::tracks_from_tags`] for callers outside a station build: up to five tags, `each`
+    /// tracks from each, within the build's provider budget or until `cancel` fires.
+    pub async fn tag_tracks(
+        &self,
+        username: &str,
+        tags: &[String],
+        each: i32,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Candidate>> {
+        let budget = Budget {
+            caller: cancel,
+            deadline: Instant::now() + PROVIDER_BUDGET,
+        };
+        self.tracks_from_tags(username, tags, each, &budget).await
+    }
+
     /// The seed artist's own top tracks lead; similar artists' top tracks ride at
     /// [`NEIGHBOUR_ARTIST_AFFINITY`] so the station stays about who it is named for. Of
     /// [`ARTIST_RADIO_NEIGHBOURS`] neighbours, the five used are the strongest with the ones the

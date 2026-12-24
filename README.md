@@ -121,7 +121,7 @@ cd flakyfy
 The installer asks a few questions, starts everything, and prints where to go next:
 
 - **Do you already run Navidrome?** Answer **no** and Flakyfy starts its own Navidrome beside it, with an admin login made for you. Answer **yes** and give its address (a LAN IP, not `localhost`), and Flakyfy sits in front of your server.
-- **A [Last.fm API key](https://www.last.fm/api/account/create)** powers Last.fm radio, scrobbling and the best ranked search. It's optional: without it, search finds outside songs through Deezer. From December 1, 2026 Last.fm only lets a key work while the account that owns it has Last.fm Pro.
+- **A [Last.fm API key](https://www.last.fm/api/account/create)** adds Last.fm's suggestions to radio, scrobbling to Last.fm and the best ranked search. It's optional: without it, song radio, Discovery Radio, artist, genre and tag stations run on the Music Graph, and search finds outside songs through Deezer. From December 1, 2026 Last.fm only lets a key work while the account that owns it has Last.fm Pro.
 - **A free [Soulseek account](https://www.slsknet.org/news/node/1)** lets Flakyfy download the songs you keep. It's optional: leave the username blank and hearts download from YouTube. An existing [Lidarr](https://github.com/Lidarr/Lidarr) with working indexers can do the downloading instead.
 - **Your heart download source:** Soulseek, YouTube, Soulseek then YouTube, or Lidarr. Change the order later under **Streams & hearts → Heart download priority**.
 - **An [AcoustID user key](https://acoustid.org/api-key)** (optional): from January 1, 2027 AcoustID needs your own to name the exact recording of each download. Without one, Flakyfy still checks each download's sound against the catalog's clip of the song. Leave it blank to connect AcoustID on the dashboard instead.
@@ -1513,6 +1513,7 @@ the image).
 - [**Navidrome**](https://www.navidrome.org/): the music server Flakyfy proxies.
 - [**slskd**](https://github.com/slskd/slskd): Soulseek with a REST API.
 - [**GeoNames**](https://www.geonames.org/): place data from GeoNames ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted and simplified by Flakyfy, behind `getPlace`; the image carries GeoNames' readme as `licenses/GeoNames-postal-codes.txt`.
+- [**Octo Music Graph**](https://github.com/winters27/octo): the music catalog radio reads without a Last.fm key, built by the Octo project and licensed [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (noncommercial use, with credit to Octo); the image carries it in `data/music-graph/` and its license as `licenses/Octo-Music-Graph.txt`. `FLAKYFY_MUSIC_GRAPH_FILE` names another file; a newer copy in the config folder wins.
 - [**Lidarr**](https://github.com/Lidarr/Lidarr): optional album acquisition and import manager.
 - [**yt-dlp**](https://github.com/yt-dlp/yt-dlp): makes streaming from YouTube feasible.
 - [**Last.fm**](https://www.last.fm/api): similar-tracks API.

@@ -672,3 +672,24 @@ fn what_is_playing_now_ends_with_the_song_and_a_later_song_is_not_described_as_t
     });
     assert!(f.log.current().is_empty());
 }
+
+#[tokio::test]
+async fn without_a_key_an_artist_gets_the_smart_radios_genre_and_an_unknown_one_stays_open() {
+    let f = Fixture::new();
+    let log = Arc::new(Fixture::open(&f.path, &f.settings, &f.now));
+    let mut known = radio_play("a", "scrobble", start() - TimeDelta::days(1));
+    known.genre = None;
+    let mut unknown = radio_play("b", "scrobble", start() - TimeDelta::days(1));
+    unknown.genre = None;
+    unknown.artist = "Nobody Yet".into();
+    log.backfill(vec![("winters".into(), vec![unknown, known])]);
+    log.use_own_genres(|artist| (artist == "Kavinsky").then(|| "Synthwave".to_string()));
+    let keyless = crate::services::last_fm::LastFmService::with_base_url(
+        Arc::new(SettingsStore::for_tests(AppSettings::default())),
+        "http://127.0.0.1:9/",
+    );
+
+    assert_eq!(log.look_up_missing_genres(&keyless).await, 1);
+    assert_eq!(log.artist_genre("Kavinsky"), Some(Some("Synthwave".into())));
+    assert_eq!(log.artist_genre("Nobody Yet"), None);
+}

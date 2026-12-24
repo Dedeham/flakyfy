@@ -111,3 +111,82 @@ fn the_update_helper_says_where_port_changes_go() {
     let helper = repo_file("scripts/updater/flakyfy-updater.sh");
     assert!(helper.contains("Port changes go in FLAKYFY_PORT in .env."));
 }
+
+/// The graph the image carries, pinned, with its license.
+#[test]
+fn the_music_graph_pin_names_a_public_release_asset_and_its_sha256() {
+    let pin = repo_file("music-graph.pin");
+    let value = |key: &str| {
+        pin.lines()
+            .find_map(|line| line.trim().strip_prefix(key))
+            .map(str::to_string)
+            .unwrap_or_else(|| panic!("music-graph.pin has no {key}"))
+    };
+    let url = value("URL=");
+    assert!(
+        url.starts_with("https://github.com/winters27/octo/releases/download/music-graph-"),
+        "{url}"
+    );
+    assert!(url.ends_with("/octo-music-graph-v1.octograph"), "{url}");
+    let sha = value("SHA256=");
+    assert_eq!(sha.len(), 64, "{sha}");
+    assert!(
+        sha.chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+        "{sha}"
+    );
+    let built = value("BUILT=");
+    assert!(
+        chrono::NaiveDate::parse_from_str(&built, "%Y-%m-%d").is_ok(),
+        "{built}"
+    );
+    assert_eq!(value("LICENSE="), "CC-BY-NC-4.0");
+    let keys: Vec<&str> = pin
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once('=').map(|(key, _)| key))
+        .collect();
+    assert_eq!(keys, ["URL", "SHA256", "BUILT", "LICENSE"], "the pin's lines");
+}
+
+/// The image puts the graph where the server looks, above the binary in a linked layer with
+/// fixed file times, with its license beside it.
+#[test]
+fn the_image_carries_the_music_graph_above_the_binary_where_the_server_looks() {
+    use crate::services::radio::open_music_graph_store::{BUNDLED_GRAPH_FILE, GRAPH_FILENAME};
+    let dockerfile = repo_file("Dockerfile");
+    assert!(dockerfile.contains("FROM debian:bookworm-slim AS musicgraph"));
+    assert!(dockerfile.contains("ARG MUSIC_GRAPH_REQUIRED=0"));
+    assert!(dockerfile.contains("COPY VERSION music-graph.pin music-graph-dat[a] /graph/"));
+    assert!(dockerfile.contains("sha256sum -c --strict --status -"));
+    assert!(dockerfile.contains(r#"find /out -exec touch -h -d "$built 00:00:00 UTC" {} +"#));
+    assert!(dockerfile.contains(&format!("/out/{BUNDLED_GRAPH_FILE}")));
+    assert!(dockerfile.contains(&format!("file={GRAPH_FILENAME}")));
+    assert!(dockerfile.contains("/out/licenses/Octo-Music-Graph.txt"));
+    assert!(dockerfile.contains(r#""free for noncommercial use with credit to Octo.""#));
+
+    let last_stage: Vec<&str> = dockerfile
+        .rsplit("\nFROM ")
+        .next()
+        .expect("a stage")
+        .lines()
+        .map(str::trim)
+        .collect();
+    let at = |line: &str| {
+        last_stage
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("the runtime stage has no `{line}`"))
+    };
+    let installs = last_stage
+        .iter()
+        .position(|l| l.starts_with("RUN apt-get update"))
+        .expect("the runtime install layer");
+    let graph = at("COPY --link --from=musicgraph /out/ /app/");
+    let binary = at("COPY --from=build /out/flakyfy /app/flakyfy");
+    assert!(
+        installs < graph && graph < binary,
+        "{installs} < {graph} < {binary}"
+    );
+}

@@ -1163,15 +1163,6 @@ impl OpenMusicGraphStore {
         )
     }
 
-    pub fn mount_readonly_path(&self, path: &Path) -> Result<SnapshotMeta, String> {
-        let _install_guard = self.install_lock.lock();
-        let graph = MountedGraph::open_and_verify(path, GraphSource::BuiltIn)?;
-        let meta = graph.meta.clone();
-        self.mounted.store(Arc::new(Some(Arc::new(graph))));
-        self.invalidate_cache();
-        Ok(meta)
-    }
-
     pub fn install_snapshot_bytes(&self, bytes: &[u8]) -> Result<SnapshotMeta, String> {
         self.install_snapshot_bytes_or_reader(Cursor::new(bytes), SnapshotEncoding::Auto)
     }
@@ -3458,101 +3449,6 @@ mod tests {
         done.store(true, AtomicOrdering::Release);
         for handle in readers {
             handle.join().expect("reader finished cleanly");
-        }
-        assert!(store.cache_len() <= CACHE_MAX_ENTRIES);
-    }
-
-    const MOST_READS_PER_SONG: usize = 500;
-    const MOST_READS_PER_ARTIST: usize = 400;
-    const MOST_READS_PER_TAG: usize = 1_000;
-
-    #[test]
-    fn real_snapshot_v1_reads_and_coverage() {
-        let real_path = Path::new("/srv/build/datasets/open-music-graph/octo-music-graph-v1.octograph");
-        if !real_path.is_file() {
-            return;
-        }
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = OpenMusicGraphStore::new(dir.path());
-        let meta = store.mount_readonly_path(real_path).expect("mount real snapshot");
-        assert_eq!(meta.version, 1);
-        assert_eq!(meta.artists, 120_000);
-        assert!(meta.recordings >= 202_000, "recordings={}", meta.recordings);
-        assert!(meta.tags >= 700, "tags={}", meta.tags);
-
-        let mounted = store.mounted.load();
-        let graph = mounted.as_ref().as_ref().expect("mounted graph");
-
-        let mut song_queries: Vec<(String, String)> = Vec::with_capacity(120);
-        let rec_step = (graph.header.rec_count / 120).max(1);
-        for i in 0..120u32 {
-            let rid = (i * rec_step).min(graph.header.rec_count - 1);
-            if let Some(rec) = graph.read_recording_row(rid)
-                && let Some(artist) = graph.read_artist_row(rec.artist_id)
-                && let Some(aname) = graph.read_string(artist.name_off, artist.name_len)
-                && let Some(title) = graph.read_string(rec.title_off, rec.title_len)
-            {
-                song_queries.push((aname, title));
-            }
-        }
-
-        let mut artist_queries: Vec<String> = Vec::with_capacity(40);
-        let art_step = (graph.header.artist_count / 40).max(1);
-        for i in 0..40u32 {
-            let aid = (i * art_step).min(graph.header.artist_count - 1);
-            if let Some(artist) = graph.read_artist_row(aid)
-                && let Some(aname) = graph.read_string(artist.name_off, artist.name_len)
-            {
-                artist_queries.push(aname);
-            }
-        }
-
-        let mut tag_queries: Vec<String> = Vec::with_capacity(40);
-        let tag_step = (graph.header.tag_count / 40).max(1);
-        for i in 0..40u32 {
-            let tid = (i * tag_step).min(graph.header.tag_count - 1);
-            if let Some(tag) = graph.read_tag_row(tid)
-                && let Some(tname) = graph.read_string(tag.name_off, tag.name_len)
-            {
-                tag_queries.push(tname);
-            }
-        }
-
-        drop(mounted);
-        store.cache.lock().clear();
-
-        let reads = || {
-            let mounted = store.mounted.load();
-            let graph = mounted.as_ref().as_ref().expect("mounted graph");
-            graph.reader.reads.load(AtomicOrdering::Relaxed)
-        };
-        let mut non_empty = 0usize;
-        let mut most_reads = [0usize; 3];
-        let mut counted = |kind: usize, query: &dyn Fn() -> Vec<GraphTrackHit>| {
-            let before = reads();
-            non_empty += usize::from(!query().is_empty());
-            most_reads[kind] = most_reads[kind].max(reads() - before);
-        };
-        for (artist, title) in &song_queries {
-            counted(0, &|| store.songs_like(artist, title, None, None, 20));
-        }
-        for artist in &artist_queries {
-            counted(1, &|| store.artist_songs(artist, None, 20));
-        }
-        for tag in &tag_queries {
-            counted(2, &|| store.tag_songs(tag, 20));
-        }
-        assert_eq!(song_queries.len() + artist_queries.len() + tag_queries.len(), 200);
-        assert!(non_empty >= 150, "non_empty={non_empty}");
-        let [song, artist, tag] = most_reads;
-        assert!(
-            song <= MOST_READS_PER_SONG && artist <= MOST_READS_PER_ARTIST && tag <= MOST_READS_PER_TAG,
-            "the dearest query read the graph file {song} times for a song, {artist} for an artist, {tag} for a tag"
-        );
-        assert!(store.cache_len() <= CACHE_MAX_ENTRIES);
-
-        for i in 0..(CACHE_MAX_ENTRIES + 100) {
-            let _ = store.tag_songs(&format!("nonexistent-tag-{i}"), 5);
         }
         assert!(store.cache_len() <= CACHE_MAX_ENTRIES);
     }

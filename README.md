@@ -1122,8 +1122,8 @@ of each listener's library as Made for you (up to 40,000 songs), with the same t
 at most `MIX_MAX_YEAR_PLAYLISTS` (10) on top of `MIX_MAX_PLAYLISTS`, the years with the most
 songs first. `MIXES_ARTISTS` (off by default) adds a mix for each of the listener's
 `MIX_ARTIST_COUNT` (5) most played artists ("Radiohead Mix"): half the artist's own songs,
-half songs in the library by the artists Last.fm calls similar (all the artist's own without
-a Last.fm key), drawn again every `MIX_REFRESH_HOURS`. The artist cap holds for the similar
+half songs in the library by similar artists (Last.fm's with a key, else the ones the Music
+Graph links), drawn again every `MIX_REFRESH_HOURS`. The artist cap holds for the similar
 artists, never for the artist themself. An artist keeps their mix while they rank within
 three places past the count, and one that falls further keeps it until it is a week old.
 

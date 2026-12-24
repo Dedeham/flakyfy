@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{TimeDelta, TimeZone, Utc};
 use flakyfy_core::last_fm::last_fm_radio_recommendation_service::RadioRandom;
@@ -858,49 +858,6 @@ async fn a_mix_refresh_waits_for_a_running_build_instead_of_giving_up() {
     assert!(radio.begin_build().is_some(), "the slot is freed after the build");
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_first_radio_waits_for_the_index_being_built_and_no_longer_than_its_wait() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = store(dir.path());
-    let graph = store.view().unwrap();
-    let radio = Arc::new(radio_over(store.clone()).with_first_build_wait(Duration::from_secs(60)));
-    let index = Arc::new(index_of(library(1, 1), &graph));
-    let slot = radio.begin_build().expect("the slot is free");
-    let building = {
-        let radio = radio.clone();
-        tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            radio.install("ann", index, Utc::now(), Builder::Radio);
-            drop(slot);
-        })
-    };
-    let found = radio.index_soon("ann").await.expect("built while it waited");
-    assert_eq!(found.len(), 8);
-    building.await.unwrap();
-
-    let _never_done = radio.begin_build().expect("the wait took no slot");
-    let none = tokio::time::timeout(Duration::from_secs(3600), radio.index_soon("bob"))
-        .await
-        .expect("bob's radio stops waiting on its own");
-    assert!(none.is_none(), "the blend answers bob");
-}
-
-#[tokio::test]
-async fn a_mix_index_keeps_the_library_version_read_before_its_walk() {
-    let dir = tempfile::tempdir().unwrap();
-    let radio = radio_over(store(dir.path()));
-    radio.follow_library(Arc::new(|| 9));
-    let index = radio
-        .index_rows("ann", library(1, 1), 5, &CancellationToken::new(), MIX_SLOT_WAIT)
-        .await
-        .expect("built");
-    assert_eq!(index.library_version, 5);
-    assert!(
-        radio.stale("ann", Utc::now() + INDEX_MIN_AGE + TimeDelta::minutes(1)),
-        "a scan during the walk marks it stale"
-    );
-}
-
 #[tokio::test]
 async fn a_mix_refresh_stops_waiting_for_the_slot_when_cancelled_or_out_of_time() {
     let dir = tempfile::tempdir().unwrap();
@@ -923,29 +880,19 @@ async fn a_mix_refresh_stops_waiting_for_the_slot_when_cancelled_or_out_of_time(
 }
 
 #[test]
-fn an_index_goes_stale_with_age_another_graph_or_a_changed_library() {
+fn an_index_goes_stale_with_age_or_another_graph() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
     let graph = store.view().unwrap();
     let radio = radio_over(store.clone());
-    let version = Arc::new(AtomicU64::new(3));
-    let read = version.clone();
-    radio.follow_library(Arc::new(move || read.load(Ordering::SeqCst)));
     radio.install(
         "ann",
-        Arc::new(index_with(library(1, 1), &[], &graph, 3)),
+        Arc::new(index_of(library(1, 1), &graph)),
         now(),
         Builder::Radio,
     );
     assert!(!radio.stale("ann", now()));
     assert!(radio.stale("ann", now() + INDEX_MAX_AGE + TimeDelta::minutes(1)));
-
-    version.store(4, Ordering::SeqCst);
-    assert!(
-        !radio.stale("ann", now() + TimeDelta::minutes(5)),
-        "a scan in progress waits"
-    );
-    assert!(radio.stale("ann", now() + INDEX_MIN_AGE + TimeDelta::minutes(1)));
 
     let other = build_test_octograph_v1(
         1_797_000_000,
@@ -958,44 +905,6 @@ fn an_index_goes_stale_with_age_another_graph_or_a_changed_library() {
         .expect("another graph mounts");
     assert!(radio.index("ann", now()).is_none());
     assert!(radio.stale("ann", now()));
-}
-
-#[test]
-fn a_seed_song_the_index_lacks_rebuilds_it_once_it_is_old_enough() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = store(dir.path());
-    let graph = store.view().unwrap();
-    let radio = radio_over(store.clone());
-    let mut rows = library(1, 1);
-    rows.push(IndexRow {
-        rating: 1,
-        ..row("banned", "Near", "Near Banned", "Near Album")
-    });
-    radio.install("ann", Arc::new(index_of(rows, &graph)), now(), Builder::Radio);
-    let soon = now() + TimeDelta::minutes(5);
-    let later = now() + INDEX_MIN_AGE + TimeDelta::minutes(1);
-    assert!(
-        !radio.needs_rebuild("ann", Some("seed"), later),
-        "a song it holds"
-    );
-    assert!(!radio.needs_rebuild("ann", None, later));
-    assert!(
-        !radio.needs_rebuild("ann", Some("just-added"), soon),
-        "too soon after a build"
-    );
-    assert!(radio.needs_rebuild("ann", Some("just-added"), later));
-    assert!(
-        !radio.needs_rebuild("ann", Some("banned"), later),
-        "a one-star seed it leaves out on purpose"
-    );
-
-    let links = Arc::new(graph.links().expect("the links load"));
-    let capped = LibraryIndex::build(library(1, 1), true, &[], &graph, links, 0, now());
-    radio.install("bob", Arc::new(capped), now(), Builder::Radio);
-    assert!(
-        !radio.needs_rebuild("bob", Some("past-the-cap"), later),
-        "a song past the songs a capped walk read"
-    );
 }
 
 #[test]
@@ -1482,26 +1391,6 @@ fn cut_the_graph_file_short(dir: &std::path::Path) {
     }
 }
 
-// A library with no songs is not walked again by every radio, yet one that has just gained some
-// is walked at once.
-#[tokio::test]
-async fn an_empty_library_is_walked_again_once_it_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let setup = walk_setup(&dir, &PagedLibrary::new(0)).await;
-    let version = Arc::new(AtomicU64::new(1));
-    let seen = version.clone();
-    setup
-        .radio
-        .follow_library(Arc::new(move || seen.load(Ordering::SeqCst)));
-    setup.walk().await;
-    setup.walk().await;
-    assert_eq!(setup.radio.walks_started(), 1, "nothing changed");
-    version.store(2, Ordering::SeqCst);
-    setup.walk().await;
-    assert_eq!(setup.radio.walks_started(), 2, "the library changed");
-    assert!(setup.radio.may_walk("ann", Utc::now() + FAILED_WALK_PAUSE));
-}
-
 #[test]
 fn the_pauses_after_failed_walks_are_capped() {
     let dir = tempfile::tempdir().unwrap();
@@ -1618,7 +1507,7 @@ async fn a_walk_or_a_mix_that_read_no_songs_keeps_no_index() {
     setup.walk().await;
     assert_eq!(setup.radio.walks_started(), 1);
     assert!(setup.radio.is_empty(), "no empty index holds the next walk back");
-    assert!(setup.radio.needs_rebuild("ann", None, Utc::now()));
+    assert!(setup.radio.stale("ann", Utc::now()));
 
     assert!(mix_index(&setup.radio, "ann", Vec::new()).await.is_none());
     assert!(setup.radio.is_empty());

@@ -3205,21 +3205,23 @@ impl Radio {
             }),
         ));
         // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
-        let discover = Arc::new(DiscoverWeekly::new(
-            Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
-            Arc::new(HealthStore::new(Some(
-                config_dir.join("radio-source-health.json"),
-            ))),
-            settings.clone(),
-            DeezerSource::new(Arc::clone(deezer)),
-            Arc::new(YouTubeMusicClient::new(settings)),
-            listen_brainz.clone(),
-            integrations.last_fm.clone(),
-            stores.external_id_registry.clone(),
-        )
-        .with_listening(stores.listening.clone())
-        .with_family(stores.family_store.clone())
-        .with_radio_state(state.clone()));
+        let discover = Arc::new(
+            DiscoverWeekly::new(
+                Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+                Arc::new(HealthStore::new(Some(
+                    config_dir.join("radio-source-health.json"),
+                ))),
+                settings.clone(),
+                DeezerSource::new(Arc::clone(deezer)),
+                Arc::new(YouTubeMusicClient::new(settings)),
+                listen_brainz.clone(),
+                integrations.last_fm.clone(),
+                stores.external_id_registry.clone(),
+            )
+            .with_listening(stores.listening.clone())
+            .with_family(stores.family_store.clone())
+            .with_radio_state(state.clone()),
+        );
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),

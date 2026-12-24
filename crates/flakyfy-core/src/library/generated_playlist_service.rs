@@ -29,8 +29,8 @@ pub const MAX_GENRE_PAGES: i32 = 4;
 pub const BLEND_CANDIDATES: i32 = 200;
 
 /// One mix, as one listener sees it for the current draw. `kind` is "genre", "decade", "year",
-/// "country" or "artist"; `key` is "genre:Rock", "decade:1990", "year:1994", "country:ES" or
-/// "artist:<Navidrome artist id>".
+/// "country", "artist" or "taste"; `key` is "genre:Rock", "decade:1990", "year:1994",
+/// "country:ES", "artist:<Navidrome artist id>" or "taste:hip-hop@dach".
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GeneratedPlaylist {
     pub id: String,
@@ -70,6 +70,13 @@ pub struct UserMixes {
         skip_serializing_if = "IndexMap::is_empty"
     )]
     pub artist_mixes: IndexMap<String, ArtistMix>,
+    /// Each taste list by its key ("taste:hip-hop@dach"): its bucket, what it was drawn under,
+    /// and its songs. Left out of the file while there are none.
+    #[serde(
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
+    pub taste_mixes: IndexMap<String, TasteMix>,
 }
 
 impl Default for UserMixes {
@@ -83,8 +90,25 @@ impl Default for UserMixes {
             for_you: IndexMap::new(),
             for_you_covers: Vec::new(),
             artist_mixes: IndexMap::new(),
+            taste_mixes: IndexMap::new(),
         }
     }
+}
+
+/// One taste list as stored: the broad genre and region it is for ("Hip-Hop", "dach"; region
+/// empty for none), the rule it was drawn under (another one draws it again), and its songs as
+/// Subsonic song JSON.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct TasteMix {
+    #[serde(deserialize_with = "null_as_default")]
+    pub genre: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub region: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rule: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub songs: Vec<String>,
 }
 
 /// One artist mix as stored: the artist's name, when it first became a mix, and the songs of
@@ -170,8 +194,29 @@ pub fn kinds_of(
     if mixes && settings.artists {
         kinds.push_str(&format!(",artist{}", settings.effective_artist_count()));
     }
+    // Only when on, so kinds saved with the taste lists off still compare equal.
+    if taste_mixes_on(settings) {
+        kinds.push_str(&format!(
+            ",taste{}x{}d{}s{}",
+            settings.effective_taste_mix_count(),
+            settings.effective_taste_mix_size(),
+            settings.effective_taste_refresh_days(),
+            settings.taste_source as i32
+        ));
+    }
     kinds
 }
+
+/// The taste lists are on: their own switch, whether or not the mixes are.
+pub fn taste_mixes_on(settings: &GeneratedPlaylistSettings) -> bool {
+    settings.taste_mixes
+}
+
+/// What starts a taste list's key.
+pub const TASTE_PREFIX: &str = "taste:";
+
+/// A taste list's kind.
+pub const TASTE_KIND: &str = "taste";
 
 /// The mixes are on: the switch, and one of the kinds (genre, decade, country, year, artist).
 pub fn mixes_on(settings: &GeneratedPlaylistSettings) -> bool {
@@ -326,6 +371,10 @@ pub fn is_stale(
 /// "Spain") for "country:ES", ("year", "1994") for "year:1994". An artist mix's key holds no
 /// name, so ("artist", the artist's key) is all it says; the name is stored with the mix.
 pub fn describe(key: &str) -> (String, String) {
+    // A taste list's name is made from its bucket by the service; the key says the bucket.
+    if let Some(bucket) = key.strip_prefix(TASTE_PREFIX) {
+        return (TASTE_KIND.to_string(), bucket.to_string());
+    }
     if let Some(code) = key.strip_prefix(COUNTRY_PREFIX) {
         let name = crate::common::countries::english_name(code).unwrap_or(code);
         return ("country".to_string(), name.to_string());
@@ -412,7 +461,7 @@ pub fn apply_hysteresis(
 /// Which mixes a listener has: genres and decades by [`apply_hysteresis`] up to MaxPlaylists,
 /// then countries by the same thresholds up to MaxCountryPlaylists, then years by the same
 /// thresholds up to MaxYearPlaylists, so neither a country nor a year ever takes a genre's
-/// place. Artist mixes are not counted and are never here.
+/// place. Artist mixes and taste lists are not counted and are never here.
 pub fn active_mixes(
     counts: &IndexMap<String, i32>,
     previously_active: &[String],
@@ -426,7 +475,7 @@ pub fn active_mixes(
             countries.insert(key.clone(), *count);
         } else if key.starts_with(YEAR_PREFIX) {
             years.insert(key.clone(), *count);
-        } else if !key.starts_with(ARTIST_PREFIX) {
+        } else if !key.starts_with(ARTIST_PREFIX) && !key.starts_with(TASTE_PREFIX) {
             others.insert(key.clone(), *count);
         }
     }

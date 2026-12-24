@@ -30,6 +30,42 @@ use crate::services::sonic::SonicStore;
 /// Picks resolved beyond the count asked for, so the sound check has some to drop.
 pub const PICK_HEADROOM: f64 = 1.5;
 
+/// The songs a radio holds already and its seed, so none plays twice: neither the same song nor
+/// another copy of it, by artist and title ([`seed_normalizer::track_key`]).
+struct Played {
+    ids: HashSet<String>,
+    keys: HashSet<String>,
+}
+
+impl Played {
+    fn after(seed: &RadioSeed) -> Self {
+        let mut played = Played {
+            ids: HashSet::new(),
+            keys: HashSet::new(),
+        };
+        played
+            .ids
+            .extend(seed.library_song.as_ref().map(|song| song.id.clone()));
+        played.keys.extend(Self::key(&seed.artist, &seed.title));
+        played
+    }
+
+    /// Whether `song` is new to the radio, which then holds it.
+    fn take(&mut self, song: &Song) -> bool {
+        let key = Self::key(&song.artist, &song.title);
+        if self.ids.contains(&song.id) || key.as_ref().is_some_and(|key| self.keys.contains(key)) {
+            return false;
+        }
+        self.ids.insert(song.id.clone());
+        self.keys.extend(key);
+        true
+    }
+
+    fn key(artist: &str, title: &str) -> Option<String> {
+        (!title.trim().is_empty()).then(|| seed_normalizer::track_key(artist, title))
+    }
+}
+
 /// Song radio: the parts shared across requests, with each request's resolver handed to
 /// [`SongRadioService::build`].
 pub struct SongRadioService {
@@ -167,15 +203,13 @@ impl SongRadioService {
         }))
         .await;
 
-        // One per song, and never the seed itself.
-        let seed_id = seed.library_song.as_ref().map(|song| song.id.as_str());
-        let mut seen = HashSet::new();
+        // One copy of each song, and never the seed or another copy of it.
+        let mut played = Played::after(seed);
         let mut scored: Vec<(Song, f64)> = picks
             .iter()
             .zip(resolved)
             .filter_map(|(pick, song)| song.map(|song| (song, pick.score)))
-            .filter(|(song, _)| Some(song.id.as_str()) != seed_id)
-            .filter(|(song, _)| seen.insert(song.id.clone()))
+            .filter(|(song, _)| played.take(song))
             .collect();
         // Sound check: a library pick that sounds far from the seed slips down, one that sounds
         // close moves up. It catches a catalog's wrong-mood pick that the other sources missed.

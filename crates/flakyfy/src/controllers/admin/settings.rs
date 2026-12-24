@@ -1155,9 +1155,9 @@ pub fn validate_taste_source(lists: &JsonObject) -> Option<String> {
     match key_of(lists, "TasteSource").and_then(|key| lists.get(&key)) {
         None | Some(Node::Null) => None,
         Some(Node::String(source))
-            if ["LibraryAndDownload", "LibraryOnly", "ChartsOnly"]
+            if super::taste_listeners::SOURCES
                 .iter()
-                .any(|known| known.eq_ignore_ascii_case(source)) =>
+                .any(|(known, _)| known.eq_ignore_ascii_case(source)) =>
         {
             None
         }

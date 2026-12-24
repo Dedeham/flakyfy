@@ -1,5 +1,7 @@
 //! `Flakyfy.Models.Settings.GeneratedPlaylistSettings` (the `GeneratedPlaylists` section).
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 /// Liked Songs' name unless one is set.
@@ -7,6 +9,13 @@ pub const LIKED_SONGS_NAME: &str = "Liked Songs";
 
 /// A taste list's comment unless one is set; "{0}" is the list's name.
 pub const TASTE_COMMENT_FORMAT: &str = "Weil du viel {0} hörst";
+
+/// What TasteMixCount, TasteMixSize, TasteRefreshDays and TasteDownloadsPerWeek are held to, for
+/// the server and for each listener alike.
+pub const TASTE_MIX_COUNTS: RangeInclusive<i32> = 1..=10;
+pub const TASTE_MIX_SIZES: RangeInclusive<i32> = 10..=200;
+pub const TASTE_REFRESH_DAYS: RangeInclusive<i32> = 1..=90;
+pub const TASTE_DOWNLOADS_PER_WEEK: RangeInclusive<i32> = 0..=500;
 
 /// Where a taste list's songs come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
@@ -369,19 +378,23 @@ impl GeneratedPlaylistSettings {
     }
 
     pub fn effective_taste_mix_count(&self) -> i32 {
-        self.taste_mix_count.clamp(1, 10)
+        self.taste_mix_count
+            .clamp(*TASTE_MIX_COUNTS.start(), *TASTE_MIX_COUNTS.end())
     }
 
     pub fn effective_taste_mix_size(&self) -> i32 {
-        self.taste_mix_size.clamp(10, 200)
+        self.taste_mix_size
+            .clamp(*TASTE_MIX_SIZES.start(), *TASTE_MIX_SIZES.end())
     }
 
     pub fn effective_taste_refresh_days(&self) -> i32 {
-        self.taste_refresh_days.clamp(1, 90)
+        self.taste_refresh_days
+            .clamp(*TASTE_REFRESH_DAYS.start(), *TASTE_REFRESH_DAYS.end())
     }
 
     pub fn effective_taste_downloads_per_week(&self) -> i32 {
-        self.taste_downloads_per_week.clamp(0, 500)
+        self.taste_downloads_per_week
+            .clamp(*TASTE_DOWNLOADS_PER_WEEK.start(), *TASTE_DOWNLOADS_PER_WEEK.end())
     }
 
     pub fn effective_taste_min_plays(&self) -> i32 {

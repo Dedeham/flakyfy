@@ -174,6 +174,10 @@ pub struct TrickleJob {
     pub updated_utc: DateTime<Utc>,
     #[serde(with = "datetime::utc_option")]
     pub started_utc: Option<DateTime<Utc>>,
+    /// What queued it on its own ("discover", or "taste..." for a taste list), none for a song
+    /// someone imported: those go first. Absent from the file for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 impl Default for TrickleJob {
@@ -194,6 +198,7 @@ impl Default for TrickleJob {
             queued_utc: datetime::min_value(),
             updated_utc: datetime::min_value(),
             started_utc: None,
+            origin: None,
         }
     }
 }

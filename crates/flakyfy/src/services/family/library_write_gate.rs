@@ -143,6 +143,26 @@ impl LibraryWriteGate {
             && storage_full(&abilities, self.personal.storage_used(&member.username)).is_none())
     }
 
+    /// Where a song queued on its own for `user` (a taste list's) goes: a member's own library
+    /// whatever their music goes to, with no request first; refused for a member who only saves
+    /// songs or whose library is full. The shared library for anyone else, or with Family off.
+    pub fn own_target(&self, user: &str) -> Result<AcquisitionTarget, String> {
+        if !self.settings.current().family.enabled {
+            return Ok(AcquisitionTarget::Shared);
+        }
+        let Some(member) = self.family.member(user.trim()) else {
+            return Ok(AcquisitionTarget::Shared);
+        };
+        let abilities = member.abilities();
+        if abilities.add_to_library == AddToLibrary::SaveOnly {
+            return Err(SAVE_ONLY_MESSAGE.to_string());
+        }
+        match storage_full(&abilities, self.personal.storage_used(&member.username)) {
+            Some(full) => Err(full),
+            None => Ok(AcquisitionTarget::Member(member.username)),
+        }
+    }
+
     /// Where an approved request of `user`'s lands: their own library, or the shared library
     /// when their music goes there.
     pub fn request_target(&self, user: &str) -> AcquisitionTarget {

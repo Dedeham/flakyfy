@@ -388,6 +388,19 @@ async fn import_songs_go_where_the_member_may_add_them() {
         coordinator.import_target("max"),
         Err("Your library is full (2.0 of 1 GB)".to_string())
     );
+    // A taste list's songs are refused the same way, and the owner's stay shared.
+    assert_eq!(
+        coordinator.own_import_target("winters"),
+        Ok(AcquisitionTarget::Shared)
+    );
+    assert_eq!(
+        coordinator.own_import_target("pat"),
+        Err(crate::services::family::library_write_gate::SAVE_ONLY_MESSAGE.to_string())
+    );
+    assert_eq!(
+        coordinator.own_import_target("max"),
+        Err("Your library is full (2.0 of 1 GB)".to_string())
+    );
     drop(chain.world);
 }
 
@@ -722,6 +735,15 @@ async fn music_that_goes_to_shared_lands_there_and_an_approved_song_never_waits_
     );
     assert_eq!(coordinator.import_target("ben"), Ok(AcquisitionTarget::Shared));
     assert_eq!(coordinator.import_target("ria"), Ok(AcquisitionTarget::Shared));
+    // A taste list's songs go to the member's own library whatever their music goes to.
+    assert_eq!(
+        coordinator.own_import_target("ben"),
+        Ok(AcquisitionTarget::Member("ben".into()))
+    );
+    assert_eq!(
+        coordinator.own_import_target("ria"),
+        Ok(AcquisitionTarget::Member("ria".into()))
+    );
     assert_eq!(
         coordinator.import_target("alex"),
         Ok(AcquisitionTarget::Member("alex".into()))

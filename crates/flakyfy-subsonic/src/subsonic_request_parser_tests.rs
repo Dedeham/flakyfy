@@ -244,6 +244,10 @@ fn a_multipart_form_that_cannot_be_read_falls_back_or_reads_nothing() {
     // No boundary: the reader failed before reading, so the body was parsed as a query string.
     let result = extract_all_parameters(&with_body(None, "multipart/form-data", "a=1&b=2"));
     assert_eq!(pairs(&result), [("a", "1"), ("b", "2")]);
+    // That fallback holds no more values than a form may.
+    let many: String = (0..VALUE_COUNT_LIMIT + 10).map(|i| format!("k{i}=v&")).collect();
+    let result = extract_all_parameters(&with_body(None, "multipart/form-data", &many));
+    assert_eq!(result.len(), VALUE_COUNT_LIMIT);
     // A boundary the body never uses: the reader consumed the body, so nothing is left.
     let result = extract_all_parameters(&with_body(
         None,

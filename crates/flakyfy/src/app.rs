@@ -172,6 +172,7 @@ use crate::services::prefetch::{
     AppKeepReadySources, HeardSampleParts, HeardSamples, KeepReadyService, KeepReadyStore, PrefetchParts,
     PrefetchService, PrefetchStore, PrefetchedFiles, PreviewCopies,
 };
+use crate::services::radio::library_radio::{LibraryRadio, SWEEP_EVERY};
 use crate::services::radio::{
     IRadioSource, LastFmRadioSource, ListenBrainzRadioSource, RadioOutcomeStore, RadioSourceSet,
     SongRadioService, SoundsAlikeRadioSource, YouTubeMusicRadioSource,
@@ -2974,6 +2975,8 @@ struct Radio {
     discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
     song_radio: Arc<SongRadioService>,
+    /// Flakyfy's own radio over each listener's library, over the Open Music Graph.
+    library_radio: Arc<LibraryRadio>,
     outcomes: Arc<RadioOutcomeStore>,
     sonic_store: Arc<SonicStore>,
     sonic_worker: Arc<SonicAnalysisWorker>,
@@ -3074,6 +3077,9 @@ impl Radio {
             settings.clone(),
             stores.external_id_registry.clone(),
         ));
+        // Needs `music_graph_store` from the Open Music Graph port (upstream 4c2f30b5).
+        let library_radio = Arc::new(LibraryRadio::new(music_graph_store.clone(), settings.clone()));
+        library_radio.use_plays(state.clone());
         let refresh_queue = Arc::new(LastFmRadioRefreshQueue::new());
         let sessions = Arc::new(LastFmRadioStreamSessionStore::new());
         let cache = Arc::new(match &overrides.radio_cache_dir {
@@ -3178,7 +3184,8 @@ impl Radio {
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
-            .with_discover(discover.clone()),
+            .with_discover(discover.clone())
+            .with_library_radio(library_radio.clone()),
         );
         Radio {
             discover,
@@ -3193,6 +3200,7 @@ impl Radio {
             generated_playlists,
             sources,
             song_radio,
+            library_radio,
             outcomes,
             sonic_store,
             sonic_worker,
@@ -3230,6 +3238,10 @@ impl Radio {
         let outcomes = self.outcomes.clone();
         workers.register("RadioOutcomeStore", move |stopping| {
             outcomes.clone().run_flusher(stopping)
+        });
+        let library_radio = self.library_radio.clone();
+        workers.register("LibraryRadioSweep", move |stopping| {
+            library_radio.clone().run_sweeper(SWEEP_EVERY, stopping)
         });
     }
 }

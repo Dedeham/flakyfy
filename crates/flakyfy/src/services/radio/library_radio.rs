@@ -43,7 +43,6 @@ pub const INDEX_IDLE: TimeDelta = TimeDelta::hours(24);
 pub const SWEEP_EVERY: Duration = Duration::from_secs(60);
 pub const FAILED_WALK_PAUSE: TimeDelta = TimeDelta::minutes(1);
 pub const MAX_PAUSES: usize = 256;
-pub const FIRST_BUILD_WAIT: Duration = Duration::from_millis(400);
 pub const MIX_SLOT_WAIT: Duration = Duration::from_secs(30);
 pub const DRAW_SCAN: usize = 2_000;
 pub const MAX_RADIO_SONGS: usize = 500;
@@ -997,9 +996,6 @@ impl LibraryIndex {
     }
 }
 
-/// The library's change count, which moves when a scan writes.
-pub type LibraryVersion = Arc<dyn Fn() -> u64 + Send + Sync>;
-
 /// Who builds an index: a radio's own walk may make room by dropping the least recently used
 /// indexes; a mix refresh only replaces the listener's own or fills free room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1040,13 +1036,11 @@ pub struct LibraryRadio {
     building: Arc<Semaphore>,
     links: Mutex<Weak<GraphLinks>>,
     plays: OnceLock<Arc<LastFmRadioStateStore>>,
-    library_version: OnceLock<LibraryVersion>,
     walks: AtomicUsize,
     /// The listeners whose last walk left no index: at most [`MAX_PAUSES`], each for
     /// [`FAILED_WALK_PAUSE`].
     pauses: Mutex<Vec<Pause>>,
     byte_budget: usize,
-    first_build_wait: Duration,
 }
 
 /// The one build slot; freed when dropped, however the build ends.
@@ -1069,23 +1063,15 @@ impl LibraryRadio {
             building: Arc::new(Semaphore::new(1)),
             links: Mutex::new(Weak::new()),
             plays: OnceLock::new(),
-            library_version: OnceLock::new(),
             walks: AtomicUsize::new(0),
             pauses: Mutex::new(Vec::new()),
             byte_budget: MAX_INDEXED_BYTES,
-            first_build_wait: FIRST_BUILD_WAIT,
         }
     }
 
     /// The radio with its kept indexes held to `bytes` together.
     pub fn with_byte_budget(mut self, bytes: usize) -> Self {
         self.byte_budget = bytes;
-        self
-    }
-
-    /// The radio waiting up to `wait` for a listener's first index before the blend answers.
-    pub fn with_first_build_wait(mut self, wait: Duration) -> Self {
-        self.first_build_wait = wait;
         self
     }
 
@@ -1126,11 +1112,6 @@ impl LibraryRadio {
         let _ = self.plays.set(plays);
     }
 
-    /// Rebuilds an index (no sooner than [`INDEX_MIN_AGE`]) once `version` moves.
-    pub fn follow_library(&self, version: LibraryVersion) {
-        let _ = self.library_version.set(version);
-    }
-
     /// The mounted graph, when Flakyfy's smart radio is on and counts for something.
     pub fn graph(&self) -> Option<GraphView> {
         graph_enabled(&self.settings).then(|| self.graph.view()).flatten()
@@ -1157,8 +1138,9 @@ impl LibraryRadio {
 
     /// The library's change count now; read before a walk, so a scan during it marks the index
     /// stale.
+    // shortcut: Navidrome gives no change count, so an index goes stale by age only; follow a scan counter once there is one.
     pub fn library_version(&self) -> u64 {
-        self.library_version.get().map_or(0, |version| version())
+        0
     }
 
     /// Takes out the indexes unused for [`INDEX_IDLE`] and the ones of a graph no longer mounted,
@@ -1202,16 +1184,6 @@ impl LibraryRadio {
         index
     }
 
-    /// The listener's index; for a listener with none yet, the one the running build installs, if
-    /// it is done within the first build wait ([`FIRST_BUILD_WAIT`]).
-    pub async fn index_soon(&self, listener: &str) -> Option<Arc<LibraryIndex>> {
-        if let Some(index) = self.index(listener, Utc::now()) {
-            return Some(index);
-        }
-        drop(tokio::time::timeout(self.first_build_wait, self.building.acquire()).await);
-        self.index(listener, Utc::now())
-    }
-
     #[cfg(test)]
     pub(crate) fn graph_store(&self) -> &Arc<OpenMusicGraphStore> {
         &self.graph
@@ -1243,23 +1215,6 @@ impl LibraryRadio {
         drop(indexes);
         drop(gone);
         on && old
-    }
-
-    /// Whether a radio for `seed_song` should start a fresh walk: the index is [`Self::stale`],
-    /// or it is older than [`INDEX_MIN_AGE`] and lacks the seed, a song newer than it. A seed it
-    /// leaves out (one star), or one past the songs a capped walk read, never starts a walk.
-    pub fn needs_rebuild(&self, listener: &str, seed_song: Option<&str>, now: DateTime<Utc>) -> bool {
-        if self.stale(listener, now) {
-            return true;
-        }
-        seed_song.is_some_and(|id| {
-            self.index(listener, now).is_some_and(|index| {
-                !index.contains(id)
-                    && !index.left_out(id)
-                    && !index.truncated()
-                    && now - index.built > INDEX_MIN_AGE
-            })
-        })
     }
 
     /// How many library walks have started since the server started.
@@ -1380,7 +1335,7 @@ impl LibraryRadio {
     /// Starts a walk of the listener's library, a page at a time, that installs a fresh index; None
     /// when an index is being built already, and for a minute after a walk of theirs that failed or
     /// read no song ([`FAILED_WALK_PAUSE`]). The build slot is taken before this returns, so
-    /// [`Self::index_soon`] waits for the walk. A walk that fails part way keeps the index they have.
+    /// a mix refresh waits for the walk. A walk that fails part way keeps the index they have.
     pub fn rebuild(
         self: &Arc<Self>,
         listener: &str,

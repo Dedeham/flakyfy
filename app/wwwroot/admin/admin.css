@@ -3854,3 +3854,249 @@ textarea.set-input.layout-template {
 .health-why > summary::-webkit-details-marker { display: none; }
 .health-why-open { color: rgb(var(--accent-rgb)); text-decoration: underline; }
 .health-why > summary:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: 2px; }
+
+/* The Music Graph card on the Radio page: its status, Update now, and its schedule. */
+.music-graph-status-row {
+  align-items: flex-start;
+}
+.music-graph-status-row.sub::before {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.music-graph-status-row .set-info {
+  flex: 1 1 auto;
+  min-width: 34ch;
+}
+.music-graph-status-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-m);
+}
+.music-graph-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: var(--t-label);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  background: var(--nest);
+  color: var(--text-secondary);
+  box-shadow: var(--nest-rim);
+}
+.music-graph-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.music-graph-pill.is-ok {
+  background: var(--good-wash);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 32%, transparent);
+}
+.music-graph-pill.is-ok::before {
+  background: var(--good);
+}
+.music-graph-pill.is-busy {
+  background: var(--accent-wash);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.music-graph-pill.is-busy::before {
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.music-graph-pill.is-warn {
+  background: var(--warn-wash);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+}
+.music-graph-pill.is-warn::before {
+  background: var(--warn);
+}
+.music-graph-pill.is-bad {
+  background: var(--bad-wash);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.music-graph-pill.is-bad::before {
+  background: var(--bad);
+}
+.music-graph-pill.is-off {
+  background: var(--nest);
+  color: var(--text-muted);
+  box-shadow: var(--nest-rim);
+}
+.music-graph-pill.is-off::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-muted);
+}
+.music-graph-status-copy {
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+.music-graph-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s-l);
+  overflow: hidden;
+  margin-top: var(--s-xs);
+  font-size: var(--t-label);
+  line-height: 1.45;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.music-graph-metrics > span {
+  position: relative;
+  white-space: nowrap;
+}
+.music-graph-metrics > span + span::before {
+  content: "\00B7";
+  position: absolute;
+  left: calc(-1 * var(--s-l));
+  width: var(--s-l);
+  text-align: center;
+}
+.music-graph-note,
+.music-graph-issue {
+  position: relative;
+  margin: var(--s-l) 0 0;
+  padding-left: 22px;
+  max-width: 62ch;
+  font-size: var(--t-meta);
+  line-height: 1.5;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.music-graph-note:not([hidden]) + .music-graph-issue {
+  margin-top: var(--s-xs);
+}
+.music-graph-note::before,
+.music-graph-issue::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 15px;
+  height: 15px;
+  background: var(--accent);
+  -webkit-mask: var(--glyph-info) center / contain no-repeat;
+  mask: var(--glyph-info) center / contain no-repeat;
+}
+.music-graph-note.is-warn::before,
+.music-graph-issue::before {
+  background: var(--warn);
+  -webkit-mask-image: var(--glyph-warning);
+  mask-image: var(--glyph-warning);
+}
+.music-graph-actions {
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 1;
+  gap: var(--s-s);
+  margin-top: calc((var(--t-body) * 1.35 - 34px) / 2);
+}
+.music-graph-actions > .inline-note {
+  align-items: flex-start;
+  max-width: 32ch;
+  overflow-wrap: anywhere;
+}
+.music-graph-actions > .inline-note .icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.music-graph-actions .btn.is-busy .icon {
+  animation: spin 0.9s linear infinite;
+}
+.music-graph-details > summary {
+  list-style: none;
+  user-select: none;
+}
+.music-graph-details > summary::-webkit-details-marker {
+  display: none;
+}
+.music-graph-details > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--t-swap) var(--ease);
+}
+.music-graph-details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.music-graph-quiet-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(132px, 180px));
+  gap: var(--s-l);
+  max-width: 100%;
+}
+.music-graph-quiet-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-xs);
+  min-width: 0;
+}
+.music-graph-quiet-label {
+  font-size: var(--t-label);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.music-graph-quiet-field .set-input {
+  width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 480px) {
+  .music-graph-status-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-l);
+  }
+  .music-graph-status-row .set-info {
+    min-width: 0;
+  }
+  .music-graph-actions {
+    align-items: flex-start;
+    margin-top: 0;
+  }
+  .music-graph-quiet-pair {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .music-graph-status-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-l);
+  }
+  .music-graph-status-row .set-info {
+    min-width: 0;
+  }
+  .music-graph-actions {
+    align-items: flex-start;
+    margin-top: 0;
+  }
+  .music-graph-quiet-pair {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .music-graph-pill.is-busy::before,
+  .music-graph-actions .btn.is-busy .icon {
+    animation: none;
+  }
+  .music-graph-details > summary::before {
+    transition: none;
+  }
+}

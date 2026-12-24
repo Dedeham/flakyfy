@@ -235,8 +235,8 @@ impl Tally {
 }
 
 /// [`taste`] from any rows, the library walk's included.
-pub fn taste_of(
-    rows: impl IntoIterator<Item = Row<'_>>,
+pub fn taste_of<'a>(
+    rows: impl IntoIterator<Item = Row<'a>>,
     settings: &GeneratedPlaylistSettings,
     previous: &[String],
 ) -> Vec<Bucket> {

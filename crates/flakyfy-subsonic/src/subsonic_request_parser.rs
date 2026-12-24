@@ -114,18 +114,23 @@ pub fn join_values(values: &[String]) -> String {
 /// The query string by the rules in the module docs. The text is the query without its `?`;
 /// a second `?` is part of the first key.
 pub fn parse_query(raw: &str) -> StringValuesCollection {
+    parse_segments(raw, usize::MAX)
+}
+
+/// The same parse, after dropping one leading `?`. The form reader's fallback parses a body this
+/// way, and like the form reader it reads at most `VALUE_COUNT_LIMIT` values: a 30 MB body of
+/// millions of keys would otherwise take gigabytes to hold.
+pub fn parse_query_helpers(text: &str) -> StringValuesCollection {
+    parse_segments(text.strip_prefix('?').unwrap_or(text), VALUE_COUNT_LIMIT)
+}
+
+fn parse_segments(raw: &str, limit: usize) -> StringValuesCollection {
     let mut collection = StringValuesCollection::new();
-    for segment in raw.split('&').filter(|s| !s.is_empty()) {
+    for segment in raw.split('&').filter(|s| !s.is_empty()).take(limit) {
         let (name, value) = segment.split_once('=').unwrap_or((segment, ""));
         collection.append(decode_component(name), decode_component(value));
     }
     collection
-}
-
-/// The same parse, after dropping one leading `?`. The form reader's fallback parses a body this
-/// way.
-pub fn parse_query_helpers(text: &str) -> StringValuesCollection {
-    parse_query(text.strip_prefix('?').unwrap_or(text))
 }
 
 /// `+` as a space, then [`unescape_data_string`].

@@ -65,6 +65,9 @@ pub use flakyfy_core::library::generated_playlist_service::GeneratedPlaylist;
 use super::artist_country::{ArtistCountryLookup, CountryLibrary};
 use super::chart_playlist_service::{ChartPlaylistService, assemble, passes};
 use super::for_you_lists::{CatalogSeed, Entry, NewReleasesBuilder, mint};
+use super::taste_listener_store::{
+    DetectedBucket, EffectiveTaste, TasteListenerStore, bucket_key, effective,
+};
 use crate::services::common::{TopSong, TopSongsService};
 use crate::services::discover::DiscoverWeekly;
 use crate::services::family::{FamilyStore, kid_filter};
@@ -168,41 +171,6 @@ impl Drop for Drawing<'_> {
         }
         self.service.save_draws();
     }
-}
-
-/// What the admin set for one listener's taste lists, over the server's: None follows the server.
-/// `pinned` and `blocked` hold bucket keys, with or without "taste:" ("hip-hop@dach").
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ListenerTaste {
-    pub taste_mixes: Option<bool>,
-    pub count: Option<i32>,
-    pub size: Option<i32>,
-    pub refresh_days: Option<i32>,
-    pub source: Option<TasteSource>,
-    pub downloads_per_week: Option<i32>,
-    pub auto_downloads: Option<bool>,
-    pub pinned: Vec<String>,
-    pub blocked: Vec<String>,
-    /// "key=Name" pairs as TasteNames writes them, ahead of the server's.
-    pub names: Option<String>,
-    /// A comment format as TasteCommentFormat writes it.
-    pub comment: Option<String>,
-}
-
-/// What a refresh found of one listener's taste, for the admin dashboard.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TasteDetected {
-    /// The buckets their listening makes, largest first, before pins and blocks.
-    pub buckets: Vec<String>,
-    /// Average hours a week over the last 90 days; None when the listening log cannot say.
-    pub hours_per_week: Option<f64>,
-    pub profile_ready: bool,
-}
-
-/// Each listener's taste settings, and where what their refresh found is kept.
-pub trait TasteListeners: Send + Sync {
-    fn taste(&self, username: &str) -> ListenerTaste;
-    fn record_detected(&self, username: &str, detected: TasteDetected);
 }
 
 /// Liked Songs as one read of the hearted songs gives it: the row and its songs.
@@ -349,8 +317,9 @@ pub struct GeneratedPlaylistService {
     listening: Option<Arc<ListeningLog>>,
     /// Songs Last.fm tags with a genre, for a taste list whose genre has no chart.
     recommendations: Option<Arc<LastFmRadioRecommendationService>>,
-    /// Each listener's taste settings. Unset: the server's for everyone.
-    taste_listeners: OnceLock<Arc<dyn TasteListeners>>,
+    /// Each listener's taste choices, and what their refresh found. Unset: the server's
+    /// settings for everyone.
+    taste_listeners: OnceLock<Arc<TasteListenerStore>>,
     /// Where songs for the taste lists are queued, into each listener's own library. Unset:
     /// none are fetched.
     taste_queue: OnceLock<Arc<TrickleQueue>>,
@@ -453,8 +422,8 @@ impl GeneratedPlaylistService {
         self
     }
 
-    /// Each listener's taste settings. Once only.
-    pub fn use_taste_listeners(&self, listeners: Arc<dyn TasteListeners>) {
+    /// Each listener's taste choices. Once only.
+    pub fn use_taste_listeners(&self, listeners: Arc<TasteListenerStore>) {
         let _ = self.taste_listeners.set(listeners);
     }
 
@@ -468,55 +437,20 @@ impl GeneratedPlaylistService {
         let _ = self.charts.set((top_songs, chart_playlists));
     }
 
-    /// The listener's taste settings: the server's, with what the admin set for them.
-    pub fn taste_settings(&self, username: &str) -> (GeneratedPlaylistSettings, ListenerTaste) {
-        let mut settings = self.settings.current().generated_playlists.clone();
-        let mine = self
+    /// The listener's taste lists' settings: the server's, with the dashboard's choices for
+    /// them.
+    fn taste_of(&self, username: &str) -> EffectiveTaste {
+        let row = self
             .taste_listeners
             .get()
-            .map(|listeners| listeners.taste(username))
-            .unwrap_or_default();
-        if let Some(on) = mine.taste_mixes {
-            settings.taste_mixes = on;
-        }
-        if let Some(count) = mine.count {
-            settings.taste_mix_count = count;
-        }
-        if let Some(size) = mine.size {
-            settings.taste_mix_size = size;
-        }
-        if let Some(days) = mine.refresh_days {
-            settings.taste_refresh_days = days;
-        }
-        if let Some(source) = mine.source {
-            settings.taste_source = source;
-        }
-        if let Some(cap) = mine.downloads_per_week {
-            settings.taste_downloads_per_week = cap;
-        }
-        // The listener's names are found first, so they win over the server's.
-        if let Some(names) = mine.names.as_deref().filter(|names| !names.trim().is_empty()) {
-            settings.taste_names = format!("{names};{}", settings.taste_names);
-        }
-        if let Some(comment) = mine
-            .comment
-            .as_deref()
-            .filter(|comment| !comment.trim().is_empty())
-        {
-            settings.taste_comment_format = comment.to_string();
-        }
-        (settings, mine)
+            .and_then(|listeners| listeners.get(username));
+        effective(row.as_ref(), &self.settings.current().generated_playlists)
     }
 
-    /// The listener's taste settings changed: their lists are made again at their next listing.
-    pub fn taste_changed(&self, username: &str) {
-        let user = user_key(username);
-        let mut state = self.state.lock();
-        if let Some(mixes) = state.users.get_mut(&user) {
-            // Kinds that match nothing make the counts stale.
-            mixes.kinds.clear();
-        }
-        state.last_attempt.remove(&user);
+    /// A taste list's comment for this listener: their own, else TasteCommentFormat's.
+    pub fn taste_comment(&self, username: &str, name: &str) -> String {
+        self.taste_of(username)
+            .comment(name, &self.settings.current().generated_playlists)
     }
 
     /// The service with what New Releases needs.
@@ -695,7 +629,7 @@ impl GeneratedPlaylistService {
             || !(mixes_on(&settings)
                 || settings.any_for_you()
                 || self.discover_on()
-                || taste_mixes_on(&self.taste_settings(username).0))
+                || self.taste_of(username).on)
         {
             return Vec::new();
         }
@@ -709,11 +643,20 @@ impl GeneratedPlaylistService {
             .discover
             .as_ref()
             .is_some_and(|discover| discover.wanted(username, now));
+        // A dashboard save changed the listener's taste choices: their lists are made again now.
+        let taste_due = self
+            .taste_listeners
+            .get()
+            .is_some_and(|listeners| listeners.take_due(username));
         let (known, due) = {
             let mut state = self.state.lock();
+            if taste_due {
+                state.last_attempt.remove(&user);
+            }
             let current = state.users.get(&user);
             let known = current.is_some();
             let due = (weekly_due
+                || taste_due
                 || current.is_none_or(|current| {
                     is_stale(
                         current,
@@ -843,8 +786,8 @@ impl GeneratedPlaylistService {
         let start = DateTime::UNIX_EPOCH + TimeDelta::hours(period * i64::from(hours));
         let end = start + TimeDelta::hours(i64::from(hours));
         // Read before the state is locked: the listener's own settings have their own lock.
-        let (mine, _) = self.taste_settings(username);
-        let (_, taste_start, taste_end) = taste_period(now_utc, mine.effective_taste_refresh_days());
+        let mine = self.taste_of(username);
+        let (_, taste_start, taste_end) = taste_period(now_utc, mine.refresh_days);
 
         let state = self.state.lock();
         let Some(mixes) = state.users.get(&user) else {
@@ -878,10 +821,10 @@ impl GeneratedPlaylistService {
         let tastes: Vec<GeneratedPlaylist> = mixes
             .taste_mixes
             .iter()
-            .filter(|_| taste_mixes_on(&mine))
+            .filter(|_| mine.on)
             .filter(|(_, mix)| !mix.songs.is_empty())
             .map(|(key, mix)| {
-                let name = taste::name(&bucket_of(key, mix), &mine);
+                let name = mine.name(&bucket_of(key, mix), settings);
                 GeneratedPlaylist {
                     id: playlist_id(username, key),
                     key: key.clone(),
@@ -1005,7 +948,7 @@ impl GeneratedPlaylistService {
             .library_radio
             .as_ref()
             .map_or(0, |radio| radio.library_version());
-        let taste_on = taste_mixes_on(&self.taste_settings(username).0);
+        let taste_on = self.taste_of(username).on;
         let library = if settings.any_for_you()
             || countries_on
             || years_on
@@ -1203,7 +1146,13 @@ impl GeneratedPlaylistService {
         let previous = before
             .map(|before| before.taste_mixes.clone())
             .unwrap_or_default();
-        let (settings, mine) = self.taste_settings(username);
+        let settings = self.settings.current().generated_playlists.clone();
+        let mine = self.taste_of(username);
+        // The buckets are cut to the listener's own count.
+        let counted = GeneratedPlaylistSettings {
+            taste_mix_count: mine.count,
+            ..settings.clone()
+        };
         let Some(library) = library else {
             return Ok(previous);
         };
@@ -1224,7 +1173,7 @@ impl GeneratedPlaylistService {
                 &plays,
                 now,
                 |play| countries.of(&play.song_id, &play.artist),
-                &settings,
+                &counted,
                 &shown,
             );
             let hours = taste::hours_per_week(&plays, now, taste::WINDOW_DAYS);
@@ -1247,24 +1196,26 @@ impl GeneratedPlaylistService {
                 }
             });
             let buckets = if ready {
-                taste::taste_of(rows, &settings, &shown)
+                taste::taste_of(rows, &counted, &shown)
             } else {
                 Vec::new()
             };
             (buckets, ready, None)
         };
         if let Some(listeners) = self.taste_listeners.get() {
-            listeners.record_detected(
-                username,
-                TasteDetected {
-                    buckets: detected.iter().map(|bucket| bucket.key.clone()).collect(),
-                    hours_per_week: hours,
-                    profile_ready: ready,
-                },
-            );
+            let found = detected
+                .iter()
+                .map(|bucket| DetectedBucket {
+                    key: bucket.key.clone(),
+                    name: mine.name(bucket, &settings),
+                    share: bucket.share,
+                    plays: bucket.plays,
+                })
+                .collect();
+            listeners.record_detected(username, None, found, hours, ready);
         }
 
-        let blocked: Vec<String> = mine.blocked.iter().map(|key| bucket_key(key)).collect();
+        let blocked: Vec<String> = mine.blocked.iter().filter_map(|key| bucket_key(key)).collect();
         let mut chosen: Vec<Bucket> = mine.pinned.iter().filter_map(|key| pinned_bucket(key)).collect();
         let pinned = chosen.len();
         for bucket in detected {
@@ -1274,22 +1225,16 @@ impl GeneratedPlaylistService {
             }
         }
         chosen.retain(|bucket| !blocked.contains(&bucket.key));
-        chosen.truncate(pinned.max(usize::try_from(settings.effective_taste_mix_count()).unwrap_or(1)));
+        chosen.truncate(pinned.max(usize::try_from(mine.count).unwrap_or(1)));
 
         let explicit = self.explicit_filter_now(username);
-        let cap = settings.effective_taste_downloads_per_week();
-        let queue = self.taste_queue.get().filter(|_| {
-            settings.taste_source != TasteSource::LibraryOnly
-                && mine.auto_downloads != Some(false)
-                && cap > 0
-                && hours
-                    .is_some_and(|hours| hours >= f64::from(settings.effective_taste_active_hours_per_week()))
-        });
-        let charts_only = settings.taste_source == TasteSource::ChartsOnly;
-        let (period, _, _) = taste_period(now, settings.effective_taste_refresh_days());
-        let size = usize::try_from(settings.effective_taste_mix_size()).unwrap_or(0);
+        let cap = mine.downloads_per_week;
+        let queue = self.taste_queue.get().filter(|_| mine.may_download(hours));
+        let charts_only = mine.source == TasteSource::ChartsOnly;
+        let (period, _, _) = taste_period(now, mine.refresh_days);
+        let size = usize::try_from(mine.size).unwrap_or(0);
         let most = settings.effective_max_per_artist();
-        let rule = format!("{period}|{size}|{most}|{:?}|{explicit:?}", settings.taste_source);
+        let rule = format!("{period}|{size}|{most}|{:?}|{explicit:?}", mine.source);
         let owned = library_keys(library);
         let ids: HashSet<&str> = library.iter().filter_map(|song| str_of(song, "id")).collect();
         let mut mixes: IndexMap<String, TasteMix> = IndexMap::new();
@@ -3002,18 +2947,9 @@ fn bucket_of(key: &str, mix: &TasteMix) -> Bucket {
     }
 }
 
-/// A bucket key as the admin may write it ("Hip-Hop@DACH", "taste:pop") as the taste lists do.
-fn bucket_key(key: &str) -> String {
-    let key = key.trim().to_lowercase();
-    match key.strip_prefix(TASTE_PREFIX) {
-        Some(_) => key,
-        None => format!("{TASTE_PREFIX}{key}"),
-    }
-}
-
 /// The bucket an admin pinned, by its key; None for a genre the taste lists do not know.
 fn pinned_bucket(key: &str) -> Option<Bucket> {
-    let key = bucket_key(key);
+    let key = bucket_key(key)?;
     let rest = key.strip_prefix(TASTE_PREFIX).unwrap_or_default();
     let (genre, region) = match rest.split_once('@') {
         Some((genre, region)) => (genre, Some(region_from(region)?)),

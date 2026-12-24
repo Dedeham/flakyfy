@@ -6,10 +6,10 @@
 //! A song that could not be found is tried again after two weeks, since what Soulseek has
 //! changes; one someone skipped stays skipped until they ask for it again.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use flakyfy_core::common::Clock;
 use flakyfy_core::common::dotnet::{eq_ignore_case, ordinal_ignore_case_key, to_lower_invariant};
 use flakyfy_core::common::song_identity::SongIdentity;
@@ -40,6 +40,26 @@ pub struct TrickleFile {
     pub paused: Vec<String>,
     #[serde(with = "datetime::utc_option")]
     pub last_start_utc: Option<DateTime<Utc>>,
+    /// Songs queued on their own this week per person ([`TrickleQueue::queue_auto`]), by lowercase
+    /// name. Absent from the file while empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub auto_weeks: BTreeMap<String, AutoWeek>,
+}
+
+/// How many songs one person had queued on their own in one ISO week ("2026-W52"). Counted as
+/// they are queued, so a song cleared or cancelled later still counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct AutoWeek {
+    #[serde(deserialize_with = "null_as_default")]
+    pub week: String,
+    pub count: i32,
+}
+
+/// The ISO week `at` falls in, as "2026-W52".
+pub fn week_key(at: DateTime<Utc>) -> String {
+    let week = at.iso_week();
+    format!("{}-W{:02}", week.year(), week.week())
 }
 
 /// The same shape over the queue's own jobs, for writing without a copy.
@@ -50,6 +70,8 @@ struct FileRef<'a> {
     paused: Vec<&'a String>,
     #[serde(with = "datetime::utc_option")]
     last_start_utc: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auto_weeks: Option<&'a BTreeMap<String, AutoWeek>>,
 }
 
 /// The file as the queue starts from it: a job running when Flakyfy stopped is queued again (the
@@ -80,6 +102,7 @@ struct State {
     /// The song `take_next` handed out that has not begun its attempt yet: it is still being
     /// checked, so taking back its list, or skipping it, takes it back too.
     checking: Option<String>,
+    auto_weeks: BTreeMap<String, AutoWeek>,
 }
 
 /// The queue itself.
@@ -108,6 +131,7 @@ impl TrickleQueue {
             last_start: None,
             start_before: None,
             checking: None,
+            auto_weeks: BTreeMap::new(),
         };
         if let Some(path) = path.as_deref().filter(|p| p.exists()) {
             let file = load(path);
@@ -122,6 +146,7 @@ impl TrickleQueue {
                 }
             }
             state.last_start = file.last_start_utc;
+            state.auto_weeks = file.auto_weeks;
         }
         TrickleQueue {
             path,
@@ -142,45 +167,59 @@ impl TrickleQueue {
     /// Queues the songs not already queued, running, fetched or skipped. A song not found two
     /// weeks ago or more is queued again. Answers how many were queued.
     pub fn add<'a>(&self, owner: &str, tracks: impl IntoIterator<Item = &'a ImportTrack>) -> i32 {
+        self.add_from(owner, tracks, None)
+    }
+
+    /// [`Self::add`] with what queued the songs: `origin` none for an import, else what queued
+    /// them on their own ("discover"), so they wait behind the person's imports.
+    pub fn add_from<'a>(
+        &self,
+        owner: &str,
+        tracks: impl IntoIterator<Item = &'a ImportTrack>,
+        origin: Option<&str>,
+    ) -> i32 {
         let now = self.now();
         let mut state = self.state.lock();
-        let mut added = 0;
-        let mut seen: Vec<&str> = Vec::new();
-        for track in tracks {
-            if seen.contains(&track.key.as_str()) {
-                continue;
-            }
-            seen.push(&track.key);
-            if track.key.trim().is_empty() {
-                continue;
-            }
-            let key = key_of(owner, &track.key);
-            if let Some(existing) = state.jobs.get(&key) {
-                let stale = existing.state == import_track_states::NOT_FOUND
-                    && now - existing.updated_utc >= RETRY_NOT_FOUND_AFTER;
-                if !stale {
-                    continue;
-                }
-            }
-            state.jobs.set(
-                key,
-                TrickleJob {
-                    owner: owner.to_string(),
-                    key: track.key.clone(),
-                    title: track.title.clone(),
-                    artist: track.artist.clone(),
-                    album: track.album.clone(),
-                    seconds: track.seconds,
-                    isrc: track.isrc.clone(),
-                    state: import_track_states::QUEUED.to_string(),
-                    queued_utc: now,
-                    updated_utc: now,
-                    ..Default::default()
+        let added = add_locked(&mut state, now, owner, tracks, origin, usize::MAX);
+        if added > 0 {
+            self.write(&state);
+        }
+        added as i32
+    }
+
+    /// Queues songs on their own for `owner` (a taste list's), as [`Self::add_from`] with
+    /// `origin`, while fewer than `weekly_cap` were queued this way for them this ISO week; the
+    /// rest are left out. The count is kept apart from the jobs, so clearing or cancelling songs
+    /// frees no room. Answers how many were queued.
+    pub async fn queue_auto(
+        &self,
+        owner: &str,
+        tracks: Vec<ImportTrack>,
+        origin: &str,
+        weekly_cap: i32,
+    ) -> usize {
+        let now = self.now();
+        let week = week_key(now);
+        let mut state = self.state.lock();
+        let who = to_lower_invariant(owner);
+        let used = state
+            .auto_weeks
+            .get(&who)
+            .filter(|counted| counted.week == week)
+            .map_or(0, |counted| counted.count);
+        let room = usize::try_from(weekly_cap.max(0) - used).unwrap_or(0);
+        if room == 0 {
+            return 0;
+        }
+        let added = add_locked(&mut state, now, owner, &tracks, Some(origin), room);
+        if added > 0 {
+            state.auto_weeks.insert(
+                who,
+                AutoWeek {
+                    week,
+                    count: used + added as i32,
                 },
             );
-            added += 1;
-        }
-        if added > 0 {
             self.write(&state);
         }
         added
@@ -234,8 +273,9 @@ impl TrickleQueue {
     }
 
     /// The next song, now running, or None. People take turns: the one whose last song started
-    /// longest ago goes next, so one long list cannot keep everyone else waiting. Paused people
-    /// are passed over.
+    /// longest ago goes next, so one long list cannot keep everyone else waiting. Within a
+    /// person's turn, the songs they imported go before the ones queued on their own (an
+    /// `origin`). Paused people are passed over.
     pub fn take_next(&self) -> Option<TrickleJob> {
         self.take_next_where(|_| true)
     }
@@ -254,7 +294,7 @@ impl TrickleQueue {
                 .max()
                 .unwrap_or_else(datetime::min_value)
         };
-        let mut queued: Vec<(DateTime<Utc>, DateTime<Utc>, String)> = state
+        let mut queued: Vec<(DateTime<Utc>, bool, DateTime<Utc>, String)> = state
             .jobs
             .iter()
             .filter(|(_, job)| {
@@ -262,11 +302,18 @@ impl TrickleQueue {
                     && !state.paused.contains_key(&ordinal_ignore_case_key(&job.owner))
                     && may_go(job)
             })
-            .map(|(key, job)| (last_by_owner(&state, &job.owner), job.queued_utc, key.clone()))
+            .map(|(key, job)| {
+                (
+                    last_by_owner(&state, &job.owner),
+                    job.origin.is_some(),
+                    job.queued_utc,
+                    key.clone(),
+                )
+            })
             .collect();
         // Stable, as OrderBy and ThenBy are.
-        queued.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        let (_, _, key) = queued.into_iter().next()?;
+        queued.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let (_, _, _, key) = queued.into_iter().next()?;
         let job = state.jobs.get_mut(&key)?;
         job.state = import_track_states::DOWNLOADING.to_string();
         job.detail = None;
@@ -559,6 +606,23 @@ impl TrickleQueue {
         taken.len() as i32
     }
 
+    /// Takes back one person's queued songs that `origin` queued, as [`Self::cancel_queued`]
+    /// does. Answers how many.
+    pub fn cancel_origin(&self, owner: &str, origin: &str) -> i32 {
+        let keys: Vec<String> = self
+            .state
+            .lock()
+            .jobs
+            .values()
+            .filter(|job| eq_ignore_case(&job.owner, owner) && job.origin.as_deref() == Some(origin))
+            .map(|job| job.key.clone())
+            .collect();
+        if keys.is_empty() {
+            return 0;
+        }
+        self.cancel_queued(owner, Some(&keys))
+    }
+
     // Called with the lock held.
     fn write(&self, state: &State) {
         if let Some(path) = &self.path {
@@ -566,10 +630,64 @@ impl TrickleQueue {
                 jobs: state.jobs.values().collect(),
                 paused: state.paused.values().collect(),
                 last_start_utc: state.last_start,
+                auto_weeks: (!state.auto_weeks.is_empty()).then_some(&state.auto_weeks),
             };
             super::save(path, &file, "the trickle queue");
         }
     }
+}
+
+// Called with the lock held. Queues at most `limit` of the songs not already queued, running,
+// fetched or skipped, a song not found two weeks ago or more again, and answers how many.
+fn add_locked<'a>(
+    state: &mut State,
+    now: DateTime<Utc>,
+    owner: &str,
+    tracks: impl IntoIterator<Item = &'a ImportTrack>,
+    origin: Option<&str>,
+    limit: usize,
+) -> usize {
+    let mut added = 0;
+    let mut seen: Vec<&str> = Vec::new();
+    for track in tracks {
+        if added >= limit {
+            break;
+        }
+        if seen.contains(&track.key.as_str()) {
+            continue;
+        }
+        seen.push(&track.key);
+        if track.key.trim().is_empty() {
+            continue;
+        }
+        let key = key_of(owner, &track.key);
+        if let Some(existing) = state.jobs.get(&key) {
+            let stale = existing.state == import_track_states::NOT_FOUND
+                && now - existing.updated_utc >= RETRY_NOT_FOUND_AFTER;
+            if !stale {
+                continue;
+            }
+        }
+        state.jobs.set(
+            key,
+            TrickleJob {
+                owner: owner.to_string(),
+                key: track.key.clone(),
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+                seconds: track.seconds,
+                isrc: track.isrc.clone(),
+                state: import_track_states::QUEUED.to_string(),
+                queued_utc: now,
+                updated_utc: now,
+                origin: origin.map(str::to_string),
+                ..Default::default()
+            },
+        );
+        added += 1;
+    }
+    added
 }
 
 // Called with the lock held. Fetched songs go after a week; the list itself says they are there.

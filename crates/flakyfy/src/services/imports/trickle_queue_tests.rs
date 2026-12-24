@@ -412,3 +412,91 @@ fn a_song_whose_check_failed_is_left_alone_by_cancel_and_skip() {
         import_track_states::NOT_FOUND
     );
 }
+
+#[test]
+fn a_persons_imports_go_before_the_songs_queued_on_their_own_and_people_still_take_turns() {
+    let (now, clock) = moving_clock();
+    let queue = TrickleQueue::default();
+    queue.set_clock(clock);
+    queue.add_from("alice", &[song("auto1"), song("auto2")], Some("discover"));
+    *now.lock() += TimeDelta::seconds(1);
+    queue.add("alice", &[song("mine")]);
+    *now.lock() += TimeDelta::seconds(1);
+    queue.add("bob", &[song("b1")]);
+
+    let next = || {
+        *now.lock() += TimeDelta::minutes(1);
+        let job = queue.take_next().expect("a job");
+        queue.update(&job.owner, &job.key, |j| {
+            j.state = import_track_states::DONE.into()
+        });
+        job.key
+    };
+    // Alice's import first though it was queued later, then Bob's turn, then her own.
+    assert_eq!(next(), "mine");
+    assert_eq!(next(), "b1");
+    assert_eq!(next(), "auto1");
+    assert_eq!(next(), "auto2");
+}
+
+#[test]
+fn cancelling_an_origin_takes_back_only_its_queued_songs() {
+    let queue = TrickleQueue::default();
+    queue.add_from("alice", &[song("t1"), song("t2")], Some("taste:pop"));
+    queue.add_from("alice", &[song("d1")], Some("discover"));
+    queue.add("alice", &[song("mine")]);
+    queue.add_from("bob", &[song("t1")], Some("taste:pop"));
+    assert_eq!(queue.cancel_origin("alice", "taste:pop"), 2);
+    let left: Vec<String> = queue
+        .snapshot(Some("alice"))
+        .into_iter()
+        .map(|job| job.key)
+        .collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&"d1".to_string()) && left.contains(&"mine".to_string()));
+    assert_eq!(queue.snapshot(Some("bob")).len(), 1);
+}
+
+#[tokio::test]
+async fn songs_queued_on_their_own_stop_at_the_weekly_cap_until_the_week_turns() {
+    let (now, clock) = moving_clock();
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("imports-trickle.json");
+    let queue = TrickleQueue::new(Some(path.clone()));
+    queue.set_clock(clock);
+    let songs =
+        |from: usize, to: usize| -> Vec<ImportTrack> { (from..to).map(|n| song(&format!("s{n}"))).collect() };
+    assert_eq!(queue.queue_auto("Alice", songs(0, 3), "taste", 5).await, 3);
+    assert_eq!(
+        queue.get("alice", "s0").expect("s0").origin.as_deref(),
+        Some("taste")
+    );
+    // Songs already queued are not counted again; only two more fit this week.
+    assert_eq!(queue.queue_auto("alice", songs(0, 6), "taste", 5).await, 2);
+    // Clearing songs frees no room: the count is kept apart from the jobs.
+    assert_eq!(queue.cancel_origin("alice", "taste"), 5);
+    assert_eq!(queue.queue_auto("alice", songs(10, 12), "taste", 5).await, 0);
+    // Someone else has their own count, and imports are never capped.
+    assert_eq!(queue.queue_auto("bob", songs(0, 2), "taste", 5).await, 2);
+    assert_eq!(queue.add("alice", &songs(20, 30)), 10);
+    // The count is kept across a restart.
+    let again = TrickleQueue::new(Some(path));
+    let (later, clock) = moving_clock();
+    again.set_clock(clock);
+    assert_eq!(again.queue_auto("alice", songs(10, 12), "taste", 5).await, 0);
+    // A new ISO week (start() is a Sunday) starts the count again.
+    *later.lock() += TimeDelta::days(1);
+    *now.lock() += TimeDelta::days(1);
+    assert_eq!(again.queue_auto("alice", songs(10, 20), "taste", 5).await, 5);
+    assert_eq!(week_key(start()), "2026-W40");
+}
+
+#[test]
+fn a_job_and_a_file_written_before_origins_read_as_imports() {
+    let job: TrickleJob = serde_json::from_str(r#"{"Owner":"a","Key":"k","State":"queued"}"#).expect("reads");
+    assert_eq!(job.origin, None);
+    let file: TrickleFile = serde_json::from_str(r#"{"Jobs":[],"Paused":[]}"#).expect("reads");
+    assert!(file.auto_weeks.is_empty());
+    // An import's job writes no Origin, so the file stays as it was.
+    assert!(!flakyfy_core::json::to_string(&job).contains("Origin"));
+}

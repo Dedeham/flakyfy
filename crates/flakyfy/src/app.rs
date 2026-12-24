@@ -3216,7 +3216,10 @@ impl Radio {
             listen_brainz.clone(),
             integrations.last_fm.clone(),
             stores.external_id_registry.clone(),
-        ));
+        )
+        .with_listening(stores.listening.clone())
+        .with_family(stores.family_store.clone())
+        .with_radio_state(state.clone()));
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),

@@ -603,6 +603,22 @@ pub fn render(
             ("LikedSongs", Node::Bool(mixes.liked_songs)),
             ("LikedSongsName", n_str(&mixes.liked_songs_name)),
             ("LikedSongsMax", n_num(mixes.liked_songs_max)),
+            ("TasteMixes", Node::Bool(mixes.taste_mixes)),
+            ("TasteMixCount", n_num(mixes.taste_mix_count)),
+            ("TasteMixSize", n_num(mixes.taste_mix_size)),
+            ("TasteRefreshDays", n_num(mixes.taste_refresh_days)),
+            ("TasteSource", name(mixes.taste_source)),
+            ("TasteDownloadsPerWeek", n_num(mixes.taste_downloads_per_week)),
+            ("TasteMinPlays", n_num(mixes.taste_min_plays)),
+            (
+                "TasteActiveHoursPerWeek",
+                n_num(mixes.taste_active_hours_per_week),
+            ),
+            ("TasteCreateShare", n_num(mixes.taste_create_share)),
+            ("TasteRemoveShare", n_num(mixes.taste_remove_share)),
+            ("TasteMinArtists", n_num(mixes.taste_min_artists)),
+            ("TasteNames", n_str(&mixes.taste_names)),
+            ("TasteCommentFormat", n_str(&mixes.taste_comment_format)),
         ]),
     );
     // Read from the raw file, for the same reason as DiscoveryStations: EffectiveMappings()
@@ -1114,6 +1130,22 @@ pub fn validate_charts(lists: &JsonObject) -> Option<String> {
     None
 }
 
+/// A taste source the binder cannot read falls back to the default without a word, so a typo is
+/// refused here instead. The binder reads the names ignoring case.
+pub fn validate_taste_source(lists: &JsonObject) -> Option<String> {
+    match key_of(lists, "TasteSource").and_then(|key| lists.get(&key)) {
+        None | Some(Node::Null) => None,
+        Some(Node::String(source))
+            if ["LibraryAndDownload", "LibraryOnly", "ChartsOnly"]
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(source)) =>
+        {
+            None
+        }
+        Some(_) => Some("Taste source is LibraryAndDownload, LibraryOnly or ChartsOnly.".into()),
+    }
+}
+
 pub fn validate_discovery_stations(stations: &[Node]) -> Result<Option<String>, AppError> {
     if stations.len() > 12 {
         return Ok(Some(
@@ -1365,7 +1397,7 @@ pub async fn save_settings(
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
     if let Some(lists_patch) = child(&patch, "GeneratedPlaylists")
-        && let Some(message) = validate_charts(lists_patch)
+        && let Some(message) = validate_charts(lists_patch).or_else(|| validate_taste_source(lists_patch))
     {
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
@@ -1825,6 +1857,25 @@ mod tests {
             assert_eq!(
                 validate_charts(&obj(bad)).as_deref(),
                 Some("Charts are new, trending and Apple genre numbers, separated by commas."),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn save_settings_takes_only_a_known_taste_source() {
+        for ok in [
+            r#"{ "TasteSource": "LibraryOnly" }"#,
+            r#"{ "tastesource": "chartsonly" }"#,
+            r#"{ "TasteSource": null }"#,
+            r#"{ "TasteMixes": false }"#,
+        ] {
+            assert_eq!(validate_taste_source(&obj(ok)), None, "{ok}");
+        }
+        for bad in [r#"{ "TasteSource": "Spotify" }"#, r#"{ "TasteSource": 1 }"#] {
+            assert_eq!(
+                validate_taste_source(&obj(bad)).as_deref(),
+                Some("Taste source is LibraryAndDownload, LibraryOnly or ChartsOnly."),
                 "{bad}"
             );
         }

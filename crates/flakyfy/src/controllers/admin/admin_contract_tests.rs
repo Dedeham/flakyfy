@@ -732,6 +732,28 @@ async fn settings_list_the_year_and_artist_mixes_off_by_default() {
 }
 
 #[tokio::test]
+async fn settings_list_the_taste_lists_on_with_their_defaults() {
+    let (_, app) = factory();
+    for path in ["/api/admin/settings", "/api/admin/raw-config"] {
+        let document = get(&app, path).await.json();
+        let mixes = &document["GeneratedPlaylists"];
+        assert_eq!(mixes["TasteMixes"], true, "{path}");
+        assert_eq!(mixes["TasteMixCount"], 3, "{path}");
+        assert_eq!(mixes["TasteMixSize"], 50, "{path}");
+        assert_eq!(mixes["TasteRefreshDays"], 14, "{path}");
+        assert_eq!(mixes["TasteSource"], "LibraryAndDownload", "{path}");
+        assert_eq!(mixes["TasteDownloadsPerWeek"], 30, "{path}");
+        assert_eq!(mixes["TasteMinPlays"], 30, "{path}");
+        assert_eq!(mixes["TasteActiveHoursPerWeek"], 5, "{path}");
+        assert_eq!(mixes["TasteCreateShare"], 15, "{path}");
+        assert_eq!(mixes["TasteRemoveShare"], 10, "{path}");
+        assert_eq!(mixes["TasteMinArtists"], 3, "{path}");
+        assert_eq!(mixes["TasteNames"], "", "{path}");
+        assert_eq!(mixes["TasteCommentFormat"], "Weil du viel {0} hörst", "{path}");
+    }
+}
+
+#[tokio::test]
 async fn settings_report_restart_pending_as_a_list() {
     let (_, app) = factory();
     let reply = get(&app, "/api/admin/settings").await;
@@ -1358,9 +1380,10 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     // :FolderTemplateCompilations, Subsonic:DownloadOnPlayAfterSeconds beside
     // Subsonic:DownloadOnPlay, Subsonic:YouTubeDownloadFormat beside Subsonic:DownloadSource, the
     // YouTube check's, LibraryActions:YoutubeCheckAutoReplace, and the replacing of unsure songs,
-    // LibraryActions:YoutubeUnsureAutoReplace, listed last,
+    // LibraryActions:YoutubeUnsureAutoReplace, then the taste lists' thirteen,
+    // GeneratedPlaylists:TasteMixes to :TasteCommentFormat, listed last,
     // then Metadata:LyricsBesideDownloads beside Metadata:FetchLyrics.
-    assert_eq!(rows.len(), 219);
+    assert_eq!(rows.len(), 232);
     assert!(!rows.iter().any(|r| {
         r["Key"]
             .as_str()
@@ -1406,6 +1429,13 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     assert_eq!(row("LibraryActions:YoutubeCheckAutoReplace")["IsSecret"], false);
     assert_eq!(rows[218]["Key"], "LibraryActions:YoutubeUnsureAutoReplace");
     assert_eq!(row("LibraryActions:YoutubeUnsureAutoReplace")["IsSecret"], false);
+    assert_eq!(rows[219]["Key"], "GeneratedPlaylists:TasteMixes");
+    assert_eq!(rows[231]["Key"], "GeneratedPlaylists:TasteCommentFormat");
+    assert_eq!(
+        row("GeneratedPlaylists:TasteSource")["Value"],
+        "LibraryAndDownload"
+    );
+    assert_eq!(row("GeneratedPlaylists:TasteNames")["IsSecret"], false);
     assert_eq!(row("Subsonic:CoverBadge")["IsSecret"], false);
     assert_eq!(row("Subsonic:DownloadAlbumOnSongStar")["IsSecret"], false);
     assert_eq!(

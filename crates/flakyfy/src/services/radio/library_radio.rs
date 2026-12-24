@@ -141,17 +141,6 @@ pub enum PickWhy {
 }
 
 impl PickWhy {
-    pub fn name(self) -> &'static str {
-        match self {
-            PickWhy::SeedArtist => "seed artist",
-            PickWhy::SongLink => "song link",
-            PickWhy::SongLinkTwoSteps => "song link, two steps",
-            PickWhy::ArtistLink => "artist link",
-            PickWhy::ArtistLinkTwoSteps => "artist link, two steps",
-            PickWhy::PlayedTogether => "played together",
-        }
-    }
-
     /// Whether the smart radio's graph vouched for the pick.
     pub fn is_graph_link(self) -> bool {
         matches!(
@@ -192,7 +181,6 @@ pub struct LibraryIndex {
     by_id: HashMap<u64, u32>,
     together: HashMap<u32, Vec<(u32, f32)>>,
     disliked: HashSet<u32>,
-    left_out: HashSet<u64>,
     truncated: bool,
     heap_bytes: usize,
     links: Arc<GraphLinks>,
@@ -434,7 +422,6 @@ impl LibraryIndex {
             by_id: HashMap::with_capacity(rows.len().min(MAX_INDEXED_SONGS)),
             together: HashMap::new(),
             disliked: HashSet::new(),
-            left_out: HashSet::new(),
             truncated: truncated || rows.len() > MAX_INDEXED_SONGS,
             heap_bytes: 0,
             links,
@@ -471,7 +458,6 @@ impl LibraryIndex {
             *song_counts.entry(artist).or_insert(0) += 1;
             if row.rating == 1 {
                 *one_stars.entry(artist).or_insert(0) += 1;
-                index.left_out.insert(id_hash);
                 continue;
             }
             let plain = SongIdentity::strip_features(&row.title);
@@ -560,7 +546,6 @@ impl LibraryIndex {
         self.artist_keys.shrink_to_fit();
         self.by_id.shrink_to_fit();
         self.disliked.shrink_to_fit();
-        self.left_out.shrink_to_fit();
         self.heap_bytes = chunk(self.songs.capacity() * size_of::<IndexedSong>())
             + self.songs.iter().map(|song| chunk(song.id.len())).sum::<usize>()
             + lists_bytes(&self.by_recording)
@@ -570,8 +555,7 @@ impl LibraryIndex {
             + table_bytes(&self.artist_keys)
             + self.artist_keys.keys().map(|key| chunk(key.len())).sum::<usize>()
             + table_bytes(&self.by_id)
-            + set_bytes(&self.disliked)
-            + set_bytes(&self.left_out);
+            + set_bytes(&self.disliked);
     }
 
     /// The bytes the index holds on the heap as the allocator counts them, the graph's shared
@@ -588,11 +572,6 @@ impl LibraryIndex {
     /// Whether the index holds only the first part of a bigger library.
     pub fn truncated(&self) -> bool {
         self.truncated
-    }
-
-    /// Whether `id` is a library song the index leaves out: one rated one star.
-    pub fn left_out(&self, id: &str) -> bool {
-        self.left_out.contains(&hash64(id))
     }
 
     pub fn len(&self) -> usize {

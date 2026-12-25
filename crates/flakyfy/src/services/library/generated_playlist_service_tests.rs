@@ -2254,8 +2254,8 @@ async fn genre_mixes_hidden_by_taste_lists_free_their_places_for_the_decades() {
         max_playlists: 1,
         ..tastes()
     };
-    let fixture = fixture().await;
-    let service = taste_service(&fixture, one_place.clone());
+    let shown = fixture().await;
+    let service = taste_service(&shown, one_place.clone());
     // Rock (40 songs) would take the one place before the 1990s (25), but it is not shown. The
     // decade mix is listed once its draw lands.
     let mut names = Vec::new();

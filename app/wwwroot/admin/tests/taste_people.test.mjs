@@ -165,3 +165,50 @@ test('a caller the server refuses gets no card', async () => {
 
   assert.equal(card.hidden, true);
 });
+
+test('a caller who may not see listening gets the choices without what the person plays, and still saves', async () => {
+  const anna = person({ detected: [], hoursPerWeek: null, profileReady: null, profileHidden: true, choices: { pinned: ['taste:pop'] } });
+  const { context, body, puts } = world([anna], () => reply(200, { people: [{ ...anna, revision: 5 }], server: SERVER }));
+
+  await context.loadTastePeople();
+
+  assert.match(body.textContent, /Sign in to the dashboard to see what each person listens to\./);
+  assert.doesNotMatch(body.textContent, /of their listening,|About [\d.]+ hours a week|Enough plays/);
+  assert.match(body.textContent, /pop: not in their listening now/);
+  await context.saveTastePerson();
+  assert.equal(puts.length, 1);
+  assert.deepEqual(puts[0].body.pinned, ['taste:pop']);
+});
+
+test('a typed genre is sent as Always, a found one set to Never with its own name, and typed numbers as numbers', async () => {
+  const anna = person();
+  const { context, body, puts, byId } = world([anna], () => reply(200, { people: [{ ...anna, revision: 5 }], server: SERVER }));
+  await context.loadTastePeople();
+
+  byId('taste-add').value = ' Pop ';
+  all(body).find(node => node.tag === 'button' && node.textContent === 'Add genre').listeners.click();
+  const found = all(body).find(node => node.attrs['data-taste-key'] === 'taste:hip-hop@dach');
+  found.querySelector('select').value = 'block';
+  found.querySelector('input').value = ' Rap aus DE ';
+  byId('taste-p-size').value = '80';
+  byId('taste-p-dw').value = 'false';
+  await context.saveTastePerson();
+
+  const sent = puts[0].body;
+  assert.deepEqual(sent.pinned, ['taste:pop']);
+  assert.deepEqual(sent.blocked, ['taste:hip-hop@dach']);
+  assert.deepEqual(sent.names, { 'taste:hip-hop@dach': 'Rap aus DE' });
+  assert.equal(sent.size, 80);
+  assert.equal(sent.count, null);
+  assert.equal(sent.discoverWeekly, false);
+});
+
+test("a save the server refuses shows the server's words", async () => {
+  const { context, body } = world([person()], () => reply(400, { error: 'Lists: 1 to 10.' }));
+  await context.loadTastePeople();
+
+  await context.saveTastePerson();
+
+  assert.match(body.textContent, /Lists: 1 to 10\./);
+  assert.doesNotMatch(body.textContent, /Saved\./);
+});

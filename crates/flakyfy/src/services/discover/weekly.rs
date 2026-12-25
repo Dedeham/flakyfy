@@ -808,6 +808,44 @@ mod tests {
         assert!(listened_enough(Some(&[][..]), &songs, now, 30));
     }
 
+    /// Every account is held to the same plays, Navidrome's play counts are enough, and an account
+    /// switched off on the dashboard is never tried. No source is asked: the songs have no artist.
+    #[tokio::test]
+    async fn every_account_that_played_enough_is_built_and_one_switched_off_is_never_tried() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.discover_weekly.enabled = true;
+        let state = crate::app::AppState::for_tests(settings);
+        let discover = &state.discover;
+        let now = Utc::now();
+        let played = |count: i32| [Node::parse(&format!(r#"{{"id":"1","playCount":{count}}}"#)).unwrap()];
+
+        discover.build_if_due("anna", &played(29), now).await;
+        let waiting = discover.store.get("anna");
+        assert_eq!(
+            waiting.last_error.as_deref(),
+            Some("Waiting for 30 plays in the last 90 days")
+        );
+        assert!(waiting.week.is_some() && !discover.wanted("anna", now));
+
+        discover.build_if_due("bob", &played(30), now).await;
+        assert_eq!(
+            discover.store.get("bob").last_error.as_deref(),
+            Some("There are no artists to start from yet"),
+            "past the plays, the build itself ran"
+        );
+
+        let off = TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("cleo", 0, off).is_ok());
+        assert!(!discover.wanted("cleo", now));
+        discover.build_if_due("cleo", &played(30), now).await;
+        assert_eq!(discover.store.get("cleo").last_error, None);
+        assert!(discover.on_for("anna") && discover.on_for("bob"));
+    }
+
     #[test]
     fn a_clean_only_account_gets_no_explicit_pick_and_an_unmarked_one_as_the_family_says() {
         let clean = ExplicitFilter::CleanOnly;

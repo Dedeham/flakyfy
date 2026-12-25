@@ -8181,7 +8181,8 @@ function lfmStopWatching(key) {
   lfmPolls.delete(key);
 }
 
-// One quiet check: 409 means Last.fm has not seen the approval yet, so keep waiting.
+// One quiet check: Last.fm has not seen the approval yet, so keep waiting. Any other answer,
+// including the 409 for a session Last.fm handed over but Flakyfy could not save, ends the wait.
 async function lfmTryFinish(user) {
   const key = user.toLowerCase();
   if (lfmChecking.has(key)) return;
@@ -8190,8 +8191,8 @@ async function lfmTryFinish(user) {
     const r = await api('/api/admin/lastfm/scrobble/finish', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user }),
     });
-    if (r.status === 409) return;
     const d = await r.json().catch(() => ({}));
+    if (r.status === 409 && String(d.error ?? '').startsWith('Last.fm has not seen the approval yet')) return;
     lfmStopWatching(key);
     const tab = lfmTabs.get(key);
     lfmTabs.delete(key);
@@ -8201,7 +8202,9 @@ async function lfmTryFinish(user) {
     } else {
       toast(d.error || `Connecting ${user} failed.`, 'error');
     }
-    await loadLastFmScrobbling();
+    // After a 409 the server still holds the link, so reading the list again would start the
+    // wait, and this error, over every few seconds. Opening the page again tries once more.
+    if (r.status !== 409) await loadLastFmScrobbling();
   } catch {
     // A check that did not get through is tried again on the next tick.
   } finally {
@@ -12250,15 +12253,17 @@ async function openLyricsPicker(target, manual = null) {
     </div>`).join('') : stateBlock('empty', 'No source has lyrics for this. Try another title or artist above.');
 }
 
-async function chooseLyrics(candidate) {
-  if (!lyricsPicked) return;
+// `target` is the song the choice is for: the picker's own song unless a row below names another.
+async function chooseLyrics(candidate, target = lyricsPicked) {
+  if (!target) return;
   const response = await lyricsFetch('/api/admin/lyrics/choice', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: lyricsPicked.id, path: lyricsPicked.path, candidate }),
+    body: JSON.stringify({ id: target.id, path: target.path, candidate }),
   }, true, 'lyrics-candidates');
   const picker = document.getElementById('lyrics-picker');
-  const where = picker && !picker.hidden
+  const shown = target.id === lyricsPicked?.id;
+  const where = picker && !picker.hidden && shown
     ? picker.querySelector('.genre-preset-actions')
     : document.getElementById('lyrics-choices-list');
   if (!response.ok) {
@@ -12266,7 +12271,7 @@ async function chooseLyrics(candidate) {
     return;
   }
   note(where, candidate === 'none' ? 'Lyrics hidden for this song.' : candidate === 'auto' ? 'Back to automatic lyrics.' : 'Lyrics chosen for this song.');
-  document.getElementById('lyrics-picker-state').textContent = `Now: ${lyricsChoiceLabel(candidate === 'none' || candidate === 'auto' ? candidate : 'pinned')}.`;
+  if (shown) document.getElementById('lyrics-picker-state').textContent = `Now: ${lyricsChoiceLabel(candidate === 'none' || candidate === 'auto' ? candidate : 'pinned')}.`;
   loadLyricsChoices();
   loadLyricsLibrary();
 }
@@ -12304,8 +12309,7 @@ async function loadLyricsChoices(retry = false) {
 document.getElementById('lyrics-choices-list')?.addEventListener('click', async event => {
   const button = event.target.closest('[data-lyrics-reset]');
   if (!button) return;
-  lyricsPicked = { id: button.dataset.lyricsReset };
-  await chooseLyrics('auto');
+  await chooseLyrics('auto', { id: button.dataset.lyricsReset });
 });
 
 // ────────────────────────────────────────────────────────────────
@@ -14295,12 +14299,17 @@ impEl('imp-link-add')?.addEventListener('click', async event => {
   if (!url) { note(button, 'Paste a link first.', 'error'); return; }
   button.disabled = true;
   note(button, 'Reading the link…', 'busy');
-  const { ok, answer } = await impPost('/api/admin/imports/link', { url }, null);
-  button.disabled = false;
-  note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that link.'), 'error');
-  if (ok) {
-    impEl('imp-link').value = '';
-    await impFinished(answer);
+  try {
+    const { ok, answer } = await impPost('/api/admin/imports/link', { url }, null);
+    note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that link.'), 'error');
+    if (ok) {
+      impEl('imp-link').value = '';
+      await impFinished(answer);
+    }
+  } catch (error) {
+    note(button, failureWords(error, 'Flakyfy could not read that link.'), 'error');
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -14321,14 +14330,19 @@ impEl('imp-paste-add')?.addEventListener('click', async event => {
   const name = impEl('imp-paste-name').value.trim();
   button.disabled = true;
   note(button, 'Reading the list and checking your library…', 'busy');
-  const { ok, answer } = await impPost('/api/admin/imports/text', { name, text }, null);
-  button.disabled = false;
-  note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that list.'), 'error');
-  if (ok) {
-    impEl('imp-paste-text').value = '';
-    impEl('imp-paste-name').value = '';
-    impPasteCount();
-    await impFinished(answer);
+  try {
+    const { ok, answer } = await impPost('/api/admin/imports/text', { name, text }, null);
+    note(button, ok ? '' : impRefusal(answer, 'Flakyfy could not read that list.'), 'error');
+    if (ok) {
+      impEl('imp-paste-text').value = '';
+      impEl('imp-paste-name').value = '';
+      impPasteCount();
+      await impFinished(answer);
+    }
+  } catch (error) {
+    note(button, failureWords(error, 'Flakyfy could not read that list.'), 'error');
+  } finally {
+    button.disabled = false;
   }
 });
 impEl('imp-lists')?.addEventListener('click', async event => {
@@ -14337,8 +14351,15 @@ impEl('imp-lists')?.addEventListener('click', async event => {
   const refresh = event.target.closest('[data-imp-refresh]');
   if (refresh) {
     refresh.disabled = true;
-    await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
-    await loadImports();
+    try {
+      const { ok, message } = await impPost(`/api/admin/imports/lists/${encodeURIComponent(refresh.dataset.impRefresh)}/refresh`, {}, null);
+      toast(message || 'Done.', ok ? 'ok' : 'error');
+      await loadImports();
+    } catch (error) {
+      toast(failureWords(error, "Couldn't read the list again. Try again in a moment."), 'error');
+    } finally {
+      refresh.disabled = false;
+    }
     return;
   }
   const remove = event.target.closest('[data-imp-remove]');

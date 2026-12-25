@@ -2328,6 +2328,72 @@ async fn listing_before_a_refresh_does_no_taste_work() {
     assert!(fixture.navidrome.calls.lock().is_empty());
 }
 
+/// Taste songs still waiting are taken back for every list nothing is fetched for any more: the
+/// library only, an inactive listener, lists switched off, a list not shown (one that never had
+/// songs too). The lists still fetched for keep theirs; imports and Discover Weekly's stay.
+#[tokio::test]
+async fn taste_songs_still_waiting_are_taken_back_once_nothing_is_fetched_for_their_list() {
+    let track = |key: &str| ImportTrack {
+        key: key.into(),
+        title: format!("Song {key}"),
+        artist: "Artist".into(),
+        ..Default::default()
+    };
+    let cases: [(TasteChoices, &[&str]); 4] = [
+        (
+            TasteChoices {
+                auto_downloads: Some(true),
+                ..Default::default()
+            },
+            &["mine", "rap", "weekly"],
+        ),
+        (
+            TasteChoices {
+                source: Some(TasteSource::LibraryOnly),
+                auto_downloads: Some(true),
+                ..Default::default()
+            },
+            &["mine", "weekly"],
+        ),
+        // How long tina listens is not known from a walk: she is not active enough.
+        (TasteChoices::default(), &["mine", "weekly"]),
+        (
+            TasteChoices {
+                taste_mixes: Some(false),
+                ..Default::default()
+            },
+            &["mine", "weekly"],
+        ),
+    ];
+    for (choices, kept) in cases {
+        let fixture = fixture().await;
+        let service = taste_service(&fixture, tastes());
+        let queue = Arc::new(TrickleQueue::default());
+        queue.add_from("tina", &[track("rap")], Some("taste:hip-hop@dach"));
+        queue.add_from("tina", &[track("jazz")], Some("taste:jazz"));
+        queue.add_from("tina", &[track("weekly")], Some("discover"));
+        queue.add("tina", &[track("mine")]);
+        service.use_taste_queue(queue.clone());
+        service.use_taste_listeners(tinas_choices(choices.clone()));
+        assert!(!tinas_lists(&service).await.is_empty());
+
+        let mut left = Vec::new();
+        for _ in 0..100 {
+            left = queue
+                .snapshot(Some("tina"))
+                .into_iter()
+                .map(|job| job.key)
+                .collect::<Vec<_>>();
+            left.sort();
+            if left == kept {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(left, kept, "{choices:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_clean_only_listener_gets_nothing_explicit_fetched() {
     let fixture = fixture().await;

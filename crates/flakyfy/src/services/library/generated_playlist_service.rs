@@ -1045,6 +1045,8 @@ impl GeneratedPlaylistService {
             self.build_taste_mixes(username, library.as_deref(), before.as_ref(), cancellation_token)
                 .await?
         } else {
+            // Lists switched off fetch nothing more.
+            self.cancel_taste_fetches(username, &[]);
             IndexMap::new()
         };
         let (mut for_you, covers) = if settings.any_for_you() {
@@ -1310,17 +1312,30 @@ impl GeneratedPlaylistService {
                 );
             }
         }
-        // A list that is gone, or no longer fetched for, takes back the songs still waiting.
-        if let Some(queue) = self.taste_queue.get() {
-            for key in previous.keys().filter(|key| !fetched.contains(key)) {
-                queue.cancel_origin(username, key);
-            }
-        }
+        self.cancel_taste_fetches(username, &fetched);
         info!(
             "Taste lists for {username}: {}",
             mixes.keys().cloned().collect::<Vec<_>>().join(", ")
         );
         Ok(mixes)
+    }
+
+    /// Takes back the listener's queued taste songs of every list not in `fetched`: a list that is
+    /// gone or no longer fetched for. By the queue's own origins, since a list that had no songs
+    /// yet was never stored.
+    fn cancel_taste_fetches(&self, username: &str, fetched: &[String]) {
+        let Some(queue) = self.taste_queue.get() else {
+            return;
+        };
+        let stale: HashSet<String> = queue
+            .snapshot(Some(username))
+            .into_iter()
+            .filter_map(|job| job.origin)
+            .filter(|origin| origin.starts_with(TASTE_PREFIX) && !fetched.contains(origin))
+            .collect();
+        for origin in stale {
+            queue.cancel_origin(username, &origin);
+        }
     }
 
     /// Where songs' artists are from, as far as the country passes know.

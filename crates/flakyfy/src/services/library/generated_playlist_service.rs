@@ -87,7 +87,8 @@ use crate::services::subsonic::SubsonicProxyService;
 
 const FIRST_LIST_WAIT: Duration = Duration::from_millis(1500);
 const REFRESH_DEADLINE: Duration = Duration::from_secs(120);
-// New Releases asks the catalog for up to NewReleaseArtists artists on its background lane.
+// New Releases asks the catalog for up to NewReleaseArtists artists on its background lane, and
+// Discover Weekly looks up its sources before the taste lists are built.
 const FOR_YOU_REFRESH_DEADLINE: Duration = Duration::from_secs(6 * 60);
 /// A library bigger than this is walked this far: 40,000 songs.
 pub const MAX_WALK_PAGES: i32 = 80;
@@ -692,7 +693,8 @@ impl GeneratedPlaylistService {
             let refresh = self.refreshes.run(
                 user,
                 move |token| async move { service.refresh(&name, &copy, &token).await },
-                if settings.new_releases {
+                // Discover Weekly's lookups come before the taste lists in the same refresh.
+                if settings.new_releases || self.discover_on() {
                     FOR_YOU_REFRESH_DEADLINE
                 } else {
                     REFRESH_DEADLINE

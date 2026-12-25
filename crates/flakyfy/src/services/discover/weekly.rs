@@ -440,7 +440,7 @@ impl DiscoverWeekly {
             self.store.record_waiting(
                 user,
                 week,
-                &format!("Waiting for {min_plays} plays in the last 90 days"),
+                &format!("Waiting for {min_plays} plays"),
             );
             return;
         }
@@ -853,7 +853,7 @@ mod tests {
         let waiting = discover.store.get("anna");
         assert_eq!(
             waiting.last_error.as_deref(),
-            Some("Waiting for 30 plays in the last 90 days")
+            Some("Waiting for 30 plays")
         );
         assert!(waiting.week.is_some() && !discover.wanted("anna", now));
 

@@ -444,11 +444,8 @@ impl DiscoverWeekly {
         let plays = self.plays_of(user).await;
         if !listened_enough(plays.as_deref(), library, now, min_plays) {
             let week = week_index(now, settings.discover_weekly.day_number());
-            self.store.record_waiting(
-                user,
-                week,
-                &format!("Waiting for {min_plays} plays"),
-            );
+            self.store
+                .record_waiting(user, week, &format!("Waiting for {min_plays} plays"));
             return;
         }
         let fetch = self.fetches_ahead(user, plays.as_deref(), now);
@@ -858,10 +855,7 @@ mod tests {
 
         discover.build_if_due("anna", &played(29), now).await;
         let waiting = discover.store.get("anna");
-        assert_eq!(
-            waiting.last_error.as_deref(),
-            Some("Waiting for 30 plays")
-        );
+        assert_eq!(waiting.last_error.as_deref(), Some("Waiting for 30 plays"));
         assert!(waiting.week.is_some() && !discover.wanted("anna", now));
 
         discover.build_if_due("bob", &played(30), now).await;
@@ -883,7 +877,12 @@ mod tests {
         assert_eq!(queue_picks(queue, "cleo", &[pick_of_song("A", "One")]), 1);
         discover.build_if_due("cleo", &played(30), now).await;
         assert_eq!(discover.store.get("cleo").last_error, None);
-        assert!(queue.snapshot(Some("cleo")).iter().all(|job| job.state != "queued"));
+        assert!(
+            queue
+                .snapshot(Some("cleo"))
+                .iter()
+                .all(|job| job.state != "queued")
+        );
         assert!(discover.on_for("anna") && discover.on_for("bob"));
     }
 

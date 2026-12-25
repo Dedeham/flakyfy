@@ -226,4 +226,32 @@ mod tests {
             ExplicitFilter::ExplicitOnly
         );
     }
+
+    #[test]
+    fn only_a_kid_profile_counts_unmarked_songs_as_explicit_and_only_when_the_family_says_so() {
+        let store = FamilyStore::in_memory();
+        let mut kid = crate::services::family::member_credentials::tests::member("kid", String::new());
+        kid.preset = Preset::Kid;
+        store.upsert_member(kid);
+        store.upsert_member(crate::services::family::member_credentials::tests::member(
+            "sam",
+            String::new(),
+        ));
+        let mut settings = AppSettings::default();
+        settings.family.enabled = true;
+        assert!(
+            !unrated_is_explicit_for(&settings, Some(&store), Some("kid")),
+            "off by default"
+        );
+        settings.family.kid_unrated_is_explicit = true;
+        assert!(unrated_is_explicit_for(&settings, Some(&store), Some("Kid")));
+        assert!(!unrated_is_explicit_for(&settings, Some(&store), Some("sam")));
+        assert!(!unrated_is_explicit_for(&settings, Some(&store), None));
+        assert!(!unrated_is_explicit_for(&settings, None, Some("kid")));
+        settings.family.enabled = false;
+        assert!(
+            !unrated_is_explicit_for(&settings, Some(&store), Some("kid")),
+            "Family off"
+        );
+    }
 }

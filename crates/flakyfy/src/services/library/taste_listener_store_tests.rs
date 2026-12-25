@@ -190,6 +190,82 @@ fn a_listeners_choices_win_and_the_servers_clamps_still_apply() {
 }
 
 #[test]
+fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() {
+    let settings = GeneratedPlaylistSettings {
+        taste_mix_count: 4,
+        taste_refresh_days: 7,
+        taste_downloads_per_week: 10,
+        taste_source: TasteSource::ChartsOnly,
+        taste_active_hours_per_week: 2,
+        ..Default::default()
+    };
+    let server = effective(None, &settings);
+    assert_eq!(
+        (
+            server.count,
+            server.size,
+            server.refresh_days,
+            server.downloads_per_week
+        ),
+        (4, 50, 7, 10)
+    );
+    assert_eq!(server.source, TasteSource::ChartsOnly);
+    assert!(
+        server.may_download(Some(2.0)),
+        "TasteActiveHoursPerWeek is the server's"
+    );
+    assert!(!server.may_download(Some(1.9)));
+
+    let row = |choices: TasteChoices| ListenerTaste {
+        choices,
+        ..Default::default()
+    };
+    let wild = effective(
+        Some(&row(TasteChoices {
+            size: Some(1),
+            refresh_days: Some(0),
+            downloads_per_week: Some(9999),
+            source: Some(TasteSource::LibraryAndDownload),
+            ..Default::default()
+        })),
+        &settings,
+    );
+    assert_eq!(
+        (wild.count, wild.size, wild.refresh_days, wild.downloads_per_week),
+        (4, 10, 1, 500)
+    );
+    assert_eq!(wild.source, TasteSource::LibraryAndDownload);
+    let long = effective(
+        Some(&row(TasteChoices {
+            refresh_days: Some(365),
+            downloads_per_week: Some(-5),
+            ..Default::default()
+        })),
+        &settings,
+    );
+    assert_eq!((long.refresh_days, long.downloads_per_week), (90, 0));
+    assert!(!long.may_download(Some(100.0)), "a cap of 0 fetches nothing");
+
+    // The dashboard's own answer wins over activity, either way.
+    let yes = effective(
+        Some(&row(TasteChoices {
+            auto_downloads: Some(true),
+            ..Default::default()
+        })),
+        &settings,
+    );
+    assert!(yes.may_download(None) && yes.may_download(Some(0.0)));
+    let no = effective(
+        Some(&row(TasteChoices {
+            auto_downloads: Some(false),
+            ..Default::default()
+        })),
+        &settings,
+    );
+    assert!(!no.may_download(Some(100.0)));
+}
+
+#[test]
 fn bucket_keys_take_one_spelling_and_refuse_the_rest() {
     assert_eq!(
         bucket_key(" Hip-Hop@DACH ").as_deref(),

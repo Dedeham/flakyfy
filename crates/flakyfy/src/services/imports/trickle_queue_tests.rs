@@ -511,3 +511,26 @@ fn a_song_queued_on_its_own_and_then_imported_is_the_persons_and_stays_queued() 
     assert_eq!(queue.cancel_origin("alice", "taste:pop"), 1);
     assert!(queue.get("alice", "t1").is_some() && queue.get("alice", "t2").is_none());
 }
+
+#[tokio::test]
+async fn songs_queued_on_their_own_never_take_over_an_import_and_a_cap_of_none_queues_nothing() {
+    let queue = TrickleQueue::default();
+    queue.add("alice", &[song("s1")]);
+    // Only the song not imported already is queued, and counted.
+    assert_eq!(
+        queue
+            .queue_auto("alice", vec![song("s1"), song("s2")], "taste:pop", 5)
+            .await,
+        1
+    );
+    assert_eq!(queue.get("alice", "s1").expect("s1").origin, None);
+    assert_eq!(queue.cancel_origin("alice", "taste:pop"), 1);
+    assert!(queue.get("alice", "s1").is_some() && queue.get("alice", "s2").is_none());
+    for cap in [0, -1] {
+        assert_eq!(
+            queue.queue_auto("bob", vec![song("b1")], "taste:pop", cap).await,
+            0
+        );
+    }
+    assert!(queue.snapshot(Some("bob")).is_empty());
+}

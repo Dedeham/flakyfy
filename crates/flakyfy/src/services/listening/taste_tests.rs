@@ -291,6 +291,17 @@ fn hours_a_week_average_over_the_window() {
 }
 
 #[test]
+fn activity_is_the_default_five_hours_a_week_over_the_rolling_ninety_days() {
+    let active = f64::from(defaults().effective_taste_active_hours_per_week());
+    // Thirteen five-hour plays in the window: 65 h over 90/7 weeks is just over five a week.
+    let mut plays: Vec<Play> = (0..13).map(|i| play("A", "Pop", 5 * 3600, 1 + i * 6)).collect();
+    assert!(hours_per_week(&plays, now(), WINDOW_DAYS) >= active);
+    // The oldest rolls out of the window: 60 h is under five a week.
+    plays[12].played_at = now() - TimeDelta::days(WINDOW_DAYS + 1);
+    assert!(hours_per_week(&plays, now(), WINDOW_DAYS) < active);
+}
+
+#[test]
 fn a_key_in_any_spelling_names_one_bucket() {
     let key_of = |raw: &str| parse_key(raw).map(|bucket| bucket.key);
     assert_eq!(key_of(" Hip Hop@DACH ").as_deref(), Some("taste:hip-hop@dach"));

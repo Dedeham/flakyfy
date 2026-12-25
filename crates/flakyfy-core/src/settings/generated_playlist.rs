@@ -707,6 +707,46 @@ mod tests {
     }
 
     #[test]
+    fn taste_numbers_are_held_to_their_ranges() {
+        let low = GeneratedPlaylistSettings {
+            taste_mix_count: -1,
+            taste_mix_size: 0,
+            taste_refresh_days: 0,
+            taste_downloads_per_week: -3,
+            taste_active_hours_per_week: -1,
+            ..Default::default()
+        };
+        assert_eq!(
+            (
+                low.effective_taste_mix_count(),
+                low.effective_taste_mix_size(),
+                low.effective_taste_refresh_days(),
+                low.effective_taste_downloads_per_week(),
+                low.effective_taste_active_hours_per_week(),
+            ),
+            (1, 10, 1, 0, 0)
+        );
+        let high = GeneratedPlaylistSettings {
+            taste_mix_count: 99,
+            taste_mix_size: 999,
+            taste_refresh_days: 999,
+            taste_downloads_per_week: 9999,
+            taste_active_hours_per_week: 999,
+            ..Default::default()
+        };
+        assert_eq!(
+            (
+                high.effective_taste_mix_count(),
+                high.effective_taste_mix_size(),
+                high.effective_taste_refresh_days(),
+                high.effective_taste_downloads_per_week(),
+                high.effective_taste_active_hours_per_week(),
+            ),
+            (10, 200, 90, 500, 168)
+        );
+    }
+
+    #[test]
     fn taste_lists_are_on_with_their_defaults_and_clamped() {
         let defaults = GeneratedPlaylistSettings::default();
         assert!(defaults.taste_mixes);

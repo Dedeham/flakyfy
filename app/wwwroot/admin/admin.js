@@ -2457,6 +2457,8 @@ async function saveFormRun(form) {
     if (form.dataset.section === 'downloads') syncAsianScriptsHold();
     if (form.dataset.section === 'lidarr-connection') syncLidarrGets();
     if (form.dataset.section === 'generated-playlists-draw') renderNewShareMirror();
+    // The people card shows the server's taste values beside each person's own.
+    if (form.dataset.section === 'generated-playlists-taste') setTimeout(loadTastePeople, 700);
     if (form.dataset.section === 'listenbrainz') syncLbReach();
     if (form.dataset.section === 'lastfm') loadRadioKeyState();
     if (form.dataset.section === 'radio-sources') setTimeout(loadMusicGraph, 700);

@@ -17,3 +17,10 @@
 .acc-scroll td.acc-bar { min-width: 6rem; padding: 0; background: linear-gradient(to right, var(--accent, #c0504d) var(--pct, 0%), transparent var(--pct, 0%)); background-size: 100% 0.5rem; background-repeat: no-repeat; background-position: left center; }
 #acc-unrated { min-height: 2.5em; }
 .set-card, .set-row { min-width: 0; }
+
+/* The Performance & problems page. */
+.perf-wrap { overflow-x: auto; }
+.perf-wrap table { width: 100%; }
+.perf-wrap th, .perf-wrap td { text-align: left; padding-right: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.perf-problems { margin: 0; padding-left: 1.2em; }
+.perf-problems:empty { display: none; }

@@ -84,7 +84,7 @@
             <span class="group-flag" aria-hidden="true"></span>
             <span class="visually-hidden group-flag-text"></span>
           </button>
-          <button type="button" class="nav-group-item" data-open="crashes" data-group="system" data-panes="crashes about raw" title="System">
+          <button type="button" class="nav-group-item" data-open="crashes" data-group="system" data-panes="crashes performance about raw" title="System">
             <svg class="icon" aria-hidden="true"><use href="#i-stack"/></svg>
             <span>System</span>
             <span class="group-flag" aria-hidden="true"></span>
@@ -3992,6 +3992,10 @@
               <span>Crashes &amp; logs</span>
               <span class="sidebar-nav-badge" data-crashes-badge></span>
             </button>
+            <button class="sidebar-nav-item subnav-item" data-tab="performance">
+              <svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>
+              <span>Performance &amp; problems</span>
+            </button>
             <button class="sidebar-nav-item subnav-item" data-tab="about">
               <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
               <span>About &amp; updates</span>
@@ -4005,6 +4009,69 @@
 
       <!-- ─── ABOUT ──────────────────────────────────────────── -->
       
+      <!-- ─── PERFORMANCE: filled by /admin/performance-page.js ─────── -->
+      <section data-pane="performance">
+        <header class="page-header">
+          <div>
+            <h1>Performance &amp; problems</h1>
+            <p>What needs a look right now, and how fast this server is.</p>
+          </div>
+          <button class="btn btn-ghost btn-icon" id="perf-refresh" aria-label="Refresh performance" title="Refresh">
+            <svg class="icon" aria-hidden="true"><use href="#i-arrows-clockwise"/></svg>
+          </button>
+        </header>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">Problems</h3>
+            <p class="set-desc">Services, crashes, failed requests, failed downloads and background jobs, in one list.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-d" id="perf-state" aria-live="polite">Loading.</div></div>
+              <ul class="perf-problems" id="perf-problems"></ul>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">Music apps</h3>
+            <p class="set-desc">The time until an answer starts. What you notice most comes first, then the slowest. Typical and slow come from the newest 200 of each request. Counting starts over when Flakyfy restarts.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-d" id="perf-summary" aria-live="polite">Loading.</div></div>
+              <div class="perf-wrap">
+                <table class="radio-outcomes" aria-label="Time and failures per request"><thead><tr><th scope="col">Request</th><th scope="col">Count</th><th scope="col">Failed</th><th scope="col">Given up</th><th scope="col">Typical</th><th scope="col">Slow (1 in 20)</th><th scope="col">Slowest</th></tr></thead><tbody id="perf-rows"><tr><td colspan="7">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">Downloads</h3>
+            <p class="set-desc">From asking for a song to having it in the library, for downloads of the last three hours.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="perf-wrap">
+                <table class="radio-outcomes" aria-label="Time and failures per download source"><thead><tr><th scope="col">Source</th><th scope="col">Done</th><th scope="col">Failed</th><th scope="col">Typical</th><th scope="col">Slowest</th></tr></thead><tbody id="perf-downloads"><tr><td colspan="5">Loading.</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="set-section">
+          <div class="set-head">
+            <h3 class="set-title">Server</h3>
+            <p class="set-desc">Whether heavy work held up everything else, and the memory in use.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-d" id="perf-server" aria-live="polite">Loading.</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ─── CRASHES: drawn by /admin/crashes.js ─────────────────── -->
       <section data-pane="crashes">
         <header class="page-header" id="crashes-header">
@@ -4318,6 +4385,7 @@
   <script src="/admin/listening.js"></script>
   <script src="/admin/radio-page.js"></script>
   <script src="/admin/accuracy-page.js"></script>
+  <script src="/admin/performance-page.js"></script>
   <script src="/admin/crashes.js"></script>
   <script src="/admin/admin.js"></script>
 </body>

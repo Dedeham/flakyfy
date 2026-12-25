@@ -49,7 +49,7 @@ use flakyfy_core::library::generated_playlist_service::{
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind};
 use flakyfy_core::radio::discover_weekly::{song_key, song_keys};
-use flakyfy_core::settings::generated_playlist::TasteSource;
+use flakyfy_core::settings::generated_playlist::{TASTE_MIX_COUNTS, TasteSource};
 use flakyfy_core::settings::{ExplicitFilter, GeneratedPlaylistSettings, SettingsStore};
 use flakyfy_subsonic::subsonic_response_builder::SubsonicResponseBuilder;
 use indexmap::IndexMap;
@@ -1149,9 +1149,10 @@ impl GeneratedPlaylistService {
             .unwrap_or_default();
         let settings = self.settings.current().generated_playlists.clone();
         let mine = self.taste_of(username);
-        // The buckets are cut to the listener's own count.
+        // Every bucket is found, so one the admin blocked lets the next in; the listener's own
+        // count is cut below, after the pins and blocks.
         let counted = GeneratedPlaylistSettings {
-            taste_mix_count: mine.count,
+            taste_mix_count: *TASTE_MIX_COUNTS.end(),
             ..settings.clone()
         };
         let Some(library) = library else {
@@ -1248,8 +1249,14 @@ impl GeneratedPlaylistService {
             if cancellation_token.is_cancelled() {
                 return Err(OperationCanceled.into());
             }
+            // A genre's rest list leaves out the regions that have a list of their own.
+            let apart: Vec<Region> = chosen
+                .iter()
+                .filter(|other| other.genre == bucket.genre)
+                .filter_map(|other| other.region)
+                .collect();
             let chart = if charts_only || queue.is_some() {
-                self.taste_chart(bucket, &countries).await
+                self.taste_chart(bucket, &apart, &countries).await
             } else {
                 Vec::new()
             };
@@ -1269,6 +1276,7 @@ impl GeneratedPlaylistService {
                 None => best_of(
                     library,
                     bucket,
+                    &apart,
                     &countries,
                     size,
                     most,
@@ -1372,8 +1380,14 @@ impl GeneratedPlaylistService {
 
     /// Apple's chart of the bucket's genre in its region's country (the server's own without a
     /// region), without the takes Skip covers and instrumentals leaves out and, for a region,
-    /// the songs by artists known to be from elsewhere. Empty for a genre with no chart.
-    async fn taste_chart(&self, bucket: &Bucket, countries: &SongCountries<'_>) -> Vec<TopSong> {
+    /// the songs by artists known to be from elsewhere; without a region, those by artists known
+    /// to be from a region in `apart`. Empty for a genre with no chart.
+    async fn taste_chart(
+        &self,
+        bucket: &Bucket,
+        apart: &[Region],
+        countries: &SongCountries<'_>,
+    ) -> Vec<TopSong> {
         let (Some((top_songs, _)), Some((id, country))) = (self.charts.get(), chart_of(bucket)) else {
             return Vec::new();
         };
@@ -1382,9 +1396,15 @@ impl GeneratedPlaylistService {
         list.songs
             .iter()
             .filter(|row| !skipped_takes::hides_song(&row.song, skip))
-            .filter(|row| match (bucket.region, countries.of("", &row.song.artist)) {
-                (Some(want), Some(code)) => taste::region_of(Some(code.as_str()), "") == Some(want),
-                _ => true,
+            .filter(|row| {
+                let Some(code) = countries.of("", &row.song.artist) else {
+                    return true;
+                };
+                let region = taste::region_of(Some(code.as_str()), "");
+                match bucket.region {
+                    Some(want) => region == Some(want),
+                    None => region.is_none_or(|region| !apart.contains(&region)),
+                }
             })
             .cloned()
             .collect()
@@ -3032,13 +3052,14 @@ fn owned_copy<'a>(owned: &HashMap<String, &'a Node>, artist: &str, title: &str) 
 }
 
 /// A "Best of" list: the listener's songs of the bucket's genre whose artists are from its
-/// region (any region without one), none rated one star; the best by plays, hearts and rating
-/// first, twice the size of them at most `most` by one artist and one copy of each song, then a
-/// seeded draw of `size` from those, so the list holds their favourites and still changes each
-/// period.
+/// region (without one, any region but those in `apart`), none rated one star; the best by
+/// plays, hearts and rating first, twice the size of them at most `most` by one artist and one
+/// copy of each song, then a seeded draw of `size` from those, so the list holds their
+/// favourites and still changes each period.
 fn best_of(
     library: &[Node],
     bucket: &Bucket,
+    apart: &[Region],
     countries: &SongCountries<'_>,
     size: usize,
     most: i32,
@@ -3057,8 +3078,12 @@ fn best_of(
                     str_of(song, "artist").unwrap_or_default(),
                 )
             };
+            let region = || taste::region_of(country().as_deref(), tag);
             taste::genre_of(tag) == Some(bucket.genre.as_str())
-                && (bucket.region.is_none() || taste::region_of(country().as_deref(), tag) == bucket.region)
+                && match bucket.region {
+                    Some(want) => region() == Some(want),
+                    None => apart.is_empty() || region().is_none_or(|region| !apart.contains(&region)),
+                }
         })
         .collect();
     pool.sort_by(|a, b| {

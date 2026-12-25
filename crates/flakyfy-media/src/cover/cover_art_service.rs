@@ -408,11 +408,12 @@ impl CoverArtService {
     /// restart. Dropping the future cancels it.
     pub async fn get_list_cover(&self, list: &ListCover, requested_size: Option<i32>) -> Vec<u8> {
         let (size, shown, lookup) = Self::names(list, requested_size);
-        if let Some(custom) = self.override_cover(&shown, &lookup, size) {
+        // Decoding, painting and encoding take 50-450 ms of CPU: off the async worker.
+        if let Some(custom) = blocking(|| self.override_cover(&shown, &lookup, size)) {
             return custom;
         }
         match self.seed_music(list, &shown).await {
-            Ok(seeded) => self.design_cover(list, &shown, &lookup, size, seeded),
+            Ok(seeded) => blocking(|| self.design_cover(list, &shown, &lookup, size, seeded)),
             Err(e) => {
                 warn!(error = %e, "Could not draw a cover for {}", shown);
                 // Nothing could be drawn: a plain placeholder, never the logo.
@@ -641,7 +642,7 @@ impl CoverArtService {
                 }
                 match (seed.fetch)().await {
                     Ok(Some(bytes)) if !bytes.is_empty() => {
-                        if let Some(swatches) = Self::swatches_of(&bytes) {
+                        if let Some(swatches) = blocking(|| Self::swatches_of(&bytes)) {
                             covers.push(swatches);
                         }
                     }
@@ -792,3 +793,15 @@ fn full_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 #[path = "list_cover_tests.rs"]
 mod tests;
+
+/// Runs CPU-heavy `work` as blocking work on a worker of the multi-threaded runtime, so the
+/// thread's other tasks move to other workers; anywhere else it simply runs. The same as the
+/// server's `store_file::blocking`, which this crate cannot reach.
+fn blocking<R>(work: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
+}

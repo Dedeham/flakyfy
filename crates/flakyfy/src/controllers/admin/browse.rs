@@ -45,6 +45,12 @@ pub const NOT_AN_ADMIN: &str = "That account can't change Flakyfy. Sign in with 
 /// What a recovery sign-in answers for a code that is not the current one.
 pub const WRONG_RECOVERY_CODE: &str = "That isn't the recovery code. Each code works once. The newest is in the recovery code file, and Flakyfy's log says where that file is.";
 
+/// Whether Navidrome's answer to a sign-in means a wrong username or password. Any other failure
+/// (a crash, a restart, a proxy in front of it) is Navidrome not answering, and is not counted.
+pub fn is_wrong_sign_in(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
+}
+
 /// The client's address, or the unspecified one for a request that came with no connection.
 fn client_ip(client: &Client) -> IpAddr {
     client.as_ref().map_or(
@@ -162,7 +168,10 @@ pub async fn browse_auth(
     let outcome: Result<Outcome, String> = match reply {
         Err(e) => Err(crate::services::http_client_factory::connect_failure_message(&e)),
         Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => Ok(Outcome::Limited),
-        Ok(response) if !response.status().is_success() => Ok(Outcome::Rejected),
+        Ok(response) if is_wrong_sign_in(response.status()) => Ok(Outcome::Rejected),
+        Ok(response) if !response.status().is_success() => {
+            Err(format!("Navidrome answered {}", response.status()))
+        }
         Ok(response) => match response.bytes().await {
             Err(e) => Err(e.to_string()),
             Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {

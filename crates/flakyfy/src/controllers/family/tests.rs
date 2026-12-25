@@ -494,6 +494,13 @@ async fn fam_on(change: impl FnOnce(&mut AppSettings), sign_in: Option<&str>, sh
         )
         .mount(&nd)
         .await;
+    // The wrong password the tests guess, for any account, refused as Navidrome refuses it.
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .and(body_partial_json(json!({ "password": "guess" })))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&nd)
+        .await;
     let dir = tempfile::tempdir().expect("a temp dir");
     // The status probes find nothing listening at once, rather than waiting on a name.
     let closed = format!("http://{}", crate::services::test_support::refused_address());
@@ -865,6 +872,30 @@ async fn auth_is_throttled_after_ten_wrong_tries() {
         .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(r.headers.contains_key("retry-after"));
+}
+
+/// Navidrome failing (a crash, a restart, a proxy in front of it) is not a wrong password, and
+/// its tries never make anyone wait.
+#[tokio::test]
+async fn auth_says_a_failing_navidrome_is_not_a_wrong_password() {
+    use crate::services::admin::SignInThrottle;
+    let f = fam().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&f.nd)
+        .await;
+    for _ in 0..=SignInThrottle::MAX_FAILURES {
+        let r = f
+            .post(
+                "/api/family/auth",
+                None,
+                json!({ "username": "winters", "password": "owner pass" }),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_GATEWAY, "{}", r.body);
+    }
 }
 
 #[tokio::test]

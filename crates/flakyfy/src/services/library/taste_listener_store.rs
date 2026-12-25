@@ -132,11 +132,16 @@ impl EffectiveTaste {
     /// Whether songs may be fetched for the listener's taste lists, given their average hours a
     /// week (None when not known, which fetches nothing unless the dashboard said yes).
     pub fn may_download(&self, hours_per_week: Option<f64>) -> bool {
-        self.source != TasteSource::LibraryOnly
-            && self.downloads_per_week > 0
-            && self.auto_downloads.unwrap_or_else(|| {
-                hours_per_week.is_some_and(|hours| hours >= f64::from(self.active_hours_per_week))
-            })
+        self.source != TasteSource::LibraryOnly && self.downloads_per_week > 0 && self.active(hours_per_week)
+    }
+
+    /// Whether anything is fetched ahead for the listener (taste lists, Discover Weekly): the
+    /// dashboard's own answer, else whether their average hours a week (None when not known)
+    /// reach TasteActiveHoursPerWeek.
+    pub fn active(&self, hours_per_week: Option<f64>) -> bool {
+        self.auto_downloads.unwrap_or_else(|| {
+            hours_per_week.is_some_and(|hours| hours >= f64::from(self.active_hours_per_week))
+        })
     }
 
     /// A bucket's list name: the listener's own, else TasteNames', else the built-in one.

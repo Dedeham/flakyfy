@@ -193,7 +193,7 @@ pub struct GeneratedPlaylistSettings {
     pub taste_min_plays: i32,
 
     /// Average hours a week, over the last 90 days, before songs are fetched for a listener's
-    /// taste lists; below it they come from the library only.
+    /// taste lists and Discover Weekly; below it nothing is fetched ahead.
     /// Environment variable: TASTE_ACTIVE_HOURS_PER_WEEK
     pub taste_active_hours_per_week: i32,
 

@@ -27,6 +27,7 @@ use crate::services::imports::trickle_worker::FinishedListener;
 use crate::services::imports::{ImportTrack, TrickleQueue};
 use crate::services::last_fm::{LastFmRadioStateStore, LastFmService};
 use crate::services::library::for_you_lists::{CatalogSeed, Entry, mint};
+use crate::services::library::taste_listener_store::{EffectiveTaste, effective};
 use crate::services::listen_brainz::ListenBrainzRadioClient;
 use crate::services::listening::{ListeningLog, Play, taste};
 use crate::services::soulseek::ExternalIdRegistry;
@@ -61,8 +62,9 @@ pub struct DiscoverWeekly {
     family: Option<Arc<FamilyStore>>,
     /// The songs each account rated one star, never suggested.
     radio_state: Option<Arc<LastFmRadioStateStore>>,
-    /// Whether an account gets Discover Weekly at all (its own switch); everyone until set.
-    discover_on: OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    /// An account's choices on the dashboard: whether it gets Discover Weekly at all and whether
+    /// songs are fetched for it; the server's settings for everyone until set.
+    taste_of: OnceLock<Arc<dyn Fn(&str) -> EffectiveTaste + Send + Sync>>,
 }
 
 /// How much the account likes an artist: hearts count most, plays next (capped).
@@ -183,7 +185,7 @@ impl DiscoverWeekly {
             listening: None,
             family: None,
             radio_state: None,
-            discover_on: OnceLock::new(),
+            taste_of: OnceLock::new(),
         }
     }
 
@@ -202,14 +204,28 @@ impl DiscoverWeekly {
         self
     }
 
-    /// Sets each account's own switch: an account it answers false for gets no list.
-    pub fn use_discover_on(&self, on: Arc<dyn Fn(&str) -> bool + Send + Sync>) {
-        let _ = self.discover_on.set(on);
+    /// Sets each account's own choices from the dashboard.
+    pub fn use_taste_of(&self, taste_of: Arc<dyn Fn(&str) -> EffectiveTaste + Send + Sync>) {
+        let _ = self.taste_of.set(taste_of);
+    }
+
+    fn taste(&self, user: &str) -> EffectiveTaste {
+        match self.taste_of.get() {
+            Some(taste_of) => taste_of(user),
+            None => effective(None, &self.settings.current().generated_playlists),
+        }
     }
 
     /// Whether the account's own switch lets it have Discover Weekly.
     pub fn on_for(&self, user: &str) -> bool {
-        self.discover_on.get().is_none_or(|on| on(user))
+        self.taste(user).discover_weekly
+    }
+
+    /// Whether the account's picks are fetched ahead: only while it is active, as for its taste
+    /// lists (`plays` none while the log is off, which fetches nothing unless the dashboard says so).
+    fn fetches_ahead(&self, user: &str, plays: Option<&[Play]>, now: DateTime<Utc>) -> bool {
+        let hours = plays.map(|plays| taste::hours_per_week(plays, now, taste::WINDOW_DAYS));
+        self.taste(user).active(hours)
     }
 
     /// The account's plays in the listening log, or none while the log is off. Read off the async
@@ -418,7 +434,8 @@ impl DiscoverWeekly {
         // Too few plays to know what the account likes: tried again next week.
         let settings = self.settings.current();
         let min_plays = settings.generated_playlists.effective_taste_min_plays();
-        if !listened_enough(self.plays_of(user).await.as_deref(), library, now, min_plays) {
+        let plays = self.plays_of(user).await;
+        if !listened_enough(plays.as_deref(), library, now, min_plays) {
             let week = week_index(now, settings.discover_weekly.day_number());
             self.store.record_waiting(
                 user,
@@ -427,7 +444,8 @@ impl DiscoverWeekly {
             );
             return;
         }
-        match self.build(user, library, now).await {
+        let fetch = self.fetches_ahead(user, plays.as_deref(), now);
+        match self.build(user, library, now, fetch).await {
             Ok(count) => info!("Discover Weekly for {user}: {count} songs"),
             Err(error) => {
                 warn!("Discover Weekly for {user} failed: {error}");
@@ -436,7 +454,13 @@ impl DiscoverWeekly {
         }
     }
 
-    async fn build(&self, user: &str, library: &[Node], now: DateTime<Utc>) -> Result<usize, String> {
+    async fn build(
+        &self,
+        user: &str,
+        library: &[Node],
+        now: DateTime<Utc>,
+        fetch: bool,
+    ) -> Result<usize, String> {
         let settings = self.settings.current();
         let weekly = &settings.discover_weekly;
         let sources = &settings.radio_sources;
@@ -523,7 +547,12 @@ impl DiscoverWeekly {
             .collect();
         let count = list.len();
         if let Some(queue) = self.queue.get() {
-            queue_picks(queue, user, &list);
+            if fetch {
+                queue_picks(queue, user, &list);
+            } else {
+                // An inactive account gets nothing fetched ahead, not even last week's picks.
+                queue.cancel_origin(user, DISCOVER_ORIGIN);
+            }
         }
         self.store
             .record_build(user, week_index(now, weekly.day_number()), list, now);
@@ -844,6 +873,45 @@ mod tests {
         discover.build_if_due("cleo", &played(30), now).await;
         assert_eq!(discover.store.get("cleo").last_error, None);
         assert!(discover.on_for("anna") && discover.on_for("bob"));
+    }
+
+    /// Picks are fetched ahead only for an active account (TasteActiveHoursPerWeek, 5 by default),
+    /// as for its taste lists, unless the dashboard says Always or Never for it.
+    #[test]
+    fn only_an_active_account_gets_its_picks_fetched_ahead() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let state = crate::app::AppState::for_tests(flakyfy_core::settings::AppSettings::default());
+        let discover = &state.discover;
+        let now = Utc::now();
+        let hours = |count: usize| -> Vec<Play> {
+            (0..count)
+                .map(|_| Play {
+                    played_at: now - chrono::TimeDelta::days(1),
+                    seconds: 3600,
+                    ..Default::default()
+                })
+                .collect()
+        };
+        // 5 hours a week over 90 days is about 64 hours.
+        assert!(discover.fetches_ahead("anna", Some(&hours(65)[..]), now));
+        assert!(!discover.fetches_ahead("anna", Some(&hours(60)[..]), now));
+        assert!(
+            !discover.fetches_ahead("anna", None, now),
+            "not known: nothing fetched"
+        );
+
+        let always = TasteChoices {
+            auto_downloads: Some(true),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("bob", 0, always).is_ok());
+        assert!(discover.fetches_ahead("bob", None, now));
+        let never = TasteChoices {
+            auto_downloads: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("cleo", 0, never).is_ok());
+        assert!(!discover.fetches_ahead("cleo", Some(&hours(200)[..]), now));
     }
 
     #[test]

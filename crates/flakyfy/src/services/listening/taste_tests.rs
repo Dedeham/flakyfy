@@ -313,3 +313,65 @@ fn a_key_in_any_spelling_names_one_bucket() {
         assert_eq!(key_of(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn german_austrian_and_swiss_rap_is_one_deutschrap_while_us_and_uk_rap_are_their_own() {
+    let mut plays = many("DE", 1, 10, "Deutschrap", 200);
+    plays.extend(many("AT", 1, 10, "Hip-Hop", 200));
+    plays.extend(many("CH", 1, 10, "Rap", 200));
+    plays.extend(many("US", 3, 30, "Hip Hop", 200));
+    plays.extend(many("GB", 3, 30, "hiphop", 200));
+    let buckets = taste(&plays, now(), country, &defaults(), &[]);
+    // Equal shares: the keys break the tie.
+    assert_eq!(
+        keys(&buckets),
+        ["taste:hip-hop@dach", "taste:hip-hop@gb", "taste:hip-hop@us"]
+    );
+    assert_eq!((buckets[0].plays, buckets[0].artists), (30, 3));
+    let names: Vec<String> = buckets.iter().map(|b| name(b, &defaults())).collect();
+    assert_eq!(names, ["Deutschrap", "UK-Rap", "US-Rap"]);
+    // "UK" is Great Britain too, and a code is read in any case.
+    assert_eq!(region_of(Some("uk"), "Rap"), Some(Region::Gb));
+    assert_eq!(region_of(Some(" ch "), "Rap"), Some(Region::Dach));
+}
+
+#[test]
+fn every_key_taste_writes_reads_back_as_itself() {
+    let mut genres: Vec<&str> = TABLE.iter().map(|(_, genre)| genre.as_str()).collect();
+    genres.dedup();
+    for genre in genres {
+        for region in [None, Some(Region::Dach), Some(Region::Us), Some(Region::Gb)] {
+            let written = key(genre, region);
+            let Some(read) = parse_key(&written) else {
+                panic!("{written} does not read back");
+            };
+            assert_eq!(read.genre, genre, "{written}");
+            if REGIONLESS.contains(&genre) {
+                // One list wherever the artists are from: the region is dropped.
+                assert_eq!(read.key, key(genre, None), "{written}");
+                assert_eq!(read.region, None, "{written}");
+            } else {
+                assert_eq!(read.key, written);
+                assert_eq!(read.region, region, "{written}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_set_name_is_found_by_its_key_in_any_spelling() {
+    let settings = GeneratedPlaylistSettings {
+        taste_names: "taste:hip-hop@dach=Rap auf Deutsch; Hip Hop@US=Ami-Rap; schlager@dach=Schlagerparty"
+            .into(),
+        ..defaults()
+    };
+    for (raw, expected) in [
+        ("hip-hop@dach", "Rap auf Deutsch"),
+        ("hip-hop@us", "Ami-Rap"),
+        ("schlager", "Schlagerparty"),
+        ("hip-hop@gb", "UK-Rap"),
+    ] {
+        let bucket = parse_key(raw).expect("a bucket");
+        assert_eq!(name(&bucket, &settings), expected, "{raw}");
+    }
+}

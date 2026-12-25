@@ -164,9 +164,126 @@ async fn a_save_out_of_range_or_with_an_unknown_genre_is_refused() {
         json!({"blocked": ["<b>"]}),
         json!({"names": {"pop": "two\nlines"}}),
         json!({"comment": "x".repeat(201)}),
+        json!({"count": -1}),
+        json!({"count": "five"}),
+        json!({"discoverWeekly": "no"}),
+        json!({"pinned": vec!["pop"; 21]}),
+        json!({"names": {"nope@xx": "A"}}),
+        json!({"names": {"pop": "x".repeat(81)}}),
+        json!({"comment": "a\u{7}b"}),
     ] {
         let (status, body) = put(&state, "anna", bad.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
     }
     assert!(state.taste_listeners.all().is_empty());
+}
+
+#[tokio::test]
+async fn members_listeners_and_signed_out_callers_neither_read_nor_change_anyones_genres() {
+    let state = AppState::for_tests(AppSettings::default());
+    let refused: Vec<Caller> = [
+        AdminCallerKind::FamilyMember,
+        AdminCallerKind::FamilyManager,
+        AdminCallerKind::Listener,
+        AdminCallerKind::Recovery,
+    ]
+    .into_iter()
+    .map(as_kind)
+    .chain([None])
+    .collect();
+
+    for caller in refused {
+        let (status, body) = answer(get_listeners(State(state.clone()), caller.clone()).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], SIGN_IN_FOR_TASTE);
+        let (status, body) = answer(
+            put_listener(
+                State(state.clone()),
+                caller,
+                Path("anna".to_string()),
+                Bytes::from(json!({"discoverWeekly": false}).to_string()),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    assert!(state.taste_listeners.all().is_empty());
+}
+
+#[tokio::test]
+async fn with_the_dashboard_sign_in_off_the_owner_changes_choices_but_sees_no_ones_listening() {
+    use crate::controllers::admin::test_app;
+    use crate::services::library::taste_listener_store::DetectedBucket;
+    use axum::http::Method;
+
+    let state = AppState::for_tests(AppSettings::default());
+    state.taste_listeners.record_detected(
+        "bob",
+        None,
+        vec![DetectedBucket {
+            key: "taste:hip-hop@dach".into(),
+            name: "Deutschrap".into(),
+            share: 41.5,
+            plays: 120,
+        }],
+        Some(7.0),
+        true,
+    );
+    let app = test_app::app(state.clone());
+
+    let read = test_app::get(&app, "/api/admin/taste/listeners").await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    let hidden = |body: &Value| {
+        let bob = body["people"]
+            .as_array()
+            .and_then(|people| people.iter().find(|p| p["user"] == "bob"))
+            .expect("bob is listed");
+        assert_eq!(bob["profileHidden"], true, "{bob}");
+        assert_eq!(bob["detected"], json!([]), "{bob}");
+        assert_eq!(bob["hoursPerWeek"], Value::Null, "{bob}");
+        assert_eq!(bob["profileReady"], Value::Null, "{bob}");
+    };
+    hidden(&read.json());
+
+    let saved = test_app::admin_write(
+        &app,
+        Method::PUT,
+        "/api/admin/taste/listeners/bob",
+        Some(r#"{"discoverWeekly":false}"#),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    hidden(&saved.json());
+    assert_eq!(
+        state
+            .taste_listeners
+            .get("bob")
+            .map(|row| row.choices.discover_weekly),
+        Some(Some(false))
+    );
+}
+
+#[tokio::test]
+async fn a_save_for_someone_navidrome_does_not_have_or_for_no_one_is_refused() {
+    let state = AppState::for_tests(AppSettings::default());
+    state
+        .taste_listeners
+        .reconcile(&[("1".to_string(), "anna".to_string())], &BTreeMap::new());
+
+    let (status, body) = put(&state, "ghost", json!({"count": 5})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = put(&state, "  ", json!({"count": 5})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(state.taste_listeners.all().is_empty());
+
+    let (status, body) = put(&state, "Anna", json!({"count": 5})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        state
+            .taste_listeners
+            .get("anna")
+            .and_then(|row| row.choices.count),
+        Some(5)
+    );
 }

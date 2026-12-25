@@ -1087,6 +1087,36 @@ mod tests {
     }
 
     #[test]
+    fn discovery_radio_stays_for_an_account_whose_discover_weekly_is_switched_off() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.discover_weekly.enabled = true;
+        let state = AppState::for_tests(settings);
+        let station = LastFmRadioStation {
+            kind: LastFmRadioStationKind::Discovery,
+            ..Default::default()
+        };
+        state.discover.store.record_build(
+            "anna",
+            1,
+            vec![crate::services::discover::store::Pick::default()],
+            chrono::Utc::now(),
+        );
+        let off = TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("anna", 0, off).is_ok());
+
+        assert!(!state.discover.on_for("anna"));
+        assert!(!replaced_by_discover_weekly(&state, "anna", &station));
+        assert!(
+            state.discover.entries("anna").is_empty(),
+            "no Discover Weekly list is served"
+        );
+    }
+
+    #[test]
     fn int_try_parse_allows_white_space_and_a_sign_within_32_bits() {
         for (text, expected) in [
             ("20", Some(20)),

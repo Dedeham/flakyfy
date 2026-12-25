@@ -5619,6 +5619,21 @@ mod tests {
         );
     }
 
+    /// A person's Discover Weekly switch on the dashboard reaches Discover Weekly, for them only.
+    #[test]
+    fn a_persons_discover_weekly_switch_reaches_discover_weekly() {
+        let state = AppState::for_tests(AppSettings::default());
+        let off = crate::services::library::taste_listener_store::TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("alice", 0, off).is_ok());
+        assert!(!state.discover.on_for("alice"));
+        assert!(!state.discover.wanted("alice", chrono::Utc::now()));
+        assert!(state.discover.entries("alice").is_empty());
+        assert!(state.discover.on_for("bob"));
+    }
+
     /// The restart tracker is built with the state, so it holds the values the process started
     /// with; a later change shows as pending.
     #[test]

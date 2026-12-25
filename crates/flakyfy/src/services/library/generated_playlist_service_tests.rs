@@ -2315,6 +2315,62 @@ async fn a_dashboard_save_makes_the_listeners_lists_again_at_once() {
 }
 
 #[tokio::test]
+async fn a_genres_rest_list_leaves_out_the_region_that_has_its_own() {
+    let fixture = fixture().await;
+    let service = taste_service(&fixture, tastes());
+    // Both pinned: all of tina's rap is German, so Deutschrap holds it and the rest has none.
+    service.use_taste_listeners(tinas_choices(TasteChoices {
+        pinned: vec!["hip-hop@dach".into(), "hip-hop".into()],
+        ..Default::default()
+    }));
+
+    assert_eq!(names_of(&tinas_lists(&service).await), ["Deutschrap", "US-Pop"]);
+}
+
+#[tokio::test]
+async fn a_blocked_genre_lets_the_next_one_in() {
+    let fixture = fixture().await;
+    let service = taste_service(&fixture, tastes());
+    service.use_taste_listeners(tinas_choices(TasteChoices {
+        count: Some(1),
+        blocked: vec!["hip-hop@dach".into()],
+        ..Default::default()
+    }));
+
+    assert_eq!(names_of(&tinas_lists(&service).await), ["US-Pop"]);
+}
+
+#[tokio::test]
+async fn switching_a_listeners_taste_lists_off_takes_back_their_queued_songs() {
+    let fixture = fixture().await;
+    let service = taste_service(&fixture, tastes());
+    service.use_taste_listeners(tinas_choices(TasteChoices {
+        taste_mixes: Some(false),
+        ..Default::default()
+    }));
+    let queue = Arc::new(TrickleQueue::default());
+    let track = |key: &str| ImportTrack {
+        key: key.into(),
+        title: key.into(),
+        artist: "A".into(),
+        ..Default::default()
+    };
+    queue.add_from("tina", &[track("rap")], Some("taste:hip-hop@dach"));
+    queue.add_from("tina", &[track("weekly")], Some("discover"));
+    queue.add("tina", &[track("mine")]);
+    service.use_taste_queue(queue.clone());
+
+    assert_eq!(names_of(&tinas_lists(&service).await), ["Rock Mix"]);
+    let mut left: Vec<String> = queue
+        .snapshot(Some("tina"))
+        .into_iter()
+        .map(|job| job.key)
+        .collect();
+    left.sort();
+    assert_eq!(left, ["mine", "weekly"]);
+}
+
+#[tokio::test]
 async fn listing_before_a_refresh_does_no_taste_work() {
     let fixture = fixture().await;
     let service = taste_service(&fixture, tastes());

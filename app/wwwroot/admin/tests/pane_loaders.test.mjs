@@ -43,6 +43,7 @@ const EXPECTED = {
   lidarr: ['refreshStatus'],
   checks: ['loadAcoustIdLink'],
   search: [],
+  weekly: [],
 };
 
 test('the loader lines are found and name the loaders they guard', () => {

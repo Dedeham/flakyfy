@@ -68,7 +68,7 @@
             <span class="group-flag" aria-hidden="true"></span>
             <span class="visually-hidden group-flag-text"></span>
           </button>
-          <button type="button" class="nav-group-item" data-open="radio" data-group="discovery" data-panes="radio search mixes lastfm listenbrainz" title="Discovery">
+          <button type="button" class="nav-group-item" data-open="radio" data-group="discovery" data-panes="radio weekly search mixes lastfm listenbrainz" title="Discovery">
             <svg class="icon" aria-hidden="true"><use href="#i-playlist"/></svg>
             <span>Discovery</span>
             <span class="group-flag" aria-hidden="true"></span>
@@ -2995,6 +2995,10 @@
               <svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>
               <span>Radio</span>
             </button>
+            <button class="sidebar-nav-item subnav-item" data-tab="weekly">
+              <svg class="icon" aria-hidden="true"><use href="#i-music-notes"/></svg>
+              <span>Discover Weekly</span>
+            </button>
             <button class="sidebar-nav-item subnav-item" data-tab="search">
               <svg class="icon" aria-hidden="true"><use href="#i-magnifying-glass"/></svg>
               <span>Search</span>
@@ -3124,7 +3128,7 @@
               <label class="switch"><input type="checkbox" name="LastFm.EnableYourMix" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row sub" data-depends-on="f-radio-personal">
-              <div class="set-info"><div class="set-info-t">Discovery Radio</div><div class="set-info-d">Less familiar music, from the listener's most played genres. Discover Weekly replaces it while Discover Weekly is on.</div><div class="set-info-d radio-note" id="radio-newshare-line" hidden></div></div>
+              <div class="set-info"><div class="set-info-t">Discovery Radio</div><div class="set-info-d">Less familiar music, from the listener's most played genres. <button type="button" class="link-button" data-open-tab="weekly">Discover Weekly</button> replaces it while Discover Weekly is on.</div><div class="set-info-d radio-note" id="radio-newshare-line" hidden></div></div>
               <label class="switch"><input type="checkbox" name="LastFm.EnableDiscoveryMix" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row sub stack" data-depends-on="f-radio-personal">
@@ -3145,48 +3149,6 @@
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">Keep plays for radio <span class="set-opt">days</span></div><div class="set-info-d">Older plays stop shaping stations and are removed. Your music is not touched. 90 to begin with.</div></div><input class="set-input" name="LastFm.HistoryRetentionDays" type="number" min="7" max="365" /></div>
             </details>
           </form>
-        </div>
-
-        <div class="set-section" data-spot="discover-weekly">
-          <div class="set-head">
-            <h3 class="set-title">Discover Weekly</h3>
-            <p class="set-desc">A fresh list of new songs for every account, made again every week as a Made for you list. It never repeats a song from an earlier week or one the account already has. Songs that nobody hearts or puts in a playlist go to Recently removed after the next list, where they can be put back.</p>
-          </div>
-          <form data-section="discover-weekly" class="set-card" id="discover-weekly-form">
-            <div class="set-row">
-              <div class="set-info"><div class="set-info-t">Discover Weekly</div><div class="set-info-d">Off removes the list from every account. While it is on, it replaces the Discovery Radio station.</div></div>
-              <label class="switch"><input type="checkbox" id="f-dw-enabled" name="DiscoverWeekly.Enabled" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
-            </div>
-            <div class="set-row stack">
-              <div class="set-info"><div class="set-info-t">Songs <span class="set-opt">10 to 100</span></div></div>
-              <input class="set-input" name="DiscoverWeekly.Size" type="number" min="10" max="100" value="50" />
-            </div>
-            <div class="set-row stack">
-              <div class="set-info"><div class="set-info-t">New list on</div><div class="set-info-d">The day a new list starts.</div></div>
-              <select class="set-input" name="DiscoverWeekly.Day">
-                <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
-              </select>
-            </div>
-            <div class="set-row stack">
-              <div class="set-info"><div class="set-info-t">Most songs of one artist <span class="set-opt">1 to 20</span></div></div>
-              <input class="set-input" name="DiscoverWeekly.MaxPerArtist" type="number" min="1" max="20" value="5" />
-            </div>
-          </form>
-          <div class="set-card">
-            <div class="set-row stack">
-              <div class="set-info"><div class="set-info-t">Accounts</div><div class="set-info-d" id="dw-summary" aria-live="polite">Loading.</div></div>
-              <div class="dw-accounts-wrap">
-                <table class="radio-outcomes"><thead><tr><th>Account</th><th>Songs</th><th>Last build</th><th>Status</th><th>From</th></tr></thead><tbody id="dw-accounts"></tbody></table>
-              </div>
-              <div class="dw-picker">
-                <label for="dw-user" class="set-info-d">Show or rebuild</label>
-                <select class="set-input" id="dw-user"><option value="">Loading</option></select>
-                <button class="btn btn-ghost" type="button" id="dw-preview-btn"><span>Preview list</span></button>
-                <button class="btn btn-ghost" type="button" id="dw-rebuild-btn"><span>Rebuild now</span></button>
-              </div>
-              <ol class="dw-preview" id="dw-preview" aria-live="polite" aria-label="Preview of the list"></ol>
-            </div>
-          </div>
         </div>
 
         <div class="set-section" data-spot="source-health">
@@ -3307,6 +3269,73 @@
             </div>
             <div id="radio-status" class="radio-status" aria-live="polite">Loading radio status…</div>
             <div class="set-row radio-reset-row"><div class="set-info"><div class="set-info-t" id="radio-reset-title">Forget what radio learned</div><div class="set-info-d">Removes what radio learned and the stations' songs. Your music is not touched.</div></div><button class="btn btn-ghost" id="radio-reset" type="button" disabled>Forget</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section data-pane="weekly">
+        <header class="page-header">
+          <div>
+            <h1>Discover Weekly</h1>
+            <p>A fresh list of new songs for every account, every week, and what goes in it.</p>
+          </div>
+        </header>
+
+        <div class="set-section" data-spot="discover-weekly">
+          <div class="set-head">
+            <h3 class="set-title">Discover Weekly</h3>
+            <p class="set-desc">A fresh list of new songs for every account, made again every week as a Made for you list. It never repeats a song from an earlier week or one the account already has. Songs that nobody hearts or puts in a playlist go to Recently removed after the next list, where they can be put back.</p>
+          </div>
+          <form data-section="discover-weekly" class="set-card" id="discover-weekly-form">
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Discover Weekly</div><div class="set-info-d">Off removes the list from every account. While it is on, it replaces the Discovery Radio station.</div></div>
+              <label class="switch"><input type="checkbox" id="f-dw-enabled" name="DiscoverWeekly.Enabled" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Songs <span class="set-opt">10 to 100</span></div></div>
+              <input class="set-input" name="DiscoverWeekly.Size" type="number" min="10" max="100" value="50" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">New list on</div><div class="set-info-d">The day a new list starts.</div></div>
+              <select class="set-input" name="DiscoverWeekly.Day">
+                <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+              </select>
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Most songs of one artist <span class="set-opt">1 to 20</span></div></div>
+              <input class="set-input" name="DiscoverWeekly.MaxPerArtist" type="number" min="1" max="20" value="5" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Newest songs only (years) <span class="set-opt">0 to 30</span></div><div class="set-info-d">Leave out songs whose album came out more than this many years ago. 0 keeps every age. A song whose year cannot be found is left out while this is on.</div></div>
+              <input class="set-input" name="DiscoverWeekly.MaxAgeYears" type="number" min="0" max="30" value="0" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Only these genres</div><div class="set-info-d">Comma separated, as Deezer names them (Pop, Rap/Hip Hop, Dance, Rock, Electro, R&amp;B, Alternative...). Empty takes every genre. A song whose genre cannot be found is left out while this is set.</div></div>
+              <input class="set-input" name="DiscoverWeekly.Genres" type="text" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Never these genres</div><div class="set-info-d">Comma separated. A song whose genre cannot be found stays in.</div></div>
+              <input class="set-input" name="DiscoverWeekly.SkipGenres" type="text" />
+            </div>
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Never these artists</div><div class="set-info-d">Comma separated artist names.</div></div>
+              <input class="set-input" name="DiscoverWeekly.SkipArtists" type="text" />
+            </div>
+          </form>
+          <div class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Accounts</div><div class="set-info-d" id="dw-summary" aria-live="polite">Loading.</div></div>
+              <div class="dw-accounts-wrap">
+                <table class="radio-outcomes"><thead><tr><th>Account</th><th>Songs</th><th>Last build</th><th>Status</th><th>From</th></tr></thead><tbody id="dw-accounts"></tbody></table>
+              </div>
+              <div class="dw-picker">
+                <label for="dw-user" class="set-info-d">Show or rebuild</label>
+                <select class="set-input" id="dw-user"><option value="">Loading</option></select>
+                <button class="btn btn-ghost" type="button" id="dw-preview-btn"><span>Preview list</span></button>
+                <button class="btn btn-ghost" type="button" id="dw-rebuild-btn"><span>Rebuild now</span></button>
+              </div>
+              <ol class="dw-preview" id="dw-preview" aria-live="polite" aria-label="Preview of the list"></ol>
+            </div>
           </div>
         </div>
       </section>

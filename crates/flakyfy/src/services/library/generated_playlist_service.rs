@@ -643,10 +643,15 @@ impl GeneratedPlaylistService {
             .as_ref()
             .is_some_and(|discover| discover.wanted(username, now));
         // A dashboard save changed the listener's taste choices: their lists are made again now.
-        let taste_due = self
-            .taste_listeners
-            .get()
-            .is_some_and(|listeners| listeners.take_due(username));
+        // A refresh already running may have read the old choices, so the save waits for it to end.
+        let taste_due = self.taste_listeners.get().is_some_and(|listeners| {
+            let due = listeners.take_due(username);
+            if due && self.refreshes.join_count(&user) > 0 {
+                listeners.mark_due(username);
+                return false;
+            }
+            due
+        });
         let (known, due) = {
             let mut state = self.state.lock();
             if taste_due {

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::services::charts::chart_country_store::{Reconciled, user_key};
+use crate::services::family::store_file;
 use crate::services::listening::taste::{self, Bucket};
 
 /// The dashboard's choices for one listener. `None` (and an empty list or map) follows the
@@ -198,7 +199,7 @@ struct FileOut<'a> {
     people: &'a BTreeMap<String, ListenerTaste>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct FileIn {
     #[serde(default)]
     stamp: u64,
@@ -227,34 +228,12 @@ pub struct TasteListenerStore {
 
 impl TasteListenerStore {
     /// `path`: the file, or none to keep the rows in memory only. A file that cannot be read is
-    /// moved aside to `taste-listeners.json.broken-<unix time>` and the store starts empty.
+    /// moved aside to `taste-listeners.json.broken-<unix time>` and the store starts empty; one
+    /// that cannot be moved aside either is kept, and the store keeps its rows in memory only.
     pub fn new(path: Option<PathBuf>) -> Self {
-        let read = match path.as_ref().map(std::fs::read) {
-            Some(Ok(bytes)) => match serde_json::from_slice::<FileIn>(&bytes) {
-                Ok(read) => read,
-                Err(e) => {
-                    let path = path.as_ref().expect("read from a path");
-                    let aside = broken_name(path);
-                    match std::fs::rename(path, &aside) {
-                        Ok(()) => warn!(
-                            "Could not read the genre list choices, starting without them; the file is kept as {}: {e}",
-                            aside.display()
-                        ),
-                        Err(moved) => warn!(
-                            "Could not read the genre list choices, starting without them: {e} (and could not move the file aside: {moved})"
-                        ),
-                    }
-                    FileIn {
-                        stamp: 0,
-                        people: BTreeMap::new(),
-                    }
-                }
-            },
-            _ => FileIn {
-                stamp: 0,
-                people: BTreeMap::new(),
-            },
-        };
+        let (read, warning) = store_file::load_in::<FileIn>(path.as_deref(), "Genre lists");
+        // A file that could not be read and could not be moved aside is never written over.
+        let path = path.filter(|path| warning.is_none() || !path.try_exists().unwrap_or(true));
         let mut stamp = read.stamp;
         let mut by_name: BTreeMap<String, ListenerTaste> = BTreeMap::new();
         for (user, row) in read.people {
@@ -371,6 +350,11 @@ impl TasteListenerStore {
     /// Whether the listener's choices changed since this was last asked; asking clears it.
     pub fn take_due(&self, user: &str) -> bool {
         self.due.lock().remove(&user_key(user))
+    }
+
+    /// Marks the listener due again, for a save whose lists are not made yet.
+    pub fn mark_due(&self, user: &str) {
+        self.due.lock().insert(user_key(user));
     }
 
     /// The key and revision of every row now, to hand to [`Self::reconcile`] later.
@@ -516,16 +500,6 @@ fn tidy(mut choices: TasteChoices) -> TasteChoices {
         .map(|comment| comment.trim().to_string())
         .filter(|comment| !comment.is_empty());
     choices
-}
-
-/// Where a file that could not be read is kept: beside it, named for when it was moved.
-fn broken_name(path: &std::path::Path) -> PathBuf {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".broken-{seconds}"));
-    PathBuf::from(name)
 }
 
 #[cfg(test)]

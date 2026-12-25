@@ -1245,20 +1245,18 @@ pub fn validate_prefetch(
     {
         return Ok(Some(format!("Scope must be RadioOnly or All, not \"{scope}\".")));
     }
-    for (name, low, high) in [
-        ("Count", 1, 10),
-        ("AtOnce", 1, 3),
-        ("CacheGb", 1, 2000),
-        ("KeepDays", 1, 365),
-        ("MinFreeGb", 1, 500),
-        ("KeepReadyCount", 1, 20),
-    ] {
-        if let Some(key) = key_of(patch, name)
-            && let Some(value) = get_int(patch.get(&key))?
-            && !(low..=high).contains(&value)
-        {
-            return Ok(Some(format!("{name} must be from {low} to {high}.")));
-        }
+    if let Some(message) = out_of_range(
+        patch,
+        &[
+            ("Count", 1, 10),
+            ("AtOnce", 1, 3),
+            ("CacheGb", 1, 2000),
+            ("KeepDays", 1, 365),
+            ("MinFreeGb", 1, 500),
+            ("KeepReadyCount", 1, 20),
+        ],
+    )? {
+        return Ok(Some(message));
     }
     if let Some(key) = key_of(patch, "Folder")
         && let Some(folder) = get_string(patch.get(&key))?
@@ -1286,6 +1284,32 @@ pub fn validate_prefetch(
         }
     }
     Ok(None)
+}
+
+/// The message for the first of `limits` (name, lowest, highest) the patch sets to a whole
+/// number outside its range, or None.
+fn out_of_range(patch: &JsonObject, limits: &[(&str, i32, i32)]) -> Result<Option<String>, AppError> {
+    for &(name, low, high) in limits {
+        if let Some(key) = key_of(patch, name)
+            && let Some(value) = get_int(patch.get(&key))?
+            && !(low..=high).contains(&value)
+        {
+            return Ok(Some(format!("{name} must be from {low} to {high}.")));
+        }
+    }
+    Ok(None)
+}
+
+/// The Family section a save sends: its numbers in the dashboard's ranges.
+pub fn validate_family(patch: &JsonObject) -> Result<Option<String>, AppError> {
+    out_of_range(
+        patch,
+        &[
+            ("InviteDays", 1, 365),
+            ("RadioStreamsPerPerson", 1, 20),
+            ("FastPullFactor", 0, 100),
+        ],
+    )
 }
 
 pub fn validate_radio_sources(patch: &JsonObject) -> Result<Option<String>, AppError> {
@@ -1507,6 +1531,11 @@ pub async fn save_settings(
                 .map(|config| config.join("prefetch"))
                 .as_deref(),
         )?
+    {
+        return Ok(error_json(StatusCode::BAD_REQUEST, &message));
+    }
+    if let Some(family_patch) = child(&patch, "Family")
+        && let Some(message) = validate_family(family_patch)?
     {
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
@@ -1929,6 +1958,39 @@ mod tests {
         ] {
             assert_eq!(
                 validate_prefetch_alone(&obj(bad)).unwrap().as_deref(),
+                Some(message),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_family_takes_the_dashboards_ranges_only() {
+        assert_eq!(
+            validate_family(&obj(
+                r#"{"InviteDays":365,"RadioStreamsPerPerson":1,"FastPullFactor":0}"#
+            ))
+            .unwrap(),
+            None
+        );
+        for (bad, message) in [
+            (r#"{"InviteDays":0}"#, "InviteDays must be from 1 to 365."),
+            (r#"{"inviteDays":366}"#, "InviteDays must be from 1 to 365."),
+            (
+                r#"{"RadioStreamsPerPerson":21}"#,
+                "RadioStreamsPerPerson must be from 1 to 20.",
+            ),
+            (
+                r#"{"FastPullFactor":-1}"#,
+                "FastPullFactor must be from 0 to 100.",
+            ),
+            (
+                r#"{"FastPullFactor":101}"#,
+                "FastPullFactor must be from 0 to 100.",
+            ),
+        ] {
+            assert_eq!(
+                validate_family(&obj(bad)).unwrap().as_deref(),
                 Some(message),
                 "{bad}"
             );

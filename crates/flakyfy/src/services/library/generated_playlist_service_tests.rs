@@ -2315,6 +2315,62 @@ async fn a_dashboard_save_makes_the_listeners_lists_again_at_once() {
 }
 
 #[tokio::test]
+async fn a_dashboard_save_during_a_running_refresh_still_makes_the_lists_again() {
+    let fixture = fixture().await;
+    let service = taste_service(&fixture, tastes());
+    let listeners = Arc::new(TasteListenerStore::new(None));
+    service.use_taste_listeners(listeners.clone());
+    assert_eq!(names_of(&tinas_lists(&service).await), ["Deutschrap", "US-Pop"]);
+    while service.refreshes.in_flight_count() > 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // A refresh that read tina's old choices is still running.
+    let (release, held) = tokio::sync::oneshot::channel::<()>();
+    let running = service.refreshes.run(
+        user_key("tina"),
+        move |_| async move {
+            let _ = held.await;
+            Ok::<bool, anyhow::Error>(true)
+        },
+        Duration::from_secs(30),
+    );
+    assert!(
+        listeners
+            .update_if(
+                "tina",
+                listeners.get("tina").map_or(0, |row| row.revision),
+                TasteChoices {
+                    blocked: vec!["pop@us".into()],
+                    ..Default::default()
+                },
+            )
+            .is_ok()
+    );
+    // A listing during that refresh joins it.
+    service.list("tina", &auth_of("tina")).await;
+    let _ = release.send(());
+    let _ = running.await;
+
+    let mut names = Vec::new();
+    for _ in 0..100 {
+        names = names_of(&service.list("tina", &auth_of("tina")).await)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        if names == ["Deutschrap"] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        names,
+        ["Deutschrap"],
+        "the save is not lost to the refresh it landed in"
+    );
+}
+
+#[tokio::test]
 async fn a_genres_rest_list_leaves_out_the_region_that_has_its_own() {
     let fixture = fixture().await;
     let service = taste_service(&fixture, tastes());

@@ -322,6 +322,29 @@ fn an_unreadable_file_is_moved_aside() {
 }
 
 #[test]
+fn a_file_that_fails_to_read_for_any_reason_is_kept_and_never_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("taste-listeners.json");
+    // Reading a folder fails with an error other than not-found, as a refused permission does.
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("rows"), b"the owner's data").unwrap();
+
+    let store = TasteListenerStore::new(Some(path.clone()));
+    assert!(store.all().is_empty());
+    store.update_if("Anna", 0, choices()).unwrap();
+
+    let kept: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.to_string_lossy().contains("taste-listeners.json.broken-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "what could not be read is kept aside");
+    assert_eq!(std::fs::read(kept[0].join("rows")).unwrap(), b"the owner's data");
+    assert!(TasteListenerStore::new(Some(path)).get("Anna").is_some());
+}
+
+#[test]
 fn a_listener_switched_on_gets_taste_lists_with_the_servers_off() {
     let off = GeneratedPlaylistSettings {
         taste_mixes: false,

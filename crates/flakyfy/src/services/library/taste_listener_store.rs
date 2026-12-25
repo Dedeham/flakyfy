@@ -15,8 +15,8 @@ use tracing::warn;
 
 use crate::services::charts::chart_country_store::{Reconciled, user_key};
 use crate::services::family::store_file;
-use crate::services::state_file;
 use crate::services::listening::taste::{self, Bucket};
+use crate::services::state_file;
 
 /// The dashboard's choices for one listener. `None` (and an empty list or map) follows the
 /// server's setting.
@@ -465,12 +465,10 @@ impl TasteListenerStore {
             return;
         }
         match json {
-            Ok(json) => {
-                match state_file::write_atomic(path, &json) {
-                    Ok(()) => *written = generation,
-                    Err(e) => warn!("Could not save the genre list choices: {e}"),
-                }
-            }
+            Ok(json) => match state_file::write_atomic(path, &json) {
+                Ok(()) => *written = generation,
+                Err(e) => warn!("Could not save the genre list choices: {e}"),
+            },
             Err(e) => warn!("Could not save the genre list choices: {e}"),
         }
     }

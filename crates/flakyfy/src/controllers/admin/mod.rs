@@ -35,6 +35,7 @@ pub mod library_actions;
 pub mod listening;
 pub mod logs;
 pub mod lyrics_admin;
+pub mod performance;
 pub mod plumbing;
 pub mod prefetch;
 pub mod radio_admin;
@@ -209,9 +210,12 @@ pub fn library_and_job_routes() -> RouteSet {
         .merge(prefetch::routes())
 }
 
-/// The activity view behind the progress toasts, and the Afterglow light.
+/// The activity view behind the progress toasts, the Afterglow light and the Performance page.
 pub fn activity_routes() -> RouteSet {
-    RouteSet::new().merge(activity::routes()).merge(ambient::routes())
+    RouteSet::new()
+        .merge(activity::routes())
+        .merge(ambient::routes())
+        .merge(performance::routes())
 }
 
 #[cfg(test)]

@@ -2186,4 +2186,46 @@ mod taste_station_tests {
         );
         assert_eq!(names(without_taste_genres(stations, &[])).len(), 3);
     }
+
+    #[test]
+    fn a_taste_lists_row_says_the_listeners_own_comment_and_other_rows_keep_theirs() {
+        let state = AppState::for_tests(flakyfy_core::settings::AppSettings::default());
+        let deutschrap = GeneratedPlaylist {
+            key: "taste:hip-hop@dach".into(),
+            kind: "taste".into(),
+            name: "Deutschrap".into(),
+            ..Default::default()
+        };
+        let comment = |mix: &GeneratedPlaylist| {
+            let mut fields = serde_json::Map::new();
+            taste_comment(&state, "anna", mix, &mut fields);
+            fields.get("comment").cloned()
+        };
+        assert_eq!(
+            comment(&deutschrap),
+            Some(Value::from("Weil du viel Deutschrap hörst"))
+        );
+
+        assert!(
+            state
+                .taste_listeners
+                .update_if(
+                    "anna",
+                    0,
+                    crate::services::library::taste_listener_store::TasteChoices {
+                        comment: Some("Für {0}".into()),
+                        ..Default::default()
+                    },
+                )
+                .is_ok()
+        );
+        assert_eq!(comment(&deutschrap), Some(Value::from("Für Deutschrap")));
+        let rock = GeneratedPlaylist {
+            key: "genre:Rock".into(),
+            kind: "genre".into(),
+            name: "Rock Mix".into(),
+            ..Default::default()
+        };
+        assert_eq!(comment(&rock), None);
+    }
 }

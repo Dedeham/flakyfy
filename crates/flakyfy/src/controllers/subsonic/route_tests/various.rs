@@ -237,6 +237,30 @@ async fn update_playlist_on_a_mix_is_refused() {
     );
 }
 
+#[tokio::test]
+async fn delete_playlist_on_a_taste_list_is_refused() {
+    let fixture = mix_fixture().await;
+    let id = flakyfy_core::library::generated_playlist_service::playlist_id("alice", "taste:hip-hop@dach");
+
+    let answer = get(
+        &fixture.app,
+        &format!("/rest/deletePlaylist.view?{MIX_AUTH}&id={id}"),
+    )
+    .await
+    .json();
+
+    // Users cannot remove the lists made for them: the next refresh would only bring it back.
+    assert_eq!(answer["subsonic-response"]["error"]["code"], 70);
+    assert!(
+        !fixture
+            .navidrome
+            .calls
+            .lock()
+            .iter()
+            .any(|call| call.starts_with("rest/deletePlaylist"))
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // Repeated parameters on updatePlaylist
 // ---------------------------------------------------------------------------------------

@@ -467,10 +467,10 @@ impl GeneratedPlaylistService {
     }
 
     /// Starts a pass over the library's artist countries in the background when the country
-    /// mixes or the taste lists (which split genres by where the artists are from) are on and
-    /// one is due.
-    fn start_country_pass(self: &Arc<Self>, settings: &GeneratedPlaylistSettings) {
-        if !(country_mixes_on(settings) || taste_mixes_on(settings))
+    /// mixes or the taste lists (which split genres by where the artists are from) are on, for
+    /// the server or for this listener (`taste_on`, the dashboard's own switch), and one is due.
+    fn start_country_pass(self: &Arc<Self>, settings: &GeneratedPlaylistSettings, taste_on: bool) {
+        if !(country_mixes_on(settings) || taste_mixes_on(settings) || taste_on)
             || !self
                 .countries
                 .as_ref()
@@ -626,15 +626,13 @@ impl GeneratedPlaylistService {
         auth: &IndexMap<String, String>,
     ) -> Vec<GeneratedPlaylist> {
         let settings = self.settings.current().generated_playlists.clone();
+        let taste_on = self.taste_of(username).on;
         if dotnet::is_blank(username)
-            || !(mixes_on(&settings)
-                || settings.any_for_you()
-                || self.discover_on()
-                || self.taste_of(username).on)
+            || !(mixes_on(&settings) || settings.any_for_you() || self.discover_on() || taste_on)
         {
             return Vec::new();
         }
-        self.start_country_pass(&settings);
+        self.start_country_pass(&settings, taste_on);
 
         let user = user_key(username);
         let now = Utc::now();

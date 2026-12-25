@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::services::family::store_file;
 use crate::services::soulseek::ExternalIdRegistry;
 use crate::services::state_file;
 
@@ -169,7 +170,8 @@ impl ListChanged {
     pub fn flush(&self) {
         let mut state = self.state.lock();
         if state.dirty {
-            self.save(&mut state);
+            // Runs after covered responses: the fsyncs go off the async worker.
+            store_file::blocking(|| self.save(&mut state));
         }
     }
 

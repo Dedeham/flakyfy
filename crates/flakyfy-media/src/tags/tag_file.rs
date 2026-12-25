@@ -208,8 +208,9 @@ fn format_of(path: &Path) -> Option<Format> {
 }
 
 /// Whether a FLAC file's metadata blocks (after an ID3v2 tag, if any) run to the end of the
-/// file, that is, it has no audio frames.
-fn flac_metadata_reaches_end(file: &mut std::fs::File) -> std::io::Result<bool> {
+/// file, that is, it has no audio frames; and the blocks' size, as [`flac_metadata`] gives it
+/// (`end - start`), read from the headers alone instead of the whole file.
+fn flac_metadata_reaches_end(file: &mut std::fs::File) -> std::io::Result<(bool, Option<usize>)> {
     use std::io::{Read, SeekFrom};
     let length = file.metadata()?.len();
     let mut header = [0u8; 10];
@@ -227,20 +228,22 @@ fn flac_metadata_reaches_end(file: &mut std::fs::File) -> std::io::Result<bool> 
         file.read_exact(&mut header[..4])?;
     }
     if &header[..4] != b"fLaC" {
-        return Ok(false);
+        return Ok((false, None));
     }
     position += 4;
+    let start = position;
     loop {
         let mut block = [0u8; 4];
         file.seek(SeekFrom::Start(position))?;
         if file.read_exact(&mut block).is_err() {
-            return Ok(true);
+            return Ok((true, None));
         }
         let size = u64::from(block[1]) << 16 | u64::from(block[2]) << 8 | u64::from(block[3]);
         position += 4 + size;
         if block[0] & 0x80 != 0 || position >= length {
             file.rewind()?;
-            return Ok(position >= length);
+            let last = block[0] & 0x80 != 0 && position <= length;
+            return Ok((position >= length, last.then(|| (position - start) as usize)));
         }
     }
 }
@@ -615,8 +618,7 @@ impl TagFile {
                 // size of what it removed instead of to the new length. A FLAC's metadata only
                 // runs to its end when it has no audio, but then a shrinking comment would wreck
                 // it, so a byte stands in for the audio while lofty writes.
-                let stand_in = flac_metadata_reaches_end(&mut file)?;
-                let metadata_before = flac_metadata(&read_all(&mut file)?).map(|(_, start, end)| end - start);
+                let (stand_in, metadata_before) = flac_metadata_reaches_end(&mut file)?;
                 if stand_in {
                     file.seek(std::io::SeekFrom::End(0))?;
                     std::io::Write::write_all(&mut file, &[0])?;
@@ -1303,6 +1305,23 @@ mod padding_tests {
         let tag_end = (10 + tag_size(&path)) as usize;
         // Whatever the frames take, 1024 bytes of padding follow them.
         assert!(bytes[tag_end - 1024..tag_end].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_header_walk_sizes_flac_metadata_as_the_full_read_does() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let bare = crate::tags::test_support::flac();
+        let mut with_audio = bare.clone();
+        with_audio.extend_from_slice(&[0xFF, 0xF8, 0, 0]);
+        for (bytes, reaches_end) in [(bare, true), (with_audio, false)] {
+            let path = write(dir.path(), "song.flac", &bytes);
+            let (_, start, end) = flac_metadata(&bytes).expect("a FLAC");
+            let mut file = std::fs::File::open(&path).expect("there");
+            assert_eq!(
+                flac_metadata_reaches_end(&mut file).expect("read"),
+                (reaches_end, Some(end - start))
+            );
+        }
     }
 
     fn padding_of(path: &Path) -> Option<usize> {

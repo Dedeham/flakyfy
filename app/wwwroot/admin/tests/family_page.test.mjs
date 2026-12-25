@@ -272,3 +272,15 @@ test('the Family page points at Music server for the outside address', () => {
   assert.equal(familyJs.split('Change it on Music server').length - 1, 1);
   assert.equal(familyJs.split('href: OUTSIDE_ADDRESS').length - 1, 4);
 });
+
+test('the Family settings card shows only while Family is on', async () => {
+  assert.match(indexHtml, /<div class="set-section" id="family-globals" hidden>/);
+  for (const enabled of [true, false]) {
+    const { ctx, els } = world({ answers: { 'GET /api/admin/family': reply(200, sample({ enabled, navidromeSkipsDotFolders: false })) } });
+    const globals = new Node('div');
+    globals.hidden = enabled;
+    els['family-globals'] = globals;
+    await ctx.loadFamily();
+    assert.equal(globals.hidden, !enabled, `Family ${enabled ? 'on' : 'off'}`);
+  }
+});

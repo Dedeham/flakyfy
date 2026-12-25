@@ -7,8 +7,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use flakyfy_core::json::datetime;
+use flakyfy_core::last_fm::{SimilarArtist, SimilarTrack};
 use flakyfy_core::radio::radio_blend::{RadioWeights, SOUNDS_ALIKE_WHEN_UNKNOWN};
-use flakyfy_core::radio::radio_provider::{LAST_FM, LIBRARY, LISTEN_BRAINZ, SOUNDS_ALIKE, YOU_TUBE_MUSIC};
+use flakyfy_core::radio::radio_provider::{
+    LAST_FM, LIBRARY, LISTEN_BRAINZ, OPEN_MUSIC_GRAPH, SOUNDS_ALIKE, YOU_TUBE_MUSIC,
+};
 use flakyfy_core::radio::{RadioAnswer, RadioSeed};
 use flakyfy_core::settings::{RadioSourceSettings, SettingsStore};
 use indexmap::IndexMap;
@@ -124,6 +127,13 @@ impl RadioSourceSet {
                     RadioSourceSettings::effective_weight(current.listen_brainz_weight),
                 ),
             ),
+            (
+                OPEN_MUSIC_GRAPH.to_string(),
+                weigh(
+                    OPEN_MUSIC_GRAPH,
+                    RadioSourceSettings::effective_weight(current.open_music_graph_weight),
+                ),
+            ),
             (SOUNDS_ALIKE.to_string(), weigh(SOUNDS_ALIKE, sound)),
             (LIBRARY.to_string(), 1.0),
         ])
@@ -220,6 +230,34 @@ impl RadioSourceSet {
                 (RadioAnswer::nothing(source.provider()), false)
             }
         }
+    }
+
+    /// The artist's own songs from this server's own data; none without any.
+    pub fn artist_songs(&self, artist: &str, count: usize) -> Vec<SimilarTrack> {
+        self.ask_own_data(|source| source.artist_songs(artist, count))
+    }
+
+    /// Artists like this one from this server's own data; none without any.
+    pub fn similar_artists(&self, artist: &str, count: usize) -> Vec<SimilarArtist> {
+        self.ask_own_data(|source| source.similar_artists(artist, count))
+    }
+
+    /// The artist's genres from this server's own data; none without any.
+    pub fn artist_genres(&self, artist: &str, count: usize) -> Vec<String> {
+        self.ask_own_data(|source| source.artist_genres(artist, count))
+    }
+
+    /// The first answer of a local source the admin weighs above 0.
+    fn ask_own_data<T>(&self, ask: impl Fn(&dyn IRadioSource) -> Vec<T>) -> Vec<T> {
+        let weights = self.weights(None, false);
+        self.available()
+            .iter()
+            .filter(|source| {
+                source.local() && weights.get(source.provider()).is_none_or(|weight| *weight > 0.0)
+            })
+            .map(|source| ask(source.as_ref()))
+            .find(|found| !found.is_empty())
+            .unwrap_or_default()
     }
 
     fn failed(&self, provider: &str) {
@@ -363,6 +401,7 @@ mod tests {
         assert_eq!(weights[YOU_TUBE_MUSIC], 1.0);
         assert_eq!(weights[LAST_FM], 0.9);
         assert_eq!(weights[LISTEN_BRAINZ], 0.7);
+        assert_eq!(weights[OPEN_MUSIC_GRAPH], 1.0);
         assert_eq!(weights[SOUNDS_ALIKE], 0.4);
         assert_eq!(weights[LIBRARY], 1.0);
     }

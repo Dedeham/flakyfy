@@ -196,10 +196,11 @@ fn apply_hysteresis_shows_the_largest_first_up_to_the_limit() {
 }
 
 #[test]
-fn parse_genres_one_entry_per_genre_whatever_the_case_and_never_a_year_or_a_blocked_value() {
+fn parse_genres_one_entry_per_genre_whatever_the_spelling_and_never_a_year_or_a_blocked_value() {
     let rows = Node::parse(
         r#"[{"value":"Rock","songCount":120},{"value":"rock","songCount":4},{"value":"1990s","songCount":80},
-            {"value":"Music","songCount":300},{"value":" ","songCount":10},{"value":"Trip-Hop","songCount":25}]"#,
+            {"value":"Music","songCount":300},{"value":" ","songCount":10},
+            {"value":"Trip Hop","songCount":5},{"value":"Trip-Hop","songCount":25},{"value":"TripHop","songCount":1}]"#,
     )
     .expect("parses");
     let Node::Array(rows) = rows else {
@@ -208,7 +209,8 @@ fn parse_genres_one_entry_per_genre_whatever_the_case_and_never_a_year_or_a_bloc
 
     let counts = parse_genres(Some(&rows), &GenreSettings::default().effective_blocklist());
 
-    let expected: IndexMap<String, i32> = [("genre:Rock", 120), ("genre:Trip-Hop", 25)]
+    // Every spelling's songs, under the spelling with the most.
+    let expected: IndexMap<String, i32> = [("genre:Rock", 124), ("genre:Trip-Hop", 31)]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
@@ -331,6 +333,7 @@ fn kinds_and_staleness_follow_the_settings() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     let all = ExplicitFilter::All;
@@ -354,16 +357,16 @@ fn kinds_and_staleness_follow_the_settings() {
     let defaults = GeneratedPlaylistSettings::default();
     assert_eq!(
         kinds_of(&defaults, all, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x0,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x0,m6,taste3x50d14s0"
     );
     assert_eq!(
         kinds_of(&defaults, ExplicitFilter::CleanOnly, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x2,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x2,m6,taste3x50d14s0"
     );
     // Skip covers and instrumentals is part of New Releases' kinds only while it is on.
     assert_eq!(
         kinds_of(&defaults, all, true),
-        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6"
+        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6,taste3x50d14s0"
     );
     let saved = UserMixes {
         counts_utc: now(),
@@ -381,7 +384,7 @@ fn kinds_and_staleness_follow_the_settings() {
             all,
             false
         ),
-        ",,rediscover+deepCuts,m6"
+        ",,rediscover+deepCuts,m6,taste3x50d14s0"
     );
     assert_eq!(
         describe("decade:1990"),
@@ -411,6 +414,7 @@ fn country_mixes_are_part_of_the_kinds_only_when_on() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     assert_eq!(kinds_of(&mixes, all, false), "genre,decade,");
@@ -552,6 +556,7 @@ fn year_and_artist_mixes_are_part_of_the_kinds_only_when_on() {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         ..Default::default()
     };
     assert_eq!(kinds_of(&mixes, all, false), "genre,decade,");
@@ -737,4 +742,97 @@ fn the_state_keeps_artist_mixes_and_leaves_them_out_of_the_file_while_there_are_
     // A file from before artist mixes reads with none.
     let old: UserMixes = serde_json::from_str(&without).expect("an older state reads");
     assert!(old.artist_mixes.is_empty());
+}
+
+#[test]
+fn a_mix_holds_one_copy_of_a_song_held_twice() {
+    let mut twice = pool(40, 20);
+    let copies: Vec<Node> = pool(40, 20)
+        .iter()
+        .map(|song| {
+            let mut copy = song.to_value();
+            copy["id"] = format!("{}-again", str_of(song, "id").unwrap_or_default()).into();
+            copy["title"] = format!("{} (2011 Remaster)", str_of(song, "title").unwrap_or_default()).into();
+            Node::parse(&copy.to_string()).expect("JSON")
+        })
+        .collect();
+    twice.extend(copies);
+    for seed in 0..20 {
+        let drawn = select(&twice, 50, 50, 50, 30, now(), seed);
+        assert_eq!(drawn.len(), 40, "every song, whichever copy");
+        assert_eq!(SongNames::of(&drawn).len(), 40, "{seed}");
+    }
+}
+
+// Titles that share their words but not their recording are each a song of the mix.
+#[test]
+fn a_mix_keeps_remixes_takes_and_movements_apart() {
+    let titles = [
+        "Bad Romance (Chew Fu Remix)",
+        "Bad Romance (Skrillex Remix)",
+        "Sonata No. 14 (Adagio)",
+        "Sonata No. 14 (Presto)",
+        "1. Allegro",
+        "3. Allegro",
+        "Interlude (Alpha)",
+        "Interlude (Beta)",
+        "Song",
+        "Song (Alternate Take)",
+        "Song (Live)",
+        "Song (Acoustic)",
+    ];
+    let copies = ["Song (2011 Remaster)", "Song (feat. Guest)", "Song"];
+    let library: Vec<Node> = titles
+        .iter()
+        .chain(&copies)
+        .enumerate()
+        .map(|(at, title)| {
+            Node::parse(&format!(
+                r#"{{"id":"s{at}","title":"{title}","artist":"An Artist","artistId":"ar"}}"#
+            ))
+            .expect("a song parses")
+        })
+        .collect();
+    for seed in 0..20 {
+        let drawn = select(&library, 50, 50, 0, 30, now(), seed);
+        assert_eq!(drawn.len(), titles.len(), "{}", ids(&drawn));
+    }
+}
+
+#[test]
+fn taste_lists_are_their_own_kind_and_never_counted_with_the_mixes() {
+    let all = ExplicitFilter::All;
+    let off = GeneratedPlaylistSettings {
+        new_releases: false,
+        rediscover: false,
+        deep_cuts: false,
+        taste_mixes: false,
+        ..Default::default()
+    };
+    assert_eq!(kinds_of(&off, all, false), ",,");
+    // On without the mixes switch, and what decides the lists is part of the kinds.
+    let on = GeneratedPlaylistSettings {
+        taste_mixes: true,
+        taste_mix_count: 2,
+        taste_mix_size: 40,
+        taste_refresh_days: 7,
+        taste_source: crate::settings::generated_playlist::TasteSource::ChartsOnly,
+        ..off.clone()
+    };
+    assert!(taste_mixes_on(&on) && !mixes_on(&on));
+    assert_eq!(kinds_of(&on, all, false), ",,,taste2x40d7s2");
+    assert_eq!(
+        describe("taste:hip-hop@dach"),
+        ("taste".to_string(), "hip-hop@dach".to_string())
+    );
+    let counts: IndexMap<String, i32> = [("genre:Rock", 40), ("taste:rock", 90)]
+        .into_iter()
+        .map(|(key, count)| (key.to_string(), count))
+        .collect();
+    let one = GeneratedPlaylistSettings {
+        enabled: true,
+        max_playlists: 1,
+        ..Default::default()
+    };
+    assert_eq!(active_mixes(&counts, &[], &one), ["genre:Rock"]);
 }

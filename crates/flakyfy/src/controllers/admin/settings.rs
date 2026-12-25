@@ -16,7 +16,7 @@ use flakyfy_core::json::dom::Node;
 use flakyfy_core::settings::{
     AnimatedArtMode, DiscoverWeeklySettings, FamilySettings, FolderStructure, GenreMatchMode, JsonObject,
     LastFmUserSession, LibraryAction, LibraryActionSettings, ListeningSettings, LyricsSaveTo, PrefetchScope,
-    PrefetchSettings, SettingsWriteError, SpotiflacSettings, SubsonicSettings,
+    PrefetchSettings, RadioSourceSettings, SettingsWriteError, SpotiflacSettings, SubsonicSettings,
 };
 use std::collections::HashSet;
 use tracing::{error, info, warn};
@@ -367,6 +367,25 @@ pub fn render(
             ("ListenBrainzWeight", n_num(radio.listen_brainz_weight)),
             ("SoundsAlikeWeight", n_num(radio.sounds_alike_weight)),
             ("LearnFromListening", Node::Bool(radio.learn_from_listening)),
+            ("OpenMusicGraph", Node::Bool(radio.open_music_graph)),
+            ("OpenMusicGraphWeight", n_num(radio.open_music_graph_weight)),
+            (
+                "OpenMusicGraphSchedule",
+                n_str(radio.effective_open_music_graph_schedule()),
+            ),
+            (
+                "OpenMusicGraphQuietStart",
+                n_num(RadioSourceSettings::effective_quiet_hour(
+                    radio.open_music_graph_quiet_start,
+                )),
+            ),
+            (
+                "OpenMusicGraphQuietEnd",
+                n_num(RadioSourceSettings::effective_quiet_hour(
+                    radio.open_music_graph_quiet_end,
+                )),
+            ),
+            ("OpenMusicGraphUrl", n_str(&radio.open_music_graph_url)),
         ]),
     );
     let discovery_stations = if raw_config {
@@ -604,6 +623,22 @@ pub fn render(
             ("LikedSongs", Node::Bool(mixes.liked_songs)),
             ("LikedSongsName", n_str(&mixes.liked_songs_name)),
             ("LikedSongsMax", n_num(mixes.liked_songs_max)),
+            ("TasteMixes", Node::Bool(mixes.taste_mixes)),
+            ("TasteMixCount", n_num(mixes.taste_mix_count)),
+            ("TasteMixSize", n_num(mixes.taste_mix_size)),
+            ("TasteRefreshDays", n_num(mixes.taste_refresh_days)),
+            ("TasteSource", name(mixes.taste_source)),
+            ("TasteDownloadsPerWeek", n_num(mixes.taste_downloads_per_week)),
+            ("TasteMinPlays", n_num(mixes.taste_min_plays)),
+            (
+                "TasteActiveHoursPerWeek",
+                n_num(mixes.taste_active_hours_per_week),
+            ),
+            ("TasteCreateShare", n_num(mixes.taste_create_share)),
+            ("TasteRemoveShare", n_num(mixes.taste_remove_share)),
+            ("TasteMinArtists", n_num(mixes.taste_min_artists)),
+            ("TasteNames", n_str(&mixes.taste_names)),
+            ("TasteCommentFormat", n_str(&mixes.taste_comment_format)),
         ]),
     );
     // Read from the raw file, for the same reason as DiscoveryStations: EffectiveMappings()
@@ -1119,6 +1154,22 @@ pub fn validate_charts(lists: &JsonObject) -> Option<String> {
     None
 }
 
+/// A taste source the binder cannot read falls back to the default without a word, so a typo is
+/// refused here instead. The binder reads the names ignoring case.
+pub fn validate_taste_source(lists: &JsonObject) -> Option<String> {
+    match key_of(lists, "TasteSource").and_then(|key| lists.get(&key)) {
+        None | Some(Node::Null) => None,
+        Some(Node::String(source))
+            if super::taste_listeners::SOURCES
+                .iter()
+                .any(|(known, _)| known.eq_ignore_ascii_case(source)) =>
+        {
+            None
+        }
+        Some(_) => Some("Taste source is LibraryAndDownload, LibraryOnly or ChartsOnly.".into()),
+    }
+}
+
 pub fn validate_discovery_stations(stations: &[Node]) -> Result<Option<String>, AppError> {
     if stations.len() > 12 {
         return Ok(Some(
@@ -1199,20 +1250,18 @@ pub fn validate_prefetch(
     {
         return Ok(Some(format!("Scope must be RadioOnly or All, not \"{scope}\".")));
     }
-    for (name, low, high) in [
-        ("Count", 1, 10),
-        ("AtOnce", 1, 3),
-        ("CacheGb", 1, 2000),
-        ("KeepDays", 1, 365),
-        ("MinFreeGb", 1, 500),
-        ("KeepReadyCount", 1, 20),
-    ] {
-        if let Some(key) = key_of(patch, name)
-            && let Some(value) = get_int(patch.get(&key))?
-            && !(low..=high).contains(&value)
-        {
-            return Ok(Some(format!("{name} must be from {low} to {high}.")));
-        }
+    if let Some(message) = out_of_range(
+        patch,
+        &[
+            ("Count", 1, 10),
+            ("AtOnce", 1, 3),
+            ("CacheGb", 1, 2000),
+            ("KeepDays", 1, 365),
+            ("MinFreeGb", 1, 500),
+            ("KeepReadyCount", 1, 20),
+        ],
+    )? {
+        return Ok(Some(message));
     }
     if let Some(key) = key_of(patch, "Folder")
         && let Some(folder) = get_string(patch.get(&key))?
@@ -1237,6 +1286,108 @@ pub fn validate_prefetch(
                 "Folder must be a folder of its own, outside {}: songs downloaded ahead are deleted from it.",
                 root.display()
             )));
+        }
+    }
+    Ok(None)
+}
+
+/// The message for the first of `limits` (name, lowest, highest) the patch sets to a whole
+/// number outside its range, or None.
+fn out_of_range(patch: &JsonObject, limits: &[(&str, i32, i32)]) -> Result<Option<String>, AppError> {
+    for &(name, low, high) in limits {
+        if let Some(key) = key_of(patch, name)
+            && let Some(value) = get_int(patch.get(&key))?
+            && !(low..=high).contains(&value)
+        {
+            return Ok(Some(format!("{name} must be from {low} to {high}.")));
+        }
+    }
+    Ok(None)
+}
+
+/// The Family section a save sends: its numbers in the dashboard's ranges.
+pub fn validate_family(patch: &JsonObject) -> Result<Option<String>, AppError> {
+    out_of_range(
+        patch,
+        &[
+            ("InviteDays", 1, 365),
+            ("RadioStreamsPerPerson", 1, 20),
+            ("FastPullFactor", 0, 100),
+        ],
+    )
+}
+
+pub fn validate_radio_sources(patch: &JsonObject) -> Result<Option<String>, AppError> {
+    if let Some(key) = key_of(patch, "OpenMusicGraphWeight")
+        && let Some(node) = patch.get(&key)
+        && !matches!(node, Node::Null)
+    {
+        let valid = match node {
+            Node::Number(text) => text
+                .parse::<f64>()
+                .ok()
+                .is_some_and(|w| w.is_finite() && (0.0..=3.0).contains(&w)),
+            _ => false,
+        };
+        if !valid {
+            return Ok(Some(
+                "Music Graph weight must be a number from 0 to 3.".to_string(),
+            ));
+        }
+    }
+    if let Some(key) = key_of(patch, "OpenMusicGraphSchedule")
+        && let Some(node) = patch.get(&key)
+        && !matches!(node, Node::Null)
+    {
+        let valid = match node {
+            Node::String(schedule) => {
+                let trimmed = schedule.trim();
+                ["off", "daily", "weekly", "monthly"]
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(trimmed))
+            }
+            _ => false,
+        };
+        if !valid {
+            return Ok(Some(
+                "Automatic update schedule must be off, daily, weekly, or monthly.".to_string(),
+            ));
+        }
+    }
+    for (name, label) in [
+        ("OpenMusicGraphQuietStart", "Quiet hours start"),
+        ("OpenMusicGraphQuietEnd", "Quiet hours end"),
+    ] {
+        if let Some(key) = key_of(patch, name)
+            && let Some(node) = patch.get(&key)
+            && !matches!(node, Node::Null)
+        {
+            let valid = match node {
+                Node::Number(text) => text
+                    .parse::<i32>()
+                    .ok()
+                    .is_some_and(|hour| (0..=23).contains(&hour)),
+                _ => false,
+            };
+            if !valid {
+                return Ok(Some(format!("{label} must be from 0 to 23.")));
+            }
+        }
+    }
+    if let Some(key) = key_of(patch, "OpenMusicGraphUrl")
+        && let Some(node) = patch.get(&key)
+        && !matches!(node, Node::Null)
+    {
+        let Node::String(raw_url) = node else {
+            return Ok(Some(
+                "Catalog update address must be blank or a valid web address.".to_string(),
+            ));
+        };
+        if !is_blank(raw_url)
+            && let Err(message) =
+                crate::services::radio::open_music_graph_radio_source::validate_graph_url(raw_url)
+        {
+            return Ok(Some(message));
         }
     }
     Ok(None)
@@ -1370,7 +1521,7 @@ pub async fn save_settings(
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
     if let Some(lists_patch) = child(&patch, "GeneratedPlaylists")
-        && let Some(message) = validate_charts(lists_patch)
+        && let Some(message) = validate_charts(lists_patch).or_else(|| validate_taste_source(lists_patch))
     {
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
@@ -1385,6 +1536,16 @@ pub async fn save_settings(
                 .map(|config| config.join("prefetch"))
                 .as_deref(),
         )?
+    {
+        return Ok(error_json(StatusCode::BAD_REQUEST, &message));
+    }
+    if let Some(family_patch) = child(&patch, "Family")
+        && let Some(message) = validate_family(family_patch)?
+    {
+        return Ok(error_json(StatusCode::BAD_REQUEST, &message));
+    }
+    if let Some(radio_patch) = child(&patch, "RadioSources")
+        && let Some(message) = validate_radio_sources(radio_patch)?
     {
         return Ok(error_json(StatusCode::BAD_REQUEST, &message));
     }
@@ -1809,6 +1970,169 @@ mod tests {
     }
 
     #[test]
+    fn validate_family_takes_the_dashboards_ranges_only() {
+        assert_eq!(
+            validate_family(&obj(
+                r#"{"InviteDays":365,"RadioStreamsPerPerson":1,"FastPullFactor":0}"#
+            ))
+            .unwrap(),
+            None
+        );
+        for (bad, message) in [
+            (r#"{"InviteDays":0}"#, "InviteDays must be from 1 to 365."),
+            (r#"{"inviteDays":366}"#, "InviteDays must be from 1 to 365."),
+            (
+                r#"{"RadioStreamsPerPerson":21}"#,
+                "RadioStreamsPerPerson must be from 1 to 20.",
+            ),
+            (
+                r#"{"FastPullFactor":-1}"#,
+                "FastPullFactor must be from 0 to 100.",
+            ),
+            (
+                r#"{"FastPullFactor":101}"#,
+                "FastPullFactor must be from 0 to 100.",
+            ),
+        ] {
+            assert_eq!(
+                validate_family(&obj(bad)).unwrap().as_deref(),
+                Some(message),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_radio_sources_checks_open_music_graph_schedule_quiet_hours_weight_and_url() {
+        assert_eq!(
+            validate_radio_sources(&obj(
+                r#"{"OpenMusicGraphWeight":1.5,"OpenMusicGraphSchedule":"weekly","OpenMusicGraphQuietStart":0,"OpenMusicGraphQuietEnd":23,"OpenMusicGraphUrl":"https://graph.example.org/v1.octograph"}"#
+            ))
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_radio_sources(&obj(
+                r#"{"OpenMusicGraphWeight":0,"OpenMusicGraphSchedule":"OFF","OpenMusicGraphUrl":""}"#
+            ))
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_radio_sources(&obj(r#"{"OpenMusicGraphWeight":3.0,"OpenMusicGraphUrl":null}"#)).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_radio_sources(&obj(r#"{"OpenMusicGraphWeight":null}"#)).unwrap(),
+            None
+        );
+
+        for bad_weight in [
+            r#"{"OpenMusicGraphWeight":-0.1}"#,
+            r#"{"OpenMusicGraphWeight":3.1}"#,
+            r#"{"OpenMusicGraphWeight":"1.5"}"#,
+            r#"{"OpenMusicGraphWeight":true}"#,
+            r#"{"OpenMusicGraphWeight":1e500}"#,
+        ] {
+            assert_eq!(
+                validate_radio_sources(&obj(bad_weight)).unwrap().as_deref(),
+                Some("Music Graph weight must be a number from 0 to 3."),
+                "{bad_weight}"
+            );
+        }
+
+        assert_eq!(
+            validate_radio_sources(&obj(r#"{"OpenMusicGraphSchedule":"hourly"}"#))
+                .unwrap()
+                .as_deref(),
+            Some("Automatic update schedule must be off, daily, weekly, or monthly.")
+        );
+        assert_eq!(
+            validate_radio_sources(&obj(r#"{"OpenMusicGraphQuietStart":-1}"#))
+                .unwrap()
+                .as_deref(),
+            Some("Quiet hours start must be from 0 to 23.")
+        );
+        assert_eq!(
+            validate_radio_sources(&obj(r#"{"OpenMusicGraphQuietEnd":24}"#))
+                .unwrap()
+                .as_deref(),
+            Some("Quiet hours end must be from 0 to 23.")
+        );
+
+        for bad_url in [
+            r#"{"OpenMusicGraphUrl":"ftp://example.org/graph.octograph"}"#,
+            r#"{"OpenMusicGraphUrl":"file:///etc/passwd"}"#,
+            r#"{"OpenMusicGraphUrl":"not-a-url"}"#,
+            r#"{"OpenMusicGraphUrl":"http://169.254.169.254/latest/meta-data/"}"#,
+            r#"{"OpenMusicGraphUrl":"http://metadata.google.internal/computeMetadata/v1/"}"#,
+            r#"{"OpenMusicGraphUrl":"http://[fd00:ec2::254]/latest/meta-data/"}"#,
+            r#"{"OpenMusicGraphUrl":"http://0.0.0.0/graph.octograph"}"#,
+            r#"{"OpenMusicGraphUrl":"http://user:pass@example.org/graph.octograph"}"#,
+        ] {
+            let msg = validate_radio_sources(&obj(bad_url))
+                .unwrap()
+                .expect("bad url rejected");
+            let lower = msg.to_ascii_lowercase();
+            assert!(!lower.contains("openmusicgraph"), "{bad_url}: {msg}");
+            assert!(!lower.contains("http"), "{bad_url}: {msg}");
+        }
+    }
+
+    #[tokio::test]
+    async fn get_and_post_settings_normalize_and_validate_open_music_graph() {
+        use super::super::test_app::{admin_write, app, get};
+        use axum::http::Method;
+
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.radio_sources.open_music_graph_schedule = "  DAILY ".to_string();
+        settings.radio_sources.open_music_graph_quiet_start = 99;
+        settings.radio_sources.open_music_graph_quiet_end = 24;
+        let state = AppState::for_tests(settings);
+        let router = app(state.clone());
+
+        let reply = get(&router, "/api/admin/settings").await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let doc = reply.json();
+        let radio = &doc["RadioSources"];
+        assert_eq!(radio["OpenMusicGraphSchedule"], "daily");
+        assert_eq!(radio["OpenMusicGraphQuietStart"], 23);
+        assert_eq!(radio["OpenMusicGraphQuietEnd"], 23);
+
+        let mut invalid_sched = flakyfy_core::settings::AppSettings::default();
+        invalid_sched.radio_sources.open_music_graph_schedule = "hourly".to_string();
+        let state2 = AppState::for_tests(invalid_sched);
+        let reply2 = get(&app(state2.clone()), "/api/admin/settings").await;
+        assert_eq!(reply2.json()["RadioSources"]["OpenMusicGraphSchedule"], "weekly");
+
+        let bad_weight = admin_write(
+            &router,
+            Method::POST,
+            "/api/admin/settings",
+            Some(r#"{"RadioSources":{"OpenMusicGraphWeight":4.5}}"#),
+        )
+        .await;
+        assert_eq!(bad_weight.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            bad_weight.json()["error"],
+            "Music Graph weight must be a number from 0 to 3."
+        );
+
+        let bad_url = admin_write(
+            &router,
+            Method::POST,
+            "/api/admin/settings",
+            Some(r#"{"RadioSources":{"OpenMusicGraphUrl":"http://169.254.169.254/latest/meta-data/"}}"#),
+        )
+        .await;
+        assert_eq!(bad_url.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            bad_url.json()["error"],
+            "That catalog update address is not allowed."
+        );
+    }
+
+    #[test]
     fn validate_charts_takes_good_lists_and_countries() {
         for ok in [
             r#"{ "Charts": "new,trending,18,14,6", "ChartCountry": "auto" }"#,
@@ -1830,6 +2154,25 @@ mod tests {
             assert_eq!(
                 validate_charts(&obj(bad)).as_deref(),
                 Some("Charts are new, trending and Apple genre numbers, separated by commas."),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn save_settings_takes_only_a_known_taste_source() {
+        for ok in [
+            r#"{ "TasteSource": "LibraryOnly" }"#,
+            r#"{ "tastesource": "chartsonly" }"#,
+            r#"{ "TasteSource": null }"#,
+            r#"{ "TasteMixes": false }"#,
+        ] {
+            assert_eq!(validate_taste_source(&obj(ok)), None, "{ok}");
+        }
+        for bad in [r#"{ "TasteSource": "Spotify" }"#, r#"{ "TasteSource": 1 }"#] {
+            assert_eq!(
+                validate_taste_source(&obj(bad)).as_deref(),
+                Some("Taste source is LibraryAndDownload, LibraryOnly or ChartsOnly."),
                 "{bad}"
             );
         }

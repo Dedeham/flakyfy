@@ -88,8 +88,6 @@ fi
 config_dir="${config_dir:-./flakyfy-config}"
 case "$config_dir" in /*) ;; *) config_dir="$flakyfy_dir/${config_dir#./}" ;; esac
 update_dir="${config_dir%/}/update"
-# A link would have root create and fill a host folder the container chose.
-[ ! -L "$update_dir" ] || die "the folder $update_dir is a link; refusing to follow it"
 
 # systemd reads % and quotes in unit files its own way, and | and & would upset the sed that
 # fills the units in; such folders are refused rather than mangled.

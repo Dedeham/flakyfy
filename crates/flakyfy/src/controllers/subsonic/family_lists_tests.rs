@@ -317,6 +317,7 @@ async fn fixture_with(enabled: bool, change: impl FnOnce(&mut FamilySettings)) -
                 new_releases: false,
                 rediscover: false,
                 deep_cuts: false,
+                taste_mixes: false,
                 popular_now: false,
                 charts: String::new(),
                 ..Default::default()

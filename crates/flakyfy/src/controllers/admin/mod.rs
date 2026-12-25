@@ -50,13 +50,14 @@ pub mod song_versions;
 pub mod soulseek_sharing;
 pub mod spotiflac;
 pub mod system;
+pub mod taste_listeners;
 pub mod tidy;
 pub mod trash;
 pub mod unsure;
 pub mod update;
 pub mod upgrades;
 
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 
 use crate::http::routes::RouteSet;
 
@@ -147,6 +148,11 @@ pub fn admin_controller_routes() -> RouteSet {
         .route(
             "/api/admin/charts/listeners",
             get(charts::get_listeners).put(charts::put_listeners),
+        )
+        .route("/api/admin/taste/listeners", get(taste_listeners::get_listeners))
+        .route(
+            "/api/admin/taste/listeners/{name}",
+            put(taste_listeners::put_listener),
         )
         .route("/api/admin/lidarr/options", get(system::get_lidarr_options))
         .route("/api/admin/lidarr/test", post(system::test_lidarr_connection))

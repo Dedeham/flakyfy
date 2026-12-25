@@ -1181,6 +1181,16 @@ impl HeartAcquisitionCoordinator {
         }
     }
 
+    /// [`Self::import_target`] for a song queued on its own for `user` (a taste list's): a
+    /// member's own library whatever their music goes to, with no request first; refused for a
+    /// member who only saves songs or whose library is full.
+    pub fn own_import_target(&self, user: &str) -> Result<AcquisitionTarget, String> {
+        match self.family.get() {
+            Some(family) => family.gate.own_target(user),
+            None => Ok(AcquisitionTarget::Shared),
+        }
+    }
+
     /// Where an approved request of `user`'s lands: their own library, or the shared library
     /// when their music goes there.
     pub fn request_target(&self, user: &str) -> AcquisitionTarget {

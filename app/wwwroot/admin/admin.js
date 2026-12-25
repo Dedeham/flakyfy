@@ -423,12 +423,14 @@ if (name === 'accuracy' && window.FlakyfyAccuracyPage) window.FlakyfyAccuracyPag
   if (name !== 'unsure' && typeof unsureTeardown === 'function') unsureTeardown();
   if (name === 'imports' && typeof loadImports === 'function') loadImports();
   if (name === 'radio' && typeof loadRadioStatus === 'function') loadRadioStatus();
+  if (name === 'radio' && typeof loadMusicGraph === 'function') loadMusicGraph();
   if (name === 'radio' && typeof loadSonic === 'function') loadSonic();
   if ((name === 'radio' || name === 'weekly') && window.FlakyfyRadioPage) window.FlakyfyRadioPage.load();
   if (name === 'radio' && typeof loadRadioOutcomes === 'function') loadRadioOutcomes();
   if (name === 'lastfm' && typeof loadLastFmScrobbling === 'function') loadLastFmScrobbling();
   if (name === 'lastfm' && typeof loadLastFmAccount === 'function') loadLastFmAccount();
   if (name === 'mixes' && typeof loadRadioKeyState === 'function') loadRadioKeyState();
+  if (name === 'mixes' && typeof loadTastePeople === 'function') loadTastePeople();
   if (name === 'listenbrainz' && typeof loadListenBrainzListeners === 'function') loadListenBrainzListeners();
   if (name === 'checks' && typeof loadAcoustIdLink === 'function') loadAcoustIdLink();
   if (name === 'about' && typeof loadUpdate === 'function') loadUpdate();
@@ -1120,6 +1122,12 @@ toastEl.addEventListener('click', () => { toastEl.className = ''; });
 // The toast is for news from elsewhere, like Flakyfy coming back after a restart. What a button did
 // is said beside that button, where the eye already is, and stays until the next thing happens
 // there. An error is also put in the assertive region, so a screen reader hears it.
+function announceError(message) {
+  if (!srAlert) return;
+  srAlert.textContent = '';
+  setTimeout(() => { srAlert.textContent = message; }, 50);
+}
+
 const noteTimers = new WeakMap();
 function note(anchor, message, kind = 'ok') {
   if (!anchor) return;
@@ -1136,10 +1144,7 @@ function note(anchor, message, kind = 'ok') {
   holder.className = `inline-note ${kind}`;
   holder.innerHTML = `${icon(glyph)}<span>${esc(message)}</span>`;
   holder.hidden = false;
-  if (kind === 'error' && srAlert) {
-    srAlert.textContent = '';
-    setTimeout(() => { srAlert.textContent = message; }, 50);
-  }
+  if (kind === 'error') announceError(message);
   // Good news fades after a while; a problem stays until it is dealt with.
   if (kind === 'ok') noteTimers.set(holder, setTimeout(() => { holder.hidden = true; }, 8000));
 }
@@ -1834,6 +1839,7 @@ async function loadSettings() {
   syncMornyeNotifyRow();
   syncNotificationsPage();
   updateStreamSettings();
+  syncMusicGraphQuietHours();
   renderHeartSourceOrder(currentSettings?.Subsonic?.HeartDownloadSources);
   updateYouTubeFormat();
   renderLyricsSources(currentSettings?.Metadata?.LyricsSources ?? '');
@@ -2191,6 +2197,7 @@ function revertForm(form) {
   syncSaveSongsInControl();
   updateStreamSettings();
   updateYouTubeFormat();
+  if (typeof syncMusicGraphQuietHours === 'function') syncMusicGraphQuietHours();
   syncMinSizeMb();
   syncAlbumHeartsWarning();
   syncGenreUnknownRow();
@@ -2451,8 +2458,11 @@ async function saveFormRun(form) {
     if (form.dataset.section === 'downloads') syncAsianScriptsHold();
     if (form.dataset.section === 'lidarr-connection') syncLidarrGets();
     if (form.dataset.section === 'generated-playlists-draw') renderNewShareMirror();
+    // The people card shows the server's taste values beside each person's own.
+    if (form.dataset.section === 'generated-playlists-taste') setTimeout(loadTastePeople, 700);
     if (form.dataset.section === 'listenbrainz') syncLbReach();
     if (form.dataset.section === 'lastfm') loadRadioKeyState();
+    if (form.dataset.section === 'radio-sources') setTimeout(loadMusicGraph, 700);
     if (form.dataset.section === 'animated-art') setTimeout(loadAnimatedArt, 700);
     if (form.dataset.section === 'prefetch') setTimeout(loadPrefetch, 700);
     if (['subsonic', 'library'].includes(form.dataset.section)) refreshLibraryStatus();
@@ -6229,6 +6239,277 @@ document.getElementById('tag-check-reset')?.addEventListener('click', event => {
 ready.then(loadTagCheck);
 setInterval(() => { if (document.visibilityState === 'visible' && !gatePromise) loadTagCheck(); }, 30000);
 
+let musicGraphUpdatePending = false;
+let musicGraphLastStatus = null;
+
+function musicGraphChanged(before, after) {
+  if (!before || !before.mounted) return true;
+  return before.sha256Prefix !== after.sha256Prefix
+    || before.source !== after.source
+    || before.lastUpdatedUtc !== after.lastUpdatedUtc
+    || Number(before.overlayEntries || 0) !== Number(after.overlayEntries || 0);
+}
+
+function musicGraphCount(n, one, many = `${one}s`) {
+  const num = Number(n || 0);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${safe.toLocaleString('en-US')} ${safe === 1 ? one : many}`;
+}
+
+function musicGraphFormatSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  if (num >= 1073741824) return `${(num / 1073741824).toFixed(2)} GB`;
+  if (num >= 1048576) return `${(num / 1048576).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(num / 1024))} KB`;
+}
+
+function musicGraphFormatTime(iso) {
+  if (!iso) return '';
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function musicGraphErrorLine(err) {
+  const text = String(err || '').trim();
+  if (!text) return '';
+  const ended = /[.!?]$/.test(text) ? text : `${text}.`;
+  return `Last update issue: ${ended}`;
+}
+
+function musicGraphStatusText(status) {
+  if (!status || typeof status !== 'object') return 'Not loaded yet.';
+  if (status.updating) return 'Updating catalog now...';
+  if (!status.mounted) return 'No catalog loaded yet.';
+  const artists = musicGraphCount(status.artists, 'artist');
+  const songs = musicGraphCount(status.recordings, 'song');
+  const styles = musicGraphCount(status.tags, 'style');
+  const size = musicGraphFormatSize(status.sizeBytes);
+  const tail = `and ${styles}${size ? ` (${size})` : ''}.`.replaceAll(' ', ' ');
+  const parts = [`${artists}, ${songs}, ${tail}`];
+  if (Number(status.overlayEntries) > 0) {
+    parts.push(`Learned ${musicGraphCount(status.overlayEntries, 'fresh release link')}.`);
+  }
+  return parts.join(' ');
+}
+
+function musicGraphNoteText(status) {
+  if (!status || typeof status !== 'object' || status.updating) return '';
+  const note = String(status.note || '').trim();
+  if (note) return note;
+  if (status.mounted) return '';
+  return 'If this copy of Flakyfy was built without its music catalog, download the file named in music-graph.pin into your server config folder once, then click Update now.';
+}
+
+function musicGraphNoteIsWarning(status) {
+  return Boolean(status && !status.mounted && String(status.note || '').trim());
+}
+
+function musicGraphIssueText(status) {
+  if (!status || typeof status !== 'object' || status.updating) return '';
+  return musicGraphErrorLine(status.lastError);
+}
+
+function musicGraphPillState(status) {
+  if (!status || typeof status !== 'object') return null;
+  if (status.updating) return { label: 'Updating', tone: 'busy' };
+  if (status.lastError && !status.mounted) return { label: 'Needs attention', tone: 'warn' };
+  if (status.mounted && status.lastError) return { label: 'Ready, update failed', tone: 'warn' };
+  if (status.mounted && status.enabled === false) return { label: 'Paused', tone: 'off' };
+  if (status.mounted) return { label: 'Ready', tone: 'ok' };
+  if (status.note) return { label: 'Needs attention', tone: 'warn' };
+  return { label: 'Not loaded', tone: 'off' };
+}
+
+function musicGraphBuiltMonth(builtUnixS) {
+  const seconds = Number(builtUnixS);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  return new Date(seconds * 1000).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function musicGraphSourceText(status) {
+  if (!status || typeof status !== 'object' || !status.mounted) return '';
+  if (status.source === 'builtIn') {
+    const month = musicGraphBuiltMonth(status.builtUnixS);
+    return month ? `Built in, ${month}` : 'Built in';
+  }
+  if (status.source === 'named') return 'From the file set in FLAKYFY_MUSIC_GRAPH_FILE';
+  if (status.source !== 'configFolder') return '';
+  if (!status.sourceUrlConfigured) return 'From your config folder';
+  const when = musicGraphFormatTime(status.lastUpdatedUtc);
+  return when ? `Downloaded ${when}` : 'Downloaded';
+}
+
+function musicGraphMetricsItems(status) {
+  if (!status || typeof status !== 'object' || !status.mounted || status.updating) return [];
+  const source = musicGraphSourceText(status);
+  const items = source ? [source] : [];
+  if (Number(status.artistEdges) > 0) items.push(musicGraphCount(status.artistEdges, 'artist link'));
+  if (Number(status.recordingEdges) > 0) items.push(musicGraphCount(status.recordingEdges, 'song link'));
+  const downloaded = status.source === 'configFolder' && Boolean(status.sourceUrlConfigured);
+  const carried = status.source === 'builtIn' || status.source === 'named';
+  if (status.lastUpdatedUtc && !carried && !downloaded) {
+    const updated = musicGraphFormatTime(status.lastUpdatedUtc);
+    if (updated) items.push(`Updated ${updated}`);
+  }
+  const schedule = String(status.schedule || '').toLowerCase();
+  if (schedule && schedule !== 'off' && status.nextScheduledUtc) {
+    const next = musicGraphFormatTime(status.nextScheduledUtc);
+    if (next) items.push(`Next check ${next}`);
+  }
+  return items;
+}
+
+function musicGraphMetricsText(status) {
+  return musicGraphMetricsItems(status).join(' · ');
+}
+
+function syncMusicGraphQuietHours() {
+  const schedule = document.getElementById('f-music-graph-schedule');
+  const row = document.getElementById('music-graph-quiet-row');
+  const start = document.getElementById('f-music-graph-quiet-start');
+  const end = document.getElementById('f-music-graph-quiet-end');
+  if (!schedule) return;
+  const isOff = String(schedule.value || '').toLowerCase() === 'off';
+  if (row) {
+    row.hidden = isOff;
+    row.classList.toggle('is-disabled', isOff);
+  }
+  if (start) start.disabled = isOff;
+  if (end) end.disabled = isOff;
+}
+
+function musicGraphSetText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function applyMusicGraphStatus(status) {
+  if (status && typeof status === 'object' && !status.updating) musicGraphLastStatus = status;
+  const shown = status?.updating && musicGraphLastStatus ? musicGraphLastStatus : status;
+  musicGraphSetText(document.getElementById('music-graph-status'), musicGraphStatusText(shown));
+  const pill = document.getElementById('music-graph-pill');
+  if (pill) {
+    const state = musicGraphPillState(status);
+    pill.hidden = !state;
+    if (state) {
+      pill.textContent = state.label;
+      pill.className = `music-graph-pill is-${state.tone}`;
+    }
+  }
+  const metrics = document.getElementById('music-graph-metrics');
+  if (metrics) {
+    const items = musicGraphMetricsItems(shown);
+    metrics.replaceChildren(...items.map((text) => {
+      const fact = document.createElement('span');
+      fact.textContent = text;
+      return fact;
+    }));
+    metrics.hidden = items.length === 0;
+  }
+  const noteEl = document.getElementById('music-graph-note');
+  if (noteEl) {
+    const text = musicGraphNoteText(shown);
+    musicGraphSetText(document.getElementById('music-graph-note-text'), text);
+    noteEl.classList?.toggle?.('is-warn', musicGraphNoteIsWarning(shown));
+    noteEl.hidden = !text;
+  }
+  const issueEl = document.getElementById('music-graph-issue');
+  if (issueEl) {
+    const text = musicGraphIssueText(shown);
+    musicGraphSetText(issueEl, text);
+    issueEl.hidden = !text;
+  }
+  const button = document.getElementById('music-graph-update');
+  if (button) {
+    const busy = Boolean(status?.updating) || musicGraphUpdatePending;
+    button.disabled = busy;
+    button.classList?.toggle?.('is-busy', busy);
+    const label = button.querySelector?.('span');
+    if (label) label.textContent = busy ? 'Updating...' : 'Update now';
+  }
+}
+
+async function loadMusicGraph() {
+  const statusEl = document.getElementById('music-graph-status');
+  if (!statusEl) return false;
+  try {
+    const response = await api('/api/admin/music-graph/status');
+    if (!response.ok) throw await failure(response, 'Could not load catalog status right now.');
+    const s = await response.json();
+    applyMusicGraphStatus(s);
+    return true;
+  } catch (error) {
+    statusEl.textContent = failureWords(error, 'Could not load catalog status right now.');
+    for (const id of ['music-graph-pill', 'music-graph-metrics', 'music-graph-note', 'music-graph-issue']) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = true;
+    }
+    return false;
+  }
+}
+
+async function triggerMusicGraphUpdate(button) {
+  if (!button || musicGraphUpdatePending) return;
+  musicGraphUpdatePending = true;
+  button.disabled = true;
+  button.classList?.add?.('is-busy');
+  const label = button.querySelector?.('span');
+  if (label) label.textContent = 'Updating...';
+  const earlier = button.nextElementSibling;
+  if (earlier?.classList?.contains('inline-note')) earlier.hidden = true;
+  const before = musicGraphLastStatus;
+  let said = null;
+  let drawn = false;
+  try {
+    const response = await api('/api/admin/music-graph/update', { method: 'POST' });
+    if (!response.ok) throw await failure(response, 'Could not update the catalog right now.');
+    const body = await response.json().catch(() => ({}));
+    applyMusicGraphStatus(body);
+    said = musicGraphUpdateAnswer(before, body);
+  } catch (error) {
+    const words = failureWords(error, 'Could not update the catalog right now.');
+    if (words) said = [words, 'error'];
+  } finally {
+    musicGraphUpdatePending = false;
+    button.disabled = false;
+    button.classList?.remove?.('is-busy');
+    if (label) label.textContent = 'Update now';
+    drawn = await loadMusicGraph();
+  }
+  if (!said) return;
+  if (!drawn || !musicGraphCardSays(musicGraphLastStatus, said[0])) note(button, ...said);
+  else if (said[1] === 'error') announceError(said[0]);
+}
+
+function musicGraphUpdateAnswer(before, body) {
+  if (body.lastError) return [body.lastError, 'error'];
+  if (body.updating) return ['Catalog update started.', 'info'];
+  if (body.note && body.note !== before?.note) return [body.note, 'info'];
+  if (body.mounted && musicGraphChanged(before, body)) return ['Catalog updated.', 'ok'];
+  if (body.mounted && body.source === 'builtIn' && !body.sourceUrlConfigured) return ['No newer file found.', 'ok'];
+  if (body.mounted) return ['Already up to date.', 'ok'];
+  return ['No catalog file found yet.', 'info'];
+}
+
+function musicGraphCardSays(status, message) {
+  const plain = (text) => String(text || '').trim().replace(/[.!?]$/, '');
+  const words = plain(message);
+  if (!words || !status || typeof status !== 'object') return false;
+  return [status.note, status.lastError].some((line) => plain(line) === words);
+}
+
+document.getElementById('music-graph-update')?.addEventListener('click', (event) => {
+  triggerMusicGraphUpdate(event.currentTarget);
+});
+document.getElementById('f-music-graph-schedule')?.addEventListener('change', syncMusicGraphQuietHours);
+syncMusicGraphQuietHours();
+
 // flakyfy-sonic's analysis of every song (how it sounds, and its transition profile), on the radio page.
 const sonicStates = { Off: 'Off', Paused: 'Paused', Waiting: 'Waiting', Running: 'Analyzing', Done: 'Up to date' };
 
@@ -7936,7 +8217,6 @@ async function loadRadioStatus() {
       : refreshWords ? `Last refresh failed: ${refreshWords}`
       : 'The last refresh failed. Flakyfy tries again on its own.';
     const stateMessage = !data.enabled ? 'Radio is off. Stations and their history are kept.'
-      : lastFmKeyState === 'missing' ? 'No Last.fm key, so stations use your other radio sources.'
       : lastFmKeyState === 'refused' ? 'Last.fm refused the saved key, so stations use your other radio sources.'
       : !learning ? 'Waiting for the first song played to the end.'
       : learning.needed > 0 ? `${learning.plays} songs played to the end · ${learning.needed} more before Your Radio.`
@@ -7976,12 +8256,10 @@ function keyLineHtml(state) {
   return 'Used while a Last.fm key works.';
 }
 
-// The Radio sources line and the Mixes line that depend on the key.
+// The Radio sources line that depends on the key.
 function drawKeyLines() {
   const line = document.getElementById('radio-lastfm-line');
   if (line) line.innerHTML = keyLineHtml(lastFmKeyState);
-  const mixLine = document.getElementById('mix-artist-nokey');
-  if (mixLine) mixLine.hidden = lastFmKeyState !== 'missing' && lastFmKeyState !== 'refused';
 }
 
 function setRadioNote(id, text) {
@@ -7995,6 +8273,7 @@ function setRadioNote(id, text) {
 function drawRadioNotes() {
   setRadioNote('radio-tag-note', radioNotes.tag);
   setRadioNote('radio-artist-genre-note', radioNotes.artistGenre);
+  setRadioNote('mix-artist-nokey', radioNotes.artistMix);
   renderNewShareMirror();
 }
 
@@ -15861,7 +16140,14 @@ async function loadFamily() {
             familyEl('span', { class: 'family-chip' }, familyRoles[m.role] || m.role),
             m.suspended ? familyEl('span', { class: 'family-chip warn' }, 'Paused') : null,
             m.joined ? null : familyEl('span', { class: 'family-chip warn' }, "Hasn't joined yet"))),
-        familyEl('span', { class: 'family-devices' }, `${m.devices} ${m.devices === 1 ? 'device' : 'devices'}`))))));
+        familyEl('span', { class: 'family-devices' }, `${m.devices} ${m.devices === 1 ? 'device' : 'devices'}`),
+        familyEl('button', {
+          type: 'button',
+          class: 'link-button',
+          'data-open-tab': 'mixes/taste-people',
+          'aria-label': `Edit genres of ${m.displayName || m.username}`,
+          onclick: () => { tastePeopleUser = m.username; },
+        }, 'Edit genres'))))));
   }
 
   // Section 3: the outside address, which invite links and device codes use away from home, and where the alerts are.
@@ -15881,8 +16167,241 @@ async function loadFamily() {
     sections.push(section('Away from home and alerts', familyEl('div', { class: 'set-card' }, ...away)));
   }
   box.replaceChildren(...sections);
+  const globals = document.getElementById('family-globals');
+  if (globals) globals.hidden = !data.enabled;
 }
 // ── end Family
+
+// ── Taste people
+// Each person's genre lists on the Mixes page, from /api/admin/taste/listeners: the genres the last
+// refresh found they play, and the dashboard's own choices for them, where an empty choice follows
+// the settings above it. The Save button sends them with the row's revision; a row changed
+// elsewhere is refused (409) and the latest is shown. Words from the server go on the page as text.
+let tastePeople = null;
+let tastePeopleUser = null;
+const TASTE_SOURCES = {
+  LibraryAndDownload: 'The library, and songs fetched for the list',
+  LibraryOnly: 'The library only',
+  ChartsOnly: "The genre's charts, missing songs fetched",
+};
+const TASTE_ROLES = { Owner: 'Owner', CoAdmin: 'Co-admin', Member: 'Member', Listener: 'Listener', Kid: 'Kid', Unmanaged: 'Not in the family' };
+
+async function loadTastePeople() {
+  const card = document.getElementById('taste-people');
+  if (!card) return;
+  let r;
+  try {
+    r = await api('/api/admin/taste/listeners', { cache: 'no-store' });
+  } catch {
+    card.hidden = true;
+    return;
+  }
+  // Someone who may not see everyone's listening sees no one's genres.
+  if (!r.ok) {
+    card.hidden = true;
+    return;
+  }
+  tastePeople = await r.json();
+  card.hidden = false;
+  renderTastePeople();
+}
+
+// A genre as the server keeps it: "taste:hip-hop@dach".
+function tasteKey(raw) {
+  const key = String(raw ?? '').trim().toLowerCase();
+  if (!key) return '';
+  return key.startsWith('taste:') ? key : `taste:${key}`;
+}
+
+// A select whose empty choice follows the server.
+function tasteSelect(id, label, follow, options, chosen) {
+  const wanted = chosen === null || chosen === undefined ? '' : String(chosen);
+  return familyEl('select', { class: 'set-input', id, 'aria-label': label },
+    familyEl('option', { value: '', selected: wanted === '' }, `Follow the server (${follow})`),
+    ...options.map(([value, text]) => familyEl('option', { value, selected: wanted === value }, text)));
+}
+
+function tasteRow(id, title, desc, control) {
+  return familyEl('div', { class: 'set-row' },
+    familyEl('label', { class: 'set-info', for: id },
+      familyEl('span', { class: 'set-info-t' }, title),
+      desc ? familyEl('span', { class: 'set-info-d' }, desc) : null),
+    control);
+}
+
+// One genre: what was found, Always or Never, and the person's own name for its list.
+function tasteGenreRow(key, found, state, name) {
+  const plain = key.replace(/^taste:/, '');
+  const label = found?.name || plain;
+  return familyEl('div', { class: 'set-row', 'data-taste-key': key },
+    familyEl('div', { class: 'set-info' },
+      familyEl('span', { class: 'set-info-t' }, label),
+      familyEl('span', { class: 'set-info-d' }, found
+        ? `${plain}: ${Math.round(found.share)} % of their listening, ${found.plays} plays`
+        : `${plain}: not in their listening now`)),
+    familyEl('select', { class: 'set-input', 'aria-label': `${label}: list` },
+      familyEl('option', { value: '', selected: state === '' }, 'By taste'),
+      familyEl('option', { value: 'pin', selected: state === 'pin' }, 'Always'),
+      familyEl('option', { value: 'block', selected: state === 'block' }, 'Never')),
+    familyEl('input', { class: 'set-input', type: 'text', maxlength: 80, value: name || '', placeholder: label, 'aria-label': `${label}: list name` }));
+}
+
+function renderTastePeople() {
+  const body = document.getElementById('taste-people-body');
+  if (!body) return;
+  const people = tastePeople?.people || [];
+  if (!people.length) {
+    body.replaceChildren(familyEl('div', { class: 'set-row' },
+      familyEl('div', { class: 'set-info-d' }, 'People show up here once someone has played something.')));
+    return;
+  }
+  const asked = String(tastePeopleUser ?? '').toLowerCase();
+  tastePeopleUser = (people.find(p => p.user.toLowerCase() === asked) || people[0]).user;
+  const mine = people.find(p => p.user === tastePeopleUser);
+  const server = tastePeople.server || {};
+  const own = mine.choices || {};
+  const onOff = [['true', 'On'], ['false', 'Off']];
+  const number = (id, value, [min, max], follow) =>
+    familyEl('input', { class: 'set-input', id, type: 'number', min, max, value: value ?? '', placeholder: String(follow) });
+  const limits = tastePeople.limits || {};
+
+  const person = familyEl('select', { class: 'set-input', id: 'taste-person', onchange: event => {
+    tastePeopleUser = event.currentTarget.value;
+    renderTastePeople();
+  } }, ...people.map(p => familyEl('option', { value: p.user, selected: p.user === tastePeopleUser },
+    `${p.user} (${TASTE_ROLES[p.role] || p.role})`)));
+  const hours = typeof mine.hoursPerWeek === 'number' ? ` About ${mine.hoursPerWeek.toFixed(1)} hours a week.` : '';
+  const found = mine.profileHidden
+    ? 'Sign in to the dashboard to see what each person listens to.'
+    : mine.profileReady
+    ? `Enough plays for genre lists.${hours}`
+    : `Not enough plays yet for genre lists, so the genre mixes stand in.${hours}`;
+
+  const keys = [];
+  const add = key => { if (key && !keys.includes(key)) keys.push(key); };
+  (mine.detected || []).forEach(d => add(d.key));
+  (own.pinned || []).forEach(add);
+  (own.blocked || []).forEach(add);
+  Object.keys(own.names || {}).forEach(add);
+  const genres = familyEl('div', { id: 'taste-genres' }, ...keys.map(key => tasteGenreRow(key,
+    (mine.detected || []).find(d => d.key === key),
+    (own.pinned || []).includes(key) ? 'pin' : (own.blocked || []).includes(key) ? 'block' : '',
+    own.names?.[key])));
+  const typed = familyEl('input', { class: 'set-input', id: 'taste-add', type: 'text', maxlength: 60, placeholder: 'hip-hop@dach' });
+  const addGenre = familyEl('button', { type: 'button', class: 'btn btn-ghost', onclick: () => {
+    const key = tasteKey(typed.value);
+    if (!key || genres.querySelector(`[data-taste-key="${CSS.escape(key)}"]`)) return;
+    genres.append(tasteGenreRow(key, null, 'pin', ''));
+    typed.value = '';
+  } }, 'Add genre');
+
+  body.replaceChildren(
+    tasteRow('taste-person', 'Person', found, person),
+    tasteRow('taste-p-on', 'Genre lists', null,
+      tasteSelect('taste-p-on', 'Genre lists', server.tasteMixes ? 'On' : 'Off', onOff, own.tasteMixes)),
+    tasteRow('taste-p-dw', 'Discover Weekly', 'Once they have played enough.',
+      tasteSelect('taste-p-dw', 'Discover Weekly', 'On', onOff, own.discoverWeekly)),
+    tasteRow('taste-p-auto', 'Fetch songs for their lists', null,
+      tasteSelect('taste-p-auto', 'Fetch songs for their lists', `while they listen ${server.activeHoursPerWeek ?? 5} hours a week or more`,
+        [['true', 'Always'], ['false', 'Never']], own.autoDownloads)),
+    tasteRow('taste-p-source', 'Songs come from', null,
+      tasteSelect('taste-p-source', 'Songs come from', TASTE_SOURCES[server.source] || server.source,
+        Object.entries(TASTE_SOURCES), own.source)),
+    tasteRow('taste-p-count', 'Lists', null, number('taste-p-count', own.count, limits.count || [1, 10], server.count)),
+    tasteRow('taste-p-size', 'Songs per list', null, number('taste-p-size', own.size, limits.size || [10, 200], server.size)),
+    tasteRow('taste-p-days', 'Draw again every (days)', null,
+      number('taste-p-days', own.refreshDays, limits.refreshDays || [1, 90], server.refreshDays)),
+    tasteRow('taste-p-dl', 'Songs fetched a week', null,
+      number('taste-p-dl', own.downloadsPerWeek, limits.downloadsPerWeek || [0, 1000], server.downloadsPerWeek)),
+    familyEl('div', { class: 'set-row stack' },
+      familyEl('div', { class: 'set-info' },
+        familyEl('span', { class: 'set-info-t' }, 'Genres'),
+        familyEl('span', { class: 'set-info-d' }, 'By taste gives a list while they play enough of it. A name here replaces the list name for them alone.')),
+      genres,
+      familyEl('div', { class: 'set-row' }, typed, addGenre)),
+    familyEl('div', { class: 'set-row stack' },
+      familyEl('label', { class: 'set-info', for: 'taste-p-comment' },
+        familyEl('span', { class: 'set-info-t' }, 'List comment'),
+        familyEl('span', { class: 'set-info-d' }, "{0} becomes the list's name. Empty follows the server.")),
+      familyEl('input', { class: 'set-input', id: 'taste-p-comment', type: 'text', maxlength: 200, value: own.comment || '',
+        placeholder: currentSettings?.GeneratedPlaylists?.TasteCommentFormat || 'Weil du viel {0} hörst' })),
+    familyEl('div', { class: 'set-row' },
+      familyEl('div', { class: 'inline-note', id: 'taste-people-note', role: 'status', 'aria-live': 'polite' }),
+      familyEl('button', { type: 'button', class: 'btn btn-primary', onclick: saveTastePerson }, 'Save')));
+}
+
+// What the page holds for the person on screen, as the PUT takes it. Empty follows the server.
+function tasteChoicesOnPage() {
+  const value = id => document.getElementById(id)?.value ?? '';
+  const flag = id => ({ true: true, false: false })[value(id)] ?? null;
+  const number = id => (value(id).trim() === '' ? null : Number(value(id)));
+  const pinned = [];
+  const blocked = [];
+  const names = {};
+  document.querySelectorAll('#taste-genres [data-taste-key]').forEach(row => {
+    const key = row.getAttribute('data-taste-key');
+    const state = row.querySelector('select')?.value;
+    if (state === 'pin') pinned.push(key);
+    if (state === 'block') blocked.push(key);
+    const name = (row.querySelector('input')?.value || '').trim();
+    if (name) names[key] = name;
+  });
+  return {
+    tasteMixes: flag('taste-p-on'),
+    discoverWeekly: flag('taste-p-dw'),
+    autoDownloads: flag('taste-p-auto'),
+    source: value('taste-p-source') || null,
+    count: number('taste-p-count'),
+    size: number('taste-p-size'),
+    refreshDays: number('taste-p-days'),
+    downloadsPerWeek: number('taste-p-dl'),
+    pinned,
+    blocked,
+    names,
+    comment: value('taste-p-comment').trim() || null,
+  };
+}
+
+function tastePeopleNote(message, kind = 'ok') {
+  const holder = document.getElementById('taste-people-note');
+  if (!holder) return;
+  holder.className = `inline-note ${kind}`;
+  holder.textContent = message;
+}
+
+async function saveTastePerson() {
+  const user = tastePeopleUser;
+  const mine = (tastePeople?.people || []).find(p => p.user === user);
+  if (!mine) return;
+  const body = { revision: mine.revision || 0, ...tasteChoicesOnPage() };
+  let r;
+  try {
+    r = await api(`/api/admin/taste/listeners/${encodeURIComponent(user)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    tastePeopleNote(failureWords(error, 'Not saved. Try again in a moment.'), 'error');
+    return;
+  }
+  if (r.status === 409) {
+    // The refusal carries the latest rows: show them, and say so.
+    const latest = await r.clone().json().catch(() => null);
+    if (latest?.people) tastePeople = latest;
+    renderTastePeople();
+    tastePeopleNote('Changed elsewhere just now. The latest is shown; make your change again.', 'error');
+    return;
+  }
+  if (!r.ok) {
+    tastePeopleNote((await failure(r, 'Not saved. Try again in a moment.')).message, 'error');
+    return;
+  }
+  tastePeople = await r.json();
+  renderTastePeople();
+  tastePeopleNote(`Saved. ${user}'s lists are drawn again soon.`);
+}
+// ── end Taste people
 
 // ────────────────────────────────────────────────────────────────
 // Boot
@@ -15894,6 +16413,8 @@ ready.then(() => {
   activityTick();
   loadSignedIn();
   loadUpdate();
+  loadMusicGraph();
+  setInterval(() => { if (document.visibilityState === 'visible') loadMusicGraph(); }, 30000);
   renderSlskdOpen();
 });
 

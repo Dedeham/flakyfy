@@ -14,7 +14,7 @@ use flakyfy_core::library::generated_playlist_service::{int_of, str_of};
 use flakyfy_core::radio::discover_weekly::{
     Candidate, Exclude, passes, pick, song_key, song_keys, week_index,
 };
-use flakyfy_core::settings::SettingsStore;
+use flakyfy_core::settings::{ExplicitFilter, SettingsStore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -23,12 +23,15 @@ use super::deezer_source::{DeezerSource, Found};
 use super::health::HealthStore;
 use super::store::{DiscoverStore, Pick};
 use super::trash::{TrashLibrary, trash_previous};
-use crate::services::family::store_file;
+use crate::services::family::audio_gate::ExplicitMark;
+use crate::services::family::{FamilyStore, kid_filter, store_file};
 use crate::services::imports::trickle_worker::FinishedListener;
 use crate::services::imports::{ImportTrack, TrickleQueue};
-use crate::services::last_fm::LastFmService;
+use crate::services::last_fm::{LastFmRadioStateStore, LastFmService};
 use crate::services::library::for_you_lists::{CatalogSeed, Entry, mint};
+use crate::services::library::taste_listener_store::{EffectiveTaste, effective};
 use crate::services::listen_brainz::ListenBrainzRadioClient;
+use crate::services::listening::{ListeningLog, Play, taste};
 use crate::services::soulseek::ExternalIdRegistry;
 use crate::services::you_tube::you_tube_music_client::YouTubeMusicClient;
 
@@ -45,6 +48,8 @@ const FACTS_BUDGET: std::time::Duration = std::time::Duration::from_secs(105);
 /// With an age or genre setting, this many times the list size is picked, so the songs the
 /// settings leave out can be made up.
 const FACTS_SPARE: usize = 3;
+/// The origin of the trickle jobs Discover Weekly queues.
+pub const DISCOVER_ORIGIN: &str = "discover";
 
 pub struct DiscoverWeekly {
     pub store: Arc<DiscoverStore>,
@@ -59,6 +64,15 @@ pub struct DiscoverWeekly {
     trash: OnceLock<Arc<dyn TrashLibrary>>,
     /// The import trickle each pick is queued on, set once the imports exist.
     queue: OnceLock<Arc<TrickleQueue>>,
+    /// The plays that tell whether an account has listened enough for a list.
+    listening: Option<Arc<ListeningLog>>,
+    /// Who hears clean songs only.
+    family: Option<Arc<FamilyStore>>,
+    /// The songs each account rated one star, never suggested.
+    radio_state: Option<Arc<LastFmRadioStateStore>>,
+    /// An account's choices on the dashboard: whether it gets Discover Weekly at all and whether
+    /// songs are fetched for it; the server's settings for everyone until set.
+    taste_of: OnceLock<Arc<dyn Fn(&str) -> EffectiveTaste + Send + Sync>>,
 }
 
 /// How much the account likes an artist: hearts count most, plays next (capped).
@@ -78,9 +92,38 @@ pub fn hearts_of(library: &[Node]) -> HashSet<String> {
         .collect()
 }
 
+/// Whether the account has played enough for a list: `min_plays` plays in the listening log's
+/// last 90 days, or as many in its library's play counts. The play counts also count with the log
+/// on, so an account whose log is new or empty keeps the list Navidrome's history already earned.
+pub fn listened_enough(plays: Option<&[Play]>, library: &[Node], now: DateTime<Utc>, min_plays: i32) -> bool {
+    plays.is_some_and(|plays| taste::profile_ready(plays, now, min_plays))
+        || library
+            .iter()
+            .map(|song| i64::from(int_of(song, "playCount").max(0)))
+            .sum::<i64>()
+            >= i64::from(min_plays)
+}
+
+/// Whether an outside song with the catalog's explicit mark may be on a list made with `filter`,
+/// as the served list is filtered: `filter` first, then a song with no mark is kept out only when
+/// `unrated_is_explicit` (a kid profile's family setting), as the kid filter does.
+pub fn explicit_allowed(explicit: Option<i32>, filter: ExplicitFilter, unrated_is_explicit: bool) -> bool {
+    for_you_lists::explicit_allowed(explicit, filter)
+        && !(unrated_is_explicit && ExplicitMark::from_catalog(explicit) == ExplicitMark::Unrated)
+}
+
+/// The keys of the songs the account rated one star, one per artist of each credit.
+pub fn banned_keys(
+    bans: &[flakyfy_core::models::radio::last_fm_radio_state::LastFmRadioBan],
+) -> HashSet<String> {
+    bans.iter()
+        .flat_map(|ban| song_keys(&ban.artist, &ban.title))
+        .collect()
+}
+
 /// Queues the picks on the import trickle as the account's songs, so they are fetched into the
 /// library like an import's: paced by the trickle, gated and verified the same, and independent
-/// of Download on play. Answers how many were queued.
+/// of Download on play. They wait behind the account's own imports. Answers how many were queued.
 pub fn queue_picks(queue: &TrickleQueue, user: &str, picks: &[Pick]) -> i32 {
     let tracks: Vec<ImportTrack> = picks
         .iter()
@@ -93,7 +136,7 @@ pub fn queue_picks(queue: &TrickleQueue, user: &str, picks: &[Pick]) -> i32 {
             ..Default::default()
         })
         .collect();
-    queue.add(user, &tracks)
+    queue.add_from(user, &tracks, Some(DISCOVER_ORIGIN))
 }
 
 /// A download that landed (not a song the library already had) is noted on its pick.
@@ -147,7 +190,60 @@ impl DiscoverWeekly {
             registry,
             trash: OnceLock::new(),
             queue: OnceLock::new(),
+            listening: None,
+            family: None,
+            radio_state: None,
+            taste_of: OnceLock::new(),
         }
+    }
+
+    pub fn with_listening(mut self, listening: Arc<ListeningLog>) -> Self {
+        self.listening = Some(listening);
+        self
+    }
+
+    pub fn with_family(mut self, family: Arc<FamilyStore>) -> Self {
+        self.family = Some(family);
+        self
+    }
+
+    pub fn with_radio_state(mut self, radio_state: Arc<LastFmRadioStateStore>) -> Self {
+        self.radio_state = Some(radio_state);
+        self
+    }
+
+    /// Sets each account's own choices from the dashboard.
+    pub fn use_taste_of(&self, taste_of: Arc<dyn Fn(&str) -> EffectiveTaste + Send + Sync>) {
+        let _ = self.taste_of.set(taste_of);
+    }
+
+    fn taste(&self, user: &str) -> EffectiveTaste {
+        match self.taste_of.get() {
+            Some(taste_of) => taste_of(user),
+            None => effective(None, &self.settings.current().generated_playlists),
+        }
+    }
+
+    /// Whether the account's own switch lets it have Discover Weekly.
+    pub fn on_for(&self, user: &str) -> bool {
+        self.taste(user).discover_weekly
+    }
+
+    /// Whether the account's picks are fetched ahead: only while it is active, as for its taste
+    /// lists (`plays` none while the log is off, which fetches nothing unless the dashboard says so).
+    fn fetches_ahead(&self, user: &str, plays: Option<&[Play]>, now: DateTime<Utc>) -> bool {
+        let hours = plays.map(|plays| taste::hours_per_week(plays, now, taste::WINDOW_DAYS));
+        self.taste(user).active(hours)
+    }
+
+    /// The account's plays in the listening log, or none while the log is off. Read off the async
+    /// workers, since reading them blocks.
+    async fn plays_of(&self, user: &str) -> Option<Vec<Play>> {
+        let log = self.listening.clone().filter(|log| log.recording())?;
+        let user = user.to_string();
+        tokio::task::spawn_blocking(move || log.plays_of(&user))
+            .await
+            .ok()
     }
 
     pub fn use_trash(&self, library: Arc<dyn TrashLibrary>) {
@@ -330,7 +426,7 @@ impl DiscoverWeekly {
     /// Whether the account's list is due: asked for, never made, or made for an earlier week.
     pub fn wanted(&self, user: &str, now: DateTime<Utc>) -> bool {
         let settings = self.settings.current();
-        if !settings.discover_weekly.enabled {
+        if !settings.discover_weekly.enabled || !self.on_for(user) {
             return false;
         }
         let state = self.store.get(user);
@@ -343,7 +439,18 @@ impl DiscoverWeekly {
         if !self.wanted(user, now) {
             return;
         }
-        match self.build(user, library, now).await {
+        // Too few plays to know what the account likes: tried again next week.
+        let settings = self.settings.current();
+        let min_plays = settings.generated_playlists.effective_taste_min_plays();
+        let plays = self.plays_of(user).await;
+        if !listened_enough(plays.as_deref(), library, now, min_plays) {
+            let week = week_index(now, settings.discover_weekly.day_number());
+            self.store
+                .record_waiting(user, week, &format!("Waiting for {min_plays} plays"));
+            return;
+        }
+        let fetch = self.fetches_ahead(user, plays.as_deref(), now);
+        match self.build(user, library, now, fetch).await {
             Ok(count) => info!("Discover Weekly for {user}: {count} songs"),
             Err(error) => {
                 warn!("Discover Weekly for {user} failed: {error}");
@@ -352,7 +459,13 @@ impl DiscoverWeekly {
         }
     }
 
-    async fn build(&self, user: &str, library: &[Node], now: DateTime<Utc>) -> Result<usize, String> {
+    async fn build(
+        &self,
+        user: &str,
+        library: &[Node],
+        now: DateTime<Utc>,
+        fetch: bool,
+    ) -> Result<usize, String> {
         let settings = self.settings.current();
         let weekly = &settings.discover_weekly;
         let sources = &settings.radio_sources;
@@ -399,9 +512,19 @@ impl DiscoverWeekly {
             return Err(errors.join("; ").if_empty("No source answered"));
         }
 
+        // A clean-only account gets no explicit song, so none is fetched for it either.
+        let filter = kid_filter::explicit_filter_for(&settings, self.family.as_deref(), Some(user));
+        // The unmarked-is-explicit rule is the kid filter's: for a kid profile only.
+        let unrated_is_explicit =
+            kid_filter::unrated_is_explicit_for(&settings, self.family.as_deref(), Some(user));
+        found.retain(|song| explicit_allowed(song.track.explicit_content, filter, unrated_is_explicit));
+        // Keys for every library song: off the async worker.
+        let mut known = store_file::blocking(|| known_keys(library));
+        if let Some(radio_state) = &self.radio_state {
+            known.extend(banned_keys(&radio_state.get_user(user).radio_bans));
+        }
         let exclude = Exclude {
-            // Keys for every library song: off the async worker.
-            known: store_file::blocking(|| known_keys(library)),
+            known,
             history: self.store.get(user).history.into_iter().collect(),
             banned_artists: weekly.skip_artist_list().into_iter().collect(),
         };
@@ -451,7 +574,12 @@ impl DiscoverWeekly {
         }
         let count = list.len();
         if let Some(queue) = self.queue.get() {
-            queue_picks(queue, user, &list);
+            if fetch {
+                queue_picks(queue, user, &list);
+            } else {
+                // An inactive account gets nothing fetched ahead, not even last week's picks.
+                queue.cancel_origin(user, DISCOVER_ORIGIN);
+            }
         }
         self.store
             .record_build(user, week_index(now, weekly.day_number()), list, now);
@@ -546,6 +674,9 @@ impl DiscoverWeekly {
     /// The account's list as entries a Made for you list stores: each song an outside song,
     /// registered so it plays, made again from its seed with the same id.
     pub fn entries(&self, user: &str) -> Vec<Entry> {
+        if !self.on_for(user) {
+            return Vec::new();
+        }
         self.store
             .get(user)
             .list
@@ -559,6 +690,7 @@ impl DiscoverWeekly {
                     album_id: pick.album_id.clone(),
                     cover_url: pick.cover_url.clone(),
                     duration: pick.duration,
+                    explicit_content_lyrics: pick.explicit_content,
                     ..Default::default()
                 };
                 // The seed makes the same song again whenever the list is served.
@@ -610,6 +742,7 @@ fn pick_of(key: &str, found: &Found) -> Pick {
         artist_id: found.track.artist_id.clone(),
         cover_url: found.track.cover_url.clone(),
         duration: found.track.duration,
+        explicit_content: found.track.explicit_content,
         library_id: None,
         ..Default::default()
     }
@@ -659,6 +792,10 @@ mod tests {
         let jobs = queue.snapshot(Some("anna"));
         assert_eq!(jobs.len(), 2);
         assert!(jobs.iter().all(|job| job.state == "queued"));
+        assert!(
+            jobs.iter()
+                .all(|job| job.origin.as_deref() == Some(DISCOVER_ORIGIN))
+        );
     }
 
     #[test]
@@ -701,6 +838,145 @@ mod tests {
         .collect();
         let hearted = hearts_of(&songs);
         assert!(hearted.contains("1") && hearted.contains("2") && !hearted.contains("3"));
+    }
+
+    #[test]
+    fn an_account_gets_a_list_once_it_has_played_enough() {
+        let now = Utc::now();
+        let play = |days_ago: i64| Play {
+            played_at: now - chrono::TimeDelta::days(days_ago),
+            seconds: 200,
+            ..Default::default()
+        };
+        let recent: Vec<Play> = (0..30).map(|_| play(1)).collect();
+        assert!(listened_enough(Some(&recent[..]), &[], now, 30));
+        assert!(!listened_enough(Some(&recent[..29]), &[], now, 30));
+        // Plays older than 90 days do not count.
+        let old: Vec<Play> = (0..30).map(|_| play(120)).collect();
+        assert!(!listened_enough(Some(&old[..]), &[], now, 30));
+        // With the listening log off, the library's play counts stand in.
+        let songs: Vec<Node> = [r#"{"id":"1","playCount":20}"#, r#"{"id":"2","playCount":10}"#]
+            .iter()
+            .map(|json| Node::parse(json).unwrap())
+            .collect();
+        assert!(listened_enough(None, &songs, now, 30));
+        assert!(!listened_enough(None, &songs[..1], now, 30));
+        // A log that is on but new does not take away what the play counts earned.
+        assert!(listened_enough(Some(&[][..]), &songs, now, 30));
+    }
+
+    /// Every account is held to the same plays, Navidrome's play counts are enough, and an account
+    /// switched off on the dashboard is never tried. No source is asked: the songs have no artist.
+    #[tokio::test]
+    async fn every_account_that_played_enough_is_built_and_one_switched_off_is_never_tried() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.discover_weekly.enabled = true;
+        let state = crate::app::AppState::for_tests(settings);
+        let discover = &state.discover;
+        let now = Utc::now();
+        let played = |count: i32| [Node::parse(&format!(r#"{{"id":"1","playCount":{count}}}"#)).unwrap()];
+
+        discover.build_if_due("anna", &played(29), now).await;
+        let waiting = discover.store.get("anna");
+        assert_eq!(waiting.last_error.as_deref(), Some("Waiting for 30 plays"));
+        assert!(waiting.week.is_some() && !discover.wanted("anna", now));
+
+        discover.build_if_due("bob", &played(30), now).await;
+        assert_eq!(
+            discover.store.get("bob").last_error.as_deref(),
+            Some("There are no artists to start from yet"),
+            "past the plays, the build itself ran"
+        );
+
+        let off = TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("cleo", 0, off).is_ok());
+        assert!(!discover.wanted("cleo", now));
+        discover.build_if_due("cleo", &played(30), now).await;
+        assert_eq!(discover.store.get("cleo").last_error, None);
+        assert!(discover.on_for("anna") && discover.on_for("bob"));
+    }
+
+    /// Picks are fetched ahead only for an active account (TasteActiveHoursPerWeek, 5 by default),
+    /// as for its taste lists, unless the dashboard says Always or Never for it.
+    #[test]
+    fn only_an_active_account_gets_its_picks_fetched_ahead() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let state = crate::app::AppState::for_tests(flakyfy_core::settings::AppSettings::default());
+        let discover = &state.discover;
+        let now = Utc::now();
+        let hours = |count: usize| -> Vec<Play> {
+            (0..count)
+                .map(|_| Play {
+                    played_at: now - chrono::TimeDelta::days(1),
+                    seconds: 3600,
+                    ..Default::default()
+                })
+                .collect()
+        };
+        // 5 hours a week over 90 days is about 64 hours.
+        assert!(discover.fetches_ahead("anna", Some(&hours(65)[..]), now));
+        assert!(!discover.fetches_ahead("anna", Some(&hours(60)[..]), now));
+        assert!(
+            !discover.fetches_ahead("anna", None, now),
+            "not known: nothing fetched"
+        );
+
+        let always = TasteChoices {
+            auto_downloads: Some(true),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("bob", 0, always).is_ok());
+        assert!(discover.fetches_ahead("bob", None, now));
+        let never = TasteChoices {
+            auto_downloads: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("cleo", 0, never).is_ok());
+        assert!(!discover.fetches_ahead("cleo", Some(&hours(200)[..]), now));
+    }
+
+    #[test]
+    fn a_clean_only_account_gets_no_explicit_pick_and_an_unmarked_one_as_the_family_says() {
+        let clean = ExplicitFilter::CleanOnly;
+        assert!(!explicit_allowed(Some(1), clean, false));
+        assert!(explicit_allowed(Some(3), clean, true));
+        assert!(explicit_allowed(Some(0), clean, true));
+        assert!(explicit_allowed(None, clean, false));
+        assert!(!explicit_allowed(None, clean, true));
+        // A partly explicit song is left out of a clean list, as the served list leaves it out.
+        assert!(!explicit_allowed(Some(4), clean, false));
+        // Everyone else gets explicit songs.
+        assert!(explicit_allowed(Some(1), ExplicitFilter::default(), true));
+        // The mark is kept on the pick, so the song served from the list carries it.
+        let mut found = found_of("deezer", "A", "T", None, None, 1.0);
+        found.track.explicit_content = Some(1);
+        assert_eq!(pick_of("a|t", &found).explicit_content, Some(1));
+    }
+
+    #[test]
+    fn a_song_rated_one_star_is_never_suggested() {
+        use flakyfy_core::models::radio::last_fm_radio_state::LastFmRadioBan;
+        let bans = [LastFmRadioBan {
+            artist: "A".into(),
+            title: "Gone".into(),
+            ..Default::default()
+        }];
+        let exclude = Exclude {
+            known: banned_keys(&bans),
+            ..Default::default()
+        };
+        let candidate = |title: &str| Candidate {
+            artist: "A".into(),
+            title: title.into(),
+            score: 1.0,
+        };
+        let chosen = pick(vec![candidate("Gone"), candidate("Kept")], &exclude, 10, 10);
+        let titles: Vec<&str> = chosen.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Kept"]);
     }
 
     #[test]

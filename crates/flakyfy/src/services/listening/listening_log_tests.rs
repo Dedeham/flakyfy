@@ -551,6 +551,19 @@ fn a_line_torn_by_a_crash_is_left_out() {
 }
 
 #[test]
+fn a_line_torn_inside_a_character_does_not_hide_the_other_plays() {
+    let f = Fixture::new();
+    f.log.record("winters", play("a", start(), 100));
+    f.log.flush();
+    let file = f.path.join("winters.jsonl");
+    let mut bytes = std::fs::read(&file).unwrap();
+    // A write cut short by a full disk, inside the two bytes of a German umlaut.
+    bytes.extend_from_slice(b"{\"title\":\"Mo\xC3");
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(f.reopened().plays_of("winters").len(), 1);
+}
+
+#[test]
 fn any_name_is_a_safe_file_name() {
     for key in ["winters", "a.b", ".hidden", "../up", "名前", "x y/z"] {
         let stem = file_stem(key);
@@ -658,4 +671,25 @@ fn what_is_playing_now_ends_with_the_song_and_a_later_song_is_not_described_as_t
         ..Default::default()
     });
     assert!(f.log.current().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_key_an_artist_gets_the_smart_radios_genre_and_an_unknown_one_stays_open() {
+    let f = Fixture::new();
+    let log = Arc::new(Fixture::open(&f.path, &f.settings, &f.now));
+    let mut known = radio_play("a", "scrobble", start() - TimeDelta::days(1));
+    known.genre = None;
+    let mut unknown = radio_play("b", "scrobble", start() - TimeDelta::days(1));
+    unknown.genre = None;
+    unknown.artist = "Nobody Yet".into();
+    log.backfill(vec![("winters".into(), vec![unknown, known])]);
+    log.use_own_genres(|artist| (artist == "Kavinsky").then(|| "Synthwave".to_string()));
+    let keyless = crate::services::last_fm::LastFmService::with_base_url(
+        Arc::new(SettingsStore::for_tests(AppSettings::default())),
+        "http://127.0.0.1:9/",
+    );
+
+    assert_eq!(log.look_up_missing_genres(&keyless).await, 1);
+    assert_eq!(log.artist_genre("Kavinsky"), Some(Some("Synthwave".into())));
+    assert_eq!(log.artist_genre("Nobody Yet"), None);
 }

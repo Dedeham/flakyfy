@@ -94,15 +94,30 @@ pub fn explicit_filter_for(
     family: Option<&FamilyStore>,
     user: Option<&str>,
 ) -> ExplicitFilter {
-    let global = settings.subsonic.explicit_filter;
-    if !settings.family.enabled {
-        return global;
+    if is_kid_user(settings, family, user) {
+        ExplicitFilter::CleanOnly
+    } else {
+        settings.subsonic.explicit_filter
     }
-    let clean = family
-        .zip(user.filter(|u| !u.trim().is_empty()))
-        .and_then(|(store, user)| store.member(user))
-        .is_some_and(|member| member.abilities().clean_only);
-    if clean { ExplicitFilter::CleanOnly } else { global }
+}
+
+/// Whether a song with no explicit mark counts as explicit in lists Flakyfy builds for `user`:
+/// `Family:KidUnratedIsExplicit`, for a kid profile only, as the kid filter applies it.
+pub fn unrated_is_explicit_for(
+    settings: &AppSettings,
+    family: Option<&FamilyStore>,
+    user: Option<&str>,
+) -> bool {
+    settings.family.kid_unrated_is_explicit && is_kid_user(settings, family, user)
+}
+
+/// Whether `user` is a kid profile while Family is on.
+fn is_kid_user(settings: &AppSettings, family: Option<&FamilyStore>, user: Option<&str>) -> bool {
+    settings.family.enabled
+        && family
+            .zip(user.filter(|u| !u.trim().is_empty()))
+            .and_then(|(store, user)| store.member(user))
+            .is_some_and(|member| member.abilities().clean_only)
 }
 
 /// The explicit filter for lists Flakyfy builds for the caller of a request.
@@ -209,6 +224,34 @@ mod tests {
         assert_eq!(
             explicit_filter_for(&settings, None, Some("kid")),
             ExplicitFilter::ExplicitOnly
+        );
+    }
+
+    #[test]
+    fn only_a_kid_profile_counts_unmarked_songs_as_explicit_and_only_when_the_family_says_so() {
+        let store = FamilyStore::in_memory();
+        let mut kid = crate::services::family::member_credentials::tests::member("kid", String::new());
+        kid.preset = Preset::Kid;
+        store.upsert_member(kid);
+        store.upsert_member(crate::services::family::member_credentials::tests::member(
+            "sam",
+            String::new(),
+        ));
+        let mut settings = AppSettings::default();
+        settings.family.enabled = true;
+        assert!(
+            !unrated_is_explicit_for(&settings, Some(&store), Some("kid")),
+            "off by default"
+        );
+        settings.family.kid_unrated_is_explicit = true;
+        assert!(unrated_is_explicit_for(&settings, Some(&store), Some("Kid")));
+        assert!(!unrated_is_explicit_for(&settings, Some(&store), Some("sam")));
+        assert!(!unrated_is_explicit_for(&settings, Some(&store), None));
+        assert!(!unrated_is_explicit_for(&settings, None, Some("kid")));
+        settings.family.enabled = false;
+        assert!(
+            !unrated_is_explicit_for(&settings, Some(&store), Some("kid")),
+            "Family off"
         );
     }
 }

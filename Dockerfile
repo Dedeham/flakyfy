@@ -7,13 +7,15 @@
 # It reads the dashboard (app/wwwroot), the logo and social images (app/Assets), the list cover
 # design (app/Services/CoverArt/Design, built into the binary) and appsettings.json (built in).
 # The release number is the VERSION file (flakyfy-core's build.rs). The place data getPlace reads (GeoNames' postal
-# codes) is downloaded and converted here, at build time, never by the running server.
+# codes) is downloaded and converted here, at build time, never by the running server. So is the
+# Music Graph radio reads, the one music-graph.pin names and checks by SHA-256.
 #
 #   docker build -t flakyfy:dev .
 #   docker build --build-arg FLAKYFY_VERSION=2026.11.01.1 -t flakyfy:dev .
 #   docker build --build-arg CARGO_BUILD_JOBS=2 -t flakyfy:dev .   # small machine
 #   docker build --build-arg PLACES_REFRESH=2026-11-02 -t flakyfy:dev .   # fresh place data
 #   docker build --build-arg PLACES_DOWNLOAD=0 -t flakyfy:dev .   # no place data
+#   docker build --build-arg MUSIC_GRAPH_DOWNLOAD=0 -t flakyfy:dev .   # no Music Graph
 
 ARG RUST_VERSION=1.99
 ARG CHEF_VERSION=0.1.78
@@ -145,6 +147,77 @@ RUN mkdir -p /out/data /out/licenses \
          printf '%s\n' "" "WARNING: THIS IMAGE HAS NO PLACE DATA (see the download step)." "" >&2; \
        fi
 
+# ---- Music Graph ----
+# The music catalog radio reads without a Last.fm key (services/radio/open_music_graph_store.rs),
+# built by the Octo project (https://github.com/winters27/octo) and licensed CC BY-NC 4.0.
+# music-graph.pin names it by its address and SHA-256. It is taken from the build context's
+# music-graph-data/ when that has it (when it was downloaded beforehand),
+# else downloaded from the pinned address; either way the build stops when its SHA-256 is not the
+# pinned one. Without it (the address cannot be reached, or MUSIC_GRAPH_DOWNLOAD=0) the image is
+# built anyway and the build log says so in a warning; MUSIC_GRAPH_REQUIRED=1 fails the build
+# instead. Keyed by the release (VERSION) like the place data, so a failed download is
+# tried again next release, and PLACES_REFRESH tries it again sooner. Every file it writes
+# carries the pin's BUILT date, so a rebuilt layer comes out the same, and owners pull the graph
+# about once per CI cache lifetime rather than on every update. The server mounts the file where
+# it lies, read-only.
+FROM debian:bookworm-slim AS musicgraph
+ARG MUSIC_GRAPH_REQUIRED=0
+ARG MUSIC_GRAPH_DOWNLOAD=1
+ARG PLACES_REFRESH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /graph
+# The folder's name as a pattern, so a context without music-graph-data/ copies the pin alone.
+COPY VERSION music-graph.pin music-graph-dat[a] /graph/
+RUN file=octo-music-graph-v1.octograph \
+    && release="$(tr -d ' \r\n' < VERSION)" && rm VERSION \
+    && url="$(sed -n 's/^URL=//p' music-graph.pin | tr -d '\r')" \
+    && sha="$(sed -n 's/^SHA256=//p' music-graph.pin | tr -d '\r')" \
+    && built="$(sed -n 's/^BUILT=//p' music-graph.pin | tr -d '\r')" \
+    && if [ -z "$url" ] || [ -z "$sha" ] || [ -z "$built" ]; then \
+         echo "music-graph.pin needs its URL, SHA256 and BUILT lines" >&2; exit 1; \
+       fi \
+    && echo "Music Graph for Flakyfy $release, built $built${PLACES_REFRESH:+ ($PLACES_REFRESH)}" \
+    && if [ -f "$file" ]; then \
+         echo "Music Graph from the build context's music-graph-data/"; \
+       elif [ "$MUSIC_GRAPH_DOWNLOAD" = 0 ]; then \
+         echo "MUSIC_GRAPH_DOWNLOAD=0: no Music Graph is downloaded"; \
+       elif curl -fsSL --retry 3 -o "$file" "$url"; then \
+         echo "Music Graph downloaded from $url"; \
+       else \
+         rm -f "$file"; \
+         echo "The Music Graph could not be downloaded from $url" >&2; \
+       fi \
+    && if [ -f "$file" ] && ! echo "$sha  $file" | sha256sum -c --strict --status -; then \
+         echo "The Music Graph's SHA-256 is $(sha256sum "$file" | cut -d ' ' -f 1), not the $sha music-graph.pin names" >&2; \
+         exit 1; \
+       fi \
+    && mkdir -p /out/licenses \
+    && if [ -f "$file" ]; then \
+         install -D -m 0444 "$file" /out/data/music-graph/octo-music-graph-v1.octograph \
+         && rm "$file" \
+         && printf '%s\n' \
+           "Octo Music Graph ($file), built $built by the Octo project (https://github.com/winters27/octo)." \
+           "The music catalog Flakyfy's radio reads." \
+           "" \
+           "Licensed under CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/):" \
+           "free for noncommercial use with credit to Octo." \
+           > /out/licenses/Octo-Music-Graph.txt; \
+       else \
+         if [ "$MUSIC_GRAPH_REQUIRED" = 1 ]; then \
+           echo "MUSIC_GRAPH_REQUIRED=1 and there is no Music Graph" >&2; exit 1; \
+         fi; \
+         printf '%s\n' "" \
+           "WARNING: THIS IMAGE HAS NO MUSIC GRAPH." \
+           "Radio and recommendations go without it until one is installed." \
+           "Download $url once into your server config folder, then click Update now on the" \
+           "dashboard's Radio page, or build again with --build-arg PLACES_REFRESH=<anything new>" \
+           "to try the download again." \
+           "" >&2; \
+       fi \
+    && find /out -exec touch -h -d "$built 00:00:00 UTC" {} + \
+    && ls -lR --full-time /out
+
 # ---- Runtime ----
 FROM debian:bookworm-slim
 WORKDIR /app
@@ -163,6 +236,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/downloads /app/config
 
+# The Music Graph radio reads (data/music-graph/ beside the binary, mounted where it lies) and
+# its license. Above the binary and linked, so its layer keeps its digest when the binary changes.
+COPY --link --from=musicgraph /out/ /app/
 # The binary looks for wwwroot/ and Assets/ beside itself (StaticRoots::from_env, and the
 # cover service's logo lookup), as the C# app looked in its publish root.
 COPY --from=build /out/flakyfy /app/flakyfy

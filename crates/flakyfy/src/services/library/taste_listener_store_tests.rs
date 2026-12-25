@@ -138,6 +138,10 @@ fn no_row_follows_the_server_in_everything() {
         charts.may_download(Some(5.0)),
         "a chart list fetches its missing songs"
     );
+    assert!(
+        !charts.may_download(Some(4.9)) && !charts.may_download(None),
+        "an inactive listener's chart list shows its songs and fetches none"
+    );
 }
 
 #[test]

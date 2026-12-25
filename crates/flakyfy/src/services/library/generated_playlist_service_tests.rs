@@ -2405,3 +2405,43 @@ async fn a_clean_only_listener_gets_nothing_explicit_fetched() {
         .await;
     assert_eq!(titles(strict), ["Clean", "Unknown"]);
 }
+
+#[tokio::test]
+async fn a_listener_switched_on_alone_still_has_the_artists_countries_looked_up() {
+    let fixture = fixture().await;
+    let source = Arc::new(Countries::default());
+    // The server's taste lists and country mixes off; the dashboard turns alice's taste lists on.
+    let service = country_service(
+        &fixture,
+        GeneratedPlaylistSettings {
+            taste_mixes: false,
+            ..tastes()
+        },
+        &source,
+    );
+    let listeners = Arc::new(TasteListenerStore::new(None));
+    assert!(
+        listeners
+            .update_if(
+                "alice",
+                0,
+                TasteChoices {
+                    taste_mixes: Some(true),
+                    ..Default::default()
+                },
+            )
+            .is_ok()
+    );
+    service.use_taste_listeners(listeners);
+
+    let _ = service.list("alice", &auth()).await;
+    for _ in 0..100 {
+        if !source.asked.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Without the countries, Deutschrap and US-Rap would only be told apart by their tags.
+    assert!(!source.asked.lock().is_empty());
+}

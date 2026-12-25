@@ -244,3 +244,21 @@ fn an_unreadable_file_is_moved_aside() {
     assert!(store.all().is_empty());
     assert!(!path.exists());
 }
+
+#[test]
+fn a_listener_switched_on_gets_taste_lists_with_the_servers_off() {
+    let off = GeneratedPlaylistSettings {
+        taste_mixes: false,
+        ..Default::default()
+    };
+    let on = ListenerTaste {
+        choices: TasteChoices {
+            taste_mixes: Some(true),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(effective(Some(&on), &off).on);
+    assert!(!effective(None, &off).on);
+}

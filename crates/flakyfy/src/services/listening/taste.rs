@@ -322,14 +322,13 @@ pub fn hours_per_week(plays: &[Play], now: DateTime<Utc>, days: i64) -> f64 {
     seconds as f64 / 3600.0 / (days as f64 / 7.0)
 }
 
-/// A bucket's list name: TasteNames' for its key ("hip-hop@dach", or "pop" without a region),
-/// else the built-in German one.
+/// A bucket's list name: TasteNames' for its key in any spelling [`parse_key`] reads
+/// ("hip-hop@dach", "Hip Hop@DACH", "taste:pop"), else the built-in German one.
 pub fn name(bucket: &Bucket, settings: &GeneratedPlaylistSettings) -> String {
-    let key = bucket.key.trim_start_matches("taste:");
     if let Some((_, name)) = settings
         .taste_name_overrides()
         .into_iter()
-        .find(|(wanted, _)| wanted == key)
+        .find(|(wanted, _)| parse_key(wanted).is_some_and(|wanted| wanted.key == bucket.key))
     {
         return name;
     }

@@ -15,6 +15,7 @@ use tracing::warn;
 
 use crate::services::charts::chart_country_store::{Reconciled, user_key};
 use crate::services::family::store_file;
+use crate::services::state_file;
 use crate::services::listening::taste::{self, Bucket};
 
 /// The dashboard's choices for one listener. `None` (and an empty list or map) follows the
@@ -454,7 +455,7 @@ impl TasteListenerStore {
     }
 
     /// Writes one generation of the rows, unless a newer one was written already, through a
-    /// temporary file so a crash never leaves half a file.
+    /// synced temporary file so a crash never leaves half a file.
     fn save(&self, json: serde_json::Result<Vec<u8>>, generation: u64) {
         let Some(path) = &self.path else {
             return;
@@ -465,8 +466,7 @@ impl TasteListenerStore {
         }
         match json {
             Ok(json) => {
-                let temp = path.with_extension("json.tmp");
-                match std::fs::write(&temp, json).and_then(|()| std::fs::rename(&temp, path)) {
+                match state_file::write_atomic(path, &json) {
                     Ok(()) => *written = generation,
                     Err(e) => warn!("Could not save the genre list choices: {e}"),
                 }

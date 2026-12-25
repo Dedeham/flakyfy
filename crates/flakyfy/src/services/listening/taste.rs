@@ -138,13 +138,15 @@ pub fn key(genre: &str, region: Option<Region>) -> String {
 
 /// The bucket a key names, in any spelling ("taste:hip-hop@dach", " Hip Hop@DACH ", "rock"),
 /// with its key in the one spelling [`key`] writes; None for a genre or region taste does not
-/// know. A genre that is one list wherever its artists are from loses its region.
+/// know. Without a region, a tag that says German ("deutschrap") is from DACH, as
+/// [`region_of`] reads it. A genre that is one list wherever its artists are from loses its
+/// region.
 pub fn parse_key(raw: &str) -> Option<Bucket> {
     let raw = raw.trim().to_lowercase();
     let rest = raw.strip_prefix("taste:").unwrap_or(raw.as_str());
     let (genre, region) = match rest.split_once('@') {
         Some((genre, region)) => (genre.trim(), Some(Region::from_key(region.trim())?)),
-        None => (rest.trim(), None),
+        None => (rest.trim(), region_of(None, rest)),
     };
     let genre = TABLE
         .iter()

@@ -15,7 +15,7 @@ pub const TASTE_COMMENT_FORMAT: &str = "Weil du viel {0} hörst";
 pub const TASTE_MIX_COUNTS: RangeInclusive<i32> = 1..=10;
 pub const TASTE_MIX_SIZES: RangeInclusive<i32> = 10..=200;
 pub const TASTE_REFRESH_DAYS: RangeInclusive<i32> = 1..=90;
-pub const TASTE_DOWNLOADS_PER_WEEK: RangeInclusive<i32> = 0..=500;
+pub const TASTE_DOWNLOADS_PER_WEEK: RangeInclusive<i32> = 0..=1000;
 
 /// Where a taste list's songs come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
@@ -742,7 +742,7 @@ mod tests {
                 high.effective_taste_downloads_per_week(),
                 high.effective_taste_active_hours_per_week(),
             ),
-            (10, 200, 90, 500, 168)
+            (10, 200, 90, 1000, 168)
         );
     }
 

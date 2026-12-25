@@ -2248,6 +2248,61 @@ async fn below_the_profile_threshold_the_genre_mixes_stay() {
 }
 
 #[tokio::test]
+async fn genre_mixes_hidden_by_taste_lists_free_their_places_for_the_decades() {
+    let one_place = GeneratedPlaylistSettings {
+        decades: true,
+        max_playlists: 1,
+        ..tastes()
+    };
+    let fixture = fixture().await;
+    let service = taste_service(&fixture, one_place.clone());
+    // Rock (40 songs) would take the one place before the 1990s (25), but it is not shown. The
+    // decade mix is listed once its draw lands.
+    let mut names = Vec::new();
+    for _ in 0..100 {
+        names = names_of(&service.list("tina", &auth_of("tina")).await)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        if names.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(names, ["Deutschrap", "US-Pop", "1990s Mix"]);
+
+    // Without taste lists the genre mix keeps its place.
+    let below = fixture().await;
+    let service = taste_service(
+        &below,
+        GeneratedPlaylistSettings {
+            taste_min_plays: 1000,
+            ..one_place
+        },
+    );
+    assert_eq!(names_of(&tinas_lists(&service).await), ["Rock Mix"]);
+}
+
+#[test]
+fn the_weekly_cap_is_spread_over_the_lists_and_what_one_leaves_rolls_on() {
+    let through = |cap: i32, lists: usize| -> Vec<i32> {
+        (0..lists.max(1))
+            .map(|at| taste_cap_through(cap, lists, at))
+            .collect()
+    };
+    // The cap as the week's running total: each list adds its share to what came before.
+    assert_eq!(through(30, 3), [10, 20, 30]);
+    // The remainder goes to the first list; the last may always reach the whole cap.
+    assert_eq!(through(31, 3), [11, 21, 31]);
+    assert_eq!(through(2, 3), [2, 2, 2]);
+    assert_eq!(through(30, 1), [30]);
+    assert_eq!(through(30, 0), [30]);
+    assert_eq!(through(0, 3), [0, 0, 0]);
+    // Past the last list, never more than the cap.
+    assert_eq!(taste_cap_through(30, 3, 7), 30);
+}
+
+#[tokio::test]
 async fn the_admin_pins_blocks_counts_and_switches_off_a_listeners_taste_lists() {
     let pinned = fixture().await;
     let service = taste_service(&pinned, tastes());

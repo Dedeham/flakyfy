@@ -4,6 +4,7 @@
 
 use flakyfy_core::json::element::try_get_property;
 use flakyfy_core::last_fm::last_fm_radio_recommendation_service::canonical_tag;
+pub use flakyfy_core::metadata::genre_key;
 use indexmap::IndexMap;
 use serde_json::Value;
 use tracing::debug;
@@ -42,15 +43,6 @@ pub struct AlbumLookup {
     pub proxy: SubsonicProxyService,
     pub parameters: IndexMap<String, String>,
     pub album_id: String,
-}
-
-/// How genres are told apart: lower case, letters, digits and `&` only. "Hip-Hop", "Hip Hop"
-/// and "hip hop" are one genre.
-pub fn genre_key(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_alphanumeric() || *c == '&')
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// A genre as the page shows it: as written, unless it is all lower case (as Last.fm writes

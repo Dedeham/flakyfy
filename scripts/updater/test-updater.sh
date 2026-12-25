@@ -490,6 +490,15 @@ expect "nothing was written through the links" test ! -s "$work/host-file"
 expect "the log and status are the helper's own files" test ! -L "$work/config/update/log" -a ! -L "$work/config/update/status"
 expect "the tag never reached the log" bash -c '! grep -q pwned "$1"' _ "$work/config/update/log"
 
+# A link to a folder is replaced too: mv never moves the helper's files into the folder.
+fresh
+mkdir "$work/host-dir"
+for name in log status request.taken; do ln -s "$work/host-dir" "$work/config/update/$name"; done
+request ";touch $work/pwned"
+check "a request through links to a folder in update/ is refused" failed 2026.10.01 "did not name a dated release"
+expect "nothing was moved into the linked folder" test -z "$(ls -A "$work/host-dir")"
+expect "the log and status are files of their own" test -f "$work/config/update/log" -a ! -L "$work/config/update/log" -a ! -L "$work/config/update/status"
+
 echo
 [ "$failures" = 0 ] && echo "All update helper tests passed." || echo "$failures update helper test(s) failed."
 [ "$failures" = 0 ]

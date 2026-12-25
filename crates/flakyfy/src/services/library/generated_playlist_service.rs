@@ -46,6 +46,7 @@ use flakyfy_core::library::generated_playlist_service::{
     kinds_of, mixes_on, nullable_int_of, parse_genres, period_index, playlist_id, seed, select, str_of,
     taste_mixes_on, user_key, year_mixes_on,
 };
+use flakyfy_core::metadata::genre_key;
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind};
 use flakyfy_core::radio::discover_weekly::{song_key, song_keys};
@@ -271,6 +272,9 @@ pub struct GeneratedPlaylistService {
     /// The mixes whose draw failed (or found no songs) since their listener's last refresh, by
     /// user key and mix id: a listing does not draw them again; the next refresh does.
     draws_failed: Mutex<HashSet<String>>,
+    /// Every spelling of each genre the counts have seen ("Hip-Hop", "Hip Hop"), by
+    /// [`genre_key`]: a genre mix is drawn from all of them, as [`parse_genres`] counts them.
+    genre_spellings: Mutex<HashMap<String, Vec<String>>>,
     /// The listeners whose draws run as a batch now ([`Drawing`]), with how many batches run.
     drawing: Mutex<HashMap<String, usize>>,
     /// Held while `mix-draws.json` is written, so writes land in the order their snapshots were
@@ -354,6 +358,7 @@ impl GeneratedPlaylistService {
             draws: SingleFlight::new(),
             draw_permits: tokio::sync::Semaphore::new(DRAWS_AT_ONCE),
             draws_failed: Mutex::new(HashSet::new()),
+            genre_spellings: Mutex::new(HashMap::new()),
             drawing: Mutex::new(HashMap::new()),
             draws_file: Mutex::new(()),
             walked: Mutex::new(HashMap::new()),
@@ -1085,7 +1090,15 @@ impl GeneratedPlaylistService {
                 .get(&user)
                 .map(|old| old.active.clone())
                 .unwrap_or_default();
-            let active = active_mixes(&counts, &previous, &settings);
+            // Taste lists show in place of the genre mixes, so those free their MaxPlaylists
+            // places for the decades.
+            let genres_hidden = taste_mixes.values().any(|mix| !mix.songs.is_empty());
+            let shown: IndexMap<String, i32> = counts
+                .iter()
+                .filter(|(key, _)| !(genres_hidden && key.starts_with("genre:")))
+                .map(|(key, count)| (key.clone(), *count))
+                .collect();
+            let active = active_mixes(&shown, &previous, &settings);
             state.users.insert(
                 user,
                 UserMixes {
@@ -1136,7 +1149,8 @@ impl GeneratedPlaylistService {
     /// ready, after the admin's pins (always, when they have songs) and blocks (never), at most
     /// the count. A list keeps its songs for its period, unless what it is drawn under changed.
     /// Songs are fetched for the lists of an active listener when the source allows, into their
-    /// own library; a list no longer fetched for has its queued songs taken back.
+    /// own library, the weekly cap spread over the lists ([`taste_cap_through`]); a list no
+    /// longer fetched for has its queued songs taken back.
     async fn build_taste_mixes(
         &self,
         username: &str,
@@ -1245,10 +1259,11 @@ impl GeneratedPlaylistService {
         let ids: HashSet<&str> = library.iter().filter_map(|song| str_of(song, "id")).collect();
         let mut mixes: IndexMap<String, TasteMix> = IndexMap::new();
         let mut fetched: Vec<String> = Vec::new();
-        for bucket in &chosen {
+        for (at, bucket) in chosen.iter().enumerate() {
             if cancellation_token.is_cancelled() {
                 return Err(OperationCanceled.into());
             }
+            let through = taste_cap_through(cap, chosen.len(), at);
             // A genre's rest list leaves out the regions that have a list of their own.
             let apart: Vec<Region> = chosen
                 .iter()
@@ -1293,12 +1308,12 @@ impl GeneratedPlaylistService {
                         &chart,
                         &owned,
                         explicit,
-                        cap,
+                        through,
                         cancellation_token,
                     )
                     .await;
                 if !tracks.is_empty() {
-                    let queued = queue.queue_auto(username, tracks, &bucket.key, cap).await;
+                    let queued = queue.queue_auto(username, tracks, &bucket.key, through).await;
                     debug!("{} for {username}: {queued} songs queued", bucket.key);
                 }
                 fetched.push(bucket.key.clone());
@@ -1992,6 +2007,23 @@ impl GeneratedPlaylistService {
             Some(Node::Array(rows)) => Some(rows.as_slice()),
             _ => None,
         };
+        {
+            // Kept from every listener's count, so a draw needs no second getGenres; a spelling
+            // missing from someone's library finds none of their songs.
+            let mut known = self.genre_spellings.lock();
+            let values = rows
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|row| str_of(row, "value"))
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            for value in values {
+                let spellings = known.entry(genre_key(value)).or_default();
+                if !spellings.iter().any(|seen| seen == value) {
+                    spellings.push(value.to_string());
+                }
+            }
+        }
         Some(parse_genres(rows, &blocked))
     }
 
@@ -2158,27 +2190,38 @@ impl GeneratedPlaylistService {
                     .unwrap_or_default(),
             );
         } else {
-            for page in 0..MAX_GENRE_PAGES {
-                if cancellation_token.is_cancelled() {
-                    return Err(OperationCanceled.into());
-                }
-                let extra = [
-                    ("genre", playlist.label.clone()),
-                    ("count", POOL_PAGE.to_string()),
-                    ("offset", (page * POOL_PAGE).to_string()),
-                ];
-                let Some(songs) = self
-                    .fetch_songs(auth, "rest/getSongsByGenre", "songsByGenre", &extra)
-                    .await
-                else {
-                    break;
-                };
-                let full = songs.len() as i32 >= POOL_PAGE;
-                pool.extend(songs);
-                if !full {
-                    break;
+            // shortcut: before a restart's first count only the mix's own spelling is drawn;
+            // persist the spellings with the counts if that ever shows.
+            let mut spellings = vec![playlist.label.clone()];
+            if let Some(more) = self.genre_spellings.lock().get(&genre_key(&playlist.label)) {
+                spellings.extend(more.iter().filter(|other| **other != playlist.label).cloned());
+            }
+            for genre in spellings {
+                for page in 0..MAX_GENRE_PAGES {
+                    if cancellation_token.is_cancelled() {
+                        return Err(OperationCanceled.into());
+                    }
+                    let extra = [
+                        ("genre", genre.clone()),
+                        ("count", POOL_PAGE.to_string()),
+                        ("offset", (page * POOL_PAGE).to_string()),
+                    ];
+                    let Some(songs) = self
+                        .fetch_songs(auth, "rest/getSongsByGenre", "songsByGenre", &extra)
+                        .await
+                    else {
+                        break;
+                    };
+                    let full = songs.len() as i32 >= POOL_PAGE;
+                    pool.extend(songs);
+                    if !full {
+                        break;
+                    }
                 }
             }
+            // A song tagged with two spellings, or matched by both, is in the pool once.
+            let mut seen = HashSet::new();
+            pool.retain(|song| str_of(song, "id").is_none_or(|id| seen.insert(id.to_string())));
         }
 
         let period = period_index(playlist.period_start_utc, settings.effective_refresh_hours());
@@ -2969,6 +3012,15 @@ fn taste_period(now: DateTime<Utc>, days: i32) -> (i64, DateTime<Utc>, DateTime<
     let period = period_index(now, hours);
     let start = DateTime::UNIX_EPOCH + TimeDelta::hours(period * i64::from(hours));
     (period, start, start + TimeDelta::hours(i64::from(hours)))
+}
+
+/// How much of the weekly cap the lists up to the `at`th of `lists` may have fetched this week:
+/// an even share each, the remainder to the first, and what a list leaves unused rolls on to the
+/// next, so the first list cannot take the whole week.
+fn taste_cap_through(cap: i32, lists: usize, at: usize) -> i32 {
+    let lists = i32::try_from(lists.max(1)).unwrap_or(i32::MAX);
+    let at = i32::try_from(at).unwrap_or(i32::MAX).min(lists - 1);
+    cap / lists * (at + 1) + cap % lists
 }
 
 /// A stored taste list's bucket, as far as naming it needs.

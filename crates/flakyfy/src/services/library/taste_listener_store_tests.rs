@@ -232,7 +232,7 @@ fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() 
     );
     assert_eq!(
         (wild.count, wild.size, wild.refresh_days, wild.downloads_per_week),
-        (4, 10, 1, 500)
+        (4, 10, 1, 1000)
     );
     assert_eq!(wild.source, TasteSource::LibraryAndDownload);
     let long = effective(

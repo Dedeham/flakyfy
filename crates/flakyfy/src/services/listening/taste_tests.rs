@@ -309,6 +309,12 @@ fn a_key_in_any_spelling_names_one_bucket() {
     assert_eq!(key_of("taste:dance@us").as_deref(), Some("taste:dance@us"));
     assert_eq!(key_of("r&b@gb").as_deref(), Some("taste:r&b@gb"));
     assert_eq!(key_of("schlager@dach").as_deref(), Some("taste:schlager"));
+    // A German tag without a region is from DACH; a region written out wins.
+    for german in ["deutschrap", "German Rap", "deutsch-rap", "taste:deutschrap"] {
+        assert_eq!(key_of(german).as_deref(), Some("taste:hip-hop@dach"), "{german}");
+    }
+    assert_eq!(key_of("hip-hop").as_deref(), Some("taste:hip-hop"));
+    assert_eq!(key_of("deutschrap@us").as_deref(), Some("taste:hip-hop@us"));
     for bad in ["", "taste:", "pop@fr", "<b>", "pop@"] {
         assert_eq!(key_of(bad), None, "{bad}");
     }

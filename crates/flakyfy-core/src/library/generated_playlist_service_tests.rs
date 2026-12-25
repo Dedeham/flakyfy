@@ -196,10 +196,11 @@ fn apply_hysteresis_shows_the_largest_first_up_to_the_limit() {
 }
 
 #[test]
-fn parse_genres_one_entry_per_genre_whatever_the_case_and_never_a_year_or_a_blocked_value() {
+fn parse_genres_one_entry_per_genre_whatever_the_spelling_and_never_a_year_or_a_blocked_value() {
     let rows = Node::parse(
         r#"[{"value":"Rock","songCount":120},{"value":"rock","songCount":4},{"value":"1990s","songCount":80},
-            {"value":"Music","songCount":300},{"value":" ","songCount":10},{"value":"Trip-Hop","songCount":25}]"#,
+            {"value":"Music","songCount":300},{"value":" ","songCount":10},
+            {"value":"Trip Hop","songCount":5},{"value":"Trip-Hop","songCount":25},{"value":"TripHop","songCount":1}]"#,
     )
     .expect("parses");
     let Node::Array(rows) = rows else {
@@ -208,7 +209,8 @@ fn parse_genres_one_entry_per_genre_whatever_the_case_and_never_a_year_or_a_bloc
 
     let counts = parse_genres(Some(&rows), &GenreSettings::default().effective_blocklist());
 
-    let expected: IndexMap<String, i32> = [("genre:Rock", 120), ("genre:Trip-Hop", 25)]
+    // Every spelling's songs, under the spelling with the most.
+    let expected: IndexMap<String, i32> = [("genre:Rock", 124), ("genre:Trip-Hop", 31)]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();

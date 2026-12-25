@@ -428,6 +428,13 @@ impl DiscoverWeekly {
     /// Makes the account's list from its library walk when it is due. A failure is recorded and
     /// the list stays as it was.
     pub async fn build_if_due(&self, user: &str, library: &[Node], now: DateTime<Utc>) {
+        if !self.enabled() || !self.on_for(user) {
+            // Switched off for the account or everyone: its waiting picks are not fetched either.
+            if let Some(queue) = self.queue.get() {
+                queue.cancel_origin(user, DISCOVER_ORIGIN);
+            }
+            return;
+        }
         if !self.wanted(user, now) {
             return;
         }
@@ -870,8 +877,13 @@ mod tests {
         };
         assert!(state.taste_listeners.update_if("cleo", 0, off).is_ok());
         assert!(!discover.wanted("cleo", now));
+        // Last week's picks still waiting are taken back once it is switched off.
+        discover.use_queue(Arc::new(TrickleQueue::new(None)));
+        let queue = discover.queue.get().expect("a queue");
+        assert_eq!(queue_picks(queue, "cleo", &[pick_of_song("A", "One")]), 1);
         discover.build_if_due("cleo", &played(30), now).await;
         assert_eq!(discover.store.get("cleo").last_error, None);
+        assert!(queue.snapshot(Some("cleo")).iter().all(|job| job.state != "queued"));
         assert!(discover.on_for("anna") && discover.on_for("bob"));
     }
 

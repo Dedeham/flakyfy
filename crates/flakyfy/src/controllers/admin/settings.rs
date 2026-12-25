@@ -29,6 +29,7 @@ use super::plumbing::{
 use super::secrets::{
     keep_saved_secrets, mask_tokens, normalize_saved_addresses, redact_secrets, secret_sent_elsewhere,
 };
+use super::settings_file::SAVE_FAILED_WORDS;
 use crate::app::AppState;
 use crate::http::error::{AppError, AppResult};
 use crate::services::admin::AdminCaller;
@@ -1549,7 +1550,7 @@ pub async fn save_settings(
                 "Failed to persist settings to {}: {e}",
                 state.settings_writer.file_path().display()
             );
-            Ok(error_json(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))
+            Ok(error_json(StatusCode::INTERNAL_SERVER_ERROR, SAVE_FAILED_WORDS))
         }
     }
 }

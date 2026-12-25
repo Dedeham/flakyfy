@@ -54,8 +54,8 @@ value_of() { sed -n "/^$1=/{s/^$1=//;s/\r\$//;p;q}" "$2"; }
 one_line() { printf '%s' "$1" | tr '\r\n' '  '; }
 
 # update/ is Flakyfy's to write, and this runs as root: a file is written inside a folder mktemp
-# just made (root's, 0700, never one a link could already sit on) and renamed into place, which
-# replaces a link rather than following it. Created by the shell, the file gets 0644 from the
+# just made (root's, 0700, never one a link could already sit on) and renamed into place; -T
+# replaces a link, even one to a folder, rather than moving the file into it. Created by the shell, the file gets 0644 from the
 # umask, so Flakyfy can read it even when its root is not the host's (rootless Docker,
 # userns-remap); mktemp's own files are 0600.
 write_file() { # path, then the lines to write
@@ -63,7 +63,7 @@ write_file() { # path, then the lines to write
   dir="$(mktemp -d "$1.XXXXXX")"
   shift
   printf '%s\n' "$@" > "$dir/file"
-  mv -f "$dir/file" "$path"
+  mv -fT "$dir/file" "$path"
   rmdir "$dir"
 }
 
@@ -317,14 +317,14 @@ flock 9
 
 [ -f "$REQUEST" ] || exit 0
 # Taken first, so the path unit cannot start again on the same request.
-mv -f "$REQUEST" "$TAKEN"
+mv -fT "$REQUEST" "$TAKEN"
 id="$(value_of id "$TAKEN")"
 tag="$(value_of tag "$TAKEN")"
 rm -f "$TAKEN"
 
 log_dir="$(mktemp -d "$LOG.XXXXXX")"
 exec 8>> "$log_dir/log"
-mv -f "$log_dir/log" "$LOG"
+mv -fT "$log_dir/log" "$LOG"
 rmdir "$log_dir"
 started="$(now)"
 # Anything that stops the script unplanned still reaches the dashboard.

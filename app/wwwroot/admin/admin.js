@@ -4279,10 +4279,8 @@ async function loadTidyRows() {
 
 async function loadTidy(retry = false) {
   const response = await libraryTidyFetch('/api/admin/tidy', {}, retry);
-  if (!response.ok) {
-    if (libraryTidyPoll) { clearInterval(libraryTidyPoll); libraryTidyPoll = null; }
-    return null;
-  }
+  // A failed look keeps the poll: a running tidy is asked again on the next tick.
+  if (!response.ok) return null;
   const run = await response.json();
   if (run.pending && run.status !== 'Running') Object.assign(run, { status: 'Running', phase: 'Starting' });
   const previous = lastTidyRun;
@@ -4301,7 +4299,8 @@ async function loadTidy(retry = false) {
     tidyNote(`${what} ${run.status === 'Completed' ? 'finished' : run.status.toLowerCase()}.`,
       run.status === 'Failed' ? 'error' : 'ok');
   }
-  if (run.status !== 'Running' && previous?.runId !== run.runId) {
+  // The run id is given when a run starts, so a run seen running reads its rows again once it ends.
+  if (run.status !== 'Running' && (previous?.status === 'Running' || previous?.runId !== run.runId)) {
     tidyOffset = 0;
     await loadTidyRows();
   } else if (!previous) {
@@ -8904,7 +8903,7 @@ async function browseAuthenticate(result) {
   const creds = await askCredentials();
   if (!creds) {
     // Without this the area that asked kept saying "Loading…" forever.
-    result.textContent = 'Sign-in canceled. This needs a Navidrome admin account.';
+    if (result) result.textContent = 'Sign-in canceled. This needs a Navidrome admin account.';
     return false;
   }
   const r = await api('/api/admin/browse/auth', {
@@ -8915,7 +8914,7 @@ async function browseAuthenticate(result) {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    result.innerHTML = esc(serverWords(data, "Couldn't sign in. Try again in a moment."));
+    if (result) result.innerHTML = esc(serverWords(data, "Couldn't sign in. Try again in a moment."));
     return false;
   }
   showSignedIn(data.user);
@@ -9271,12 +9270,18 @@ async function loadAcquisitions() {
   const list = document.getElementById('acq-list');
   if (!wrap || !list) return;
   clearTimeout(acqTimer);
-  let rows = [];
+  let rows = null;
   try {
     const r = await api('/api/admin/acquisitions', { cache: 'no-store' });
     // A done row whose kept copy still waits for Lidarr is still waiting, so it stays.
     if (r.ok) rows = ((await r.json()).acquisitions || []).filter(a => a.state !== 'done' || a.waitsAside);
   } catch { /* the log below still loads */ }
+  // A failed look keeps the list as it was, and looks again while something was moving.
+  if (!rows) {
+    const open = document.querySelector('section[data-pane="fetched"]')?.classList.contains('active');
+    if (acqMoving.size && open) acqTimer = setTimeout(loadAcquisitions, 3000);
+    return;
+  }
   if (acqPressing) {
     acqDrawOwed = true;
     return;
@@ -9927,7 +9932,8 @@ async function dlogLoad(cacheKey, key, at, holder) {
   try {
     const query = new URLSearchParams({ key });
     if (at) query.set('at', at);
-    const response = await parityFetch(`/api/admin/downloads/log?${query}`, {}, holder);
+    // Only a log someone opened asks for a sign-in; a redraw's read in the background never does.
+    const response = await parityFetch(`/api/admin/downloads/log?${query}`, {}, holder, { ask: !!holder });
     if (!response.ok) throw await failure(response, "Couldn't read the download log. Try again in a moment.");
     const body = await response.json();
     dlog.cache.set(cacheKey, { kept: body.kept, why: body.why, events: body.event || [] });
@@ -10454,13 +10460,21 @@ function setFindStatus(copyId, status) {
 
 // Follows a library replacement on the upgrade queue until it ends, on the copy's own row.
 function followReplacement(copyId, libraryId, plain) {
+  let seen = false;
   const step = async () => {
     if (!finder.look || finder.look.song?.libraryId !== libraryId) return;
-    let job = null;
+    let jobs = null;
     try {
       const response = await lossyFetch('/api/admin/upgrades');
-      if (response.ok) job = ((await response.json()).jobs || []).find(j => j.id === libraryId) || null;
+      if (response.ok) jobs = (await response.json()).jobs || [];
     } catch { /* tried again below */ }
+    const job = jobs?.find(j => j.id === libraryId) || null;
+    // A job seen on the queue and gone from it now was cancelled or cleared, so the wait ends.
+    if (jobs && !job && seen) {
+      setFindStatus(copyId, { kind: 'info', text: 'No longer queued. Your copy was kept.' });
+      return;
+    }
+    if (job) seen = true;
     const state = job?.state || 'queued';
     if (['queued', 'waiting', 'working'].includes(state)) {
       const pct = typeof job?.progress === 'number' ? ` ${Math.round(job.progress * 100)}%` : '';
@@ -15353,7 +15367,12 @@ function followHealthRun(run, undoCount) {
 
 async function pollHealthRun() {
   const { ok, data } = await healthCall('/api/admin/health/run');
-  if (!ok) return;
+  // A failed look asks again a little later, so the run and its buttons do not stay stuck.
+  if (!ok) {
+    clearTimeout(healthTimer);
+    if (healthPaneOpen()) healthTimer = setTimeout(pollHealthRun, 5000);
+    return;
+  }
   const was = healthReport?.run;
   if (healthReport) healthReport.run = data.run;
   if (data.run?.state === 'running') { followHealthRun(data.run, data.undoCount); return; }

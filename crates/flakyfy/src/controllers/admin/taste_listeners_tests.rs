@@ -151,6 +151,17 @@ async fn a_save_keeps_its_choices_and_a_stale_one_is_refused() {
 }
 
 #[tokio::test]
+async fn a_pinned_german_tag_without_a_region_is_deutschrap() {
+    let state = AppState::for_tests(AppSettings::default());
+
+    let (status, body) = put(&state, "anna", json!({"pinned": ["deutschrap"]})).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = state.taste_listeners.get("anna").unwrap();
+    assert_eq!(row.choices.pinned, vec!["taste:hip-hop@dach"]);
+}
+
+#[tokio::test]
 async fn a_save_out_of_range_or_with_an_unknown_genre_is_refused() {
     let state = AppState::for_tests(AppSettings::default());
 
@@ -158,7 +169,7 @@ async fn a_save_out_of_range_or_with_an_unknown_genre_is_refused() {
         json!({"count": 11}),
         json!({"size": 5}),
         json!({"refreshDays": 0}),
-        json!({"downloadsPerWeek": 501}),
+        json!({"downloadsPerWeek": 1001}),
         json!({"source": "Spotify"}),
         json!({"pinned": ["pop@fr"]}),
         json!({"blocked": ["<b>"]}),

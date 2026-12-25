@@ -18,7 +18,7 @@ use crate::common::dotnet_random::DotnetRandom;
 use crate::json::datetime;
 use crate::json::dom::Node;
 use crate::last_fm::last_fm_radio_state_store::to_base62;
-use crate::metadata::GenreNormalizer;
+use crate::metadata::{GenreNormalizer, genre_key};
 use crate::models::domain::Song;
 use crate::models::null_as_default;
 use crate::settings::{DiscoveryStationSettings, ExplicitFilter, GeneratedPlaylistSettings, IgnoreCaseSet};
@@ -394,8 +394,9 @@ pub fn describe(key: &str) -> (String, String) {
     }
 }
 
-/// Genres by song count. Spellings that differ only in case are one genre, under the spelling
-/// with the most songs; years and the genre blocklist are never a mix of their own.
+/// Genres by song count. Spellings that differ only in case, spaces or dashes ("Hip-Hop", "Hip
+/// Hop", [`genre_key`]) are one genre with all their songs, under the spelling with the most;
+/// years and the genre blocklist are never a mix of their own.
 pub fn parse_genres(rows: Option<&[Node]>, blocked: &IgnoreCaseSet) -> IndexMap<String, i32> {
     let spellings = rows
         .unwrap_or_default()
@@ -414,19 +415,17 @@ pub fn parse_genres(rows: Option<&[Node]>, blocked: &IgnoreCaseSet) -> IndexMap<
                 && !blocked.contains(value)
                 && !blocked.contains(&DiscoveryStationSettings::normalize_tag(value))
         });
-    // Grouped ignoring case, in first-seen order.
+    // Grouped by their genre key, in first-seen order.
     let mut groups: IndexMap<String, Vec<(String, i32)>> = IndexMap::new();
     for (value, count) in spellings {
-        groups
-            .entry(dotnet::ordinal_ignore_case_key(&value))
-            .or_default()
-            .push((value, count));
+        groups.entry(genre_key(&value)).or_default().push((value, count));
     }
     let mut counts = IndexMap::new();
     for mut genre in groups.into_values() {
+        let total = genre.iter().map(|(_, count)| *count).sum::<i32>();
         genre.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_ordinal(&a.0, &b.0)));
-        let (value, count) = genre.swap_remove(0);
-        counts.insert(format!("genre:{value}"), count);
+        let (value, _) = genre.swap_remove(0);
+        counts.insert(format!("genre:{value}"), total);
     }
     counts
 }

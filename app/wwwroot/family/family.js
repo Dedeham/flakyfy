@@ -1453,6 +1453,11 @@
     var libraries = await librariesPicker('All');
     var adopt = false;
     var submit = el('button', { class: 'btn btn-primary', type: 'submit', form: 'add-member' }, 'Add');
+    var bringIn = function (on) {
+      adopt = on;
+      submit.textContent = on ? 'Bring them into the family' : 'Add';
+    };
+    username.addEventListener('input', function () { bringIn(false); });
     var form = el('form', { class: 'fam-form', id: 'add-member', onsubmit: async function (e) {
       e.preventDefault();
       error.textContent = '';
@@ -1468,10 +1473,7 @@
       submit.disabled = false;
       if (!r.ok) {
         error.textContent = F.errorOf(r);
-        if (r.status === 409 && /already has a Navidrome account/.test(F.errorOf(r))) {
-          adopt = true;
-          submit.textContent = 'Bring them into the family';
-        }
+        if (r.status === 409 && /already has a Navidrome account/.test(F.errorOf(r))) bringIn(true);
         return;
       }
       inviteDialog(r.data.member, r.data);

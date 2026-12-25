@@ -10,4 +10,6 @@ pub mod deezer_metadata_service;
 pub mod genre_normalizer;
 
 pub use accept_language_header::{AcceptLanguageHeader, StringWithQuality};
-pub use genre_normalizer::{GenreNormalizationResult, GenreNormalizer, GenreTagAction, GenreTagPlan};
+pub use genre_normalizer::{
+    GenreNormalizationResult, GenreNormalizer, GenreTagAction, GenreTagPlan, genre_key,
+};

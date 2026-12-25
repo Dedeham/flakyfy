@@ -873,6 +873,7 @@ async fn all_three_off_and_mixes_off_is_nothing() {
             new_releases: false,
             rediscover: false,
             deep_cuts: false,
+            taste_mixes: false,
             ..Default::default()
         },
     )

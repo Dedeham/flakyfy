@@ -33,7 +33,8 @@ const RANGE = /^\d[\d,.]* to \d[\d,.]*$/;
 const UNITS = new Set([
   'songs', 'seconds', 'minutes', 'hours', 'days', 'weeks', 'months', 'gb', 'mb', 'bytes', 'plays',
   'percent', '%', 'lufs', 'kbps', 'artists', 'mixes', 'songs an hour', 'songs a week', 'a day',
-  'per check', 'per artist', 'two-letter codes', 'year mixes', 'country mixes',
+  'per check', 'per artist', 'two-letter codes', 'year mixes', 'country mixes', 'hours a week',
+  'times the cap',
 ]);
 const BARE_SUMMARIES = new Set(['', 'more', 'advanced', 'options', 'settings']);
 

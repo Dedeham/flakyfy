@@ -362,8 +362,14 @@ impl TrickleWorker {
                 );
                 Box::pin(async move {
                     // A family member's songs go to their own library; one whose library is full
-                    // (or who only saves songs) gets nothing until that changes.
-                    let target = hearts.import_target(&job.owner).map_err(TrickleHeld)?;
+                    // (or who only saves songs) gets nothing until that changes. A taste list's
+                    // songs go to a member's own library whatever their music goes to.
+                    let target = if job.origin.as_deref().is_some_and(|o| o.starts_with("taste")) {
+                        hearts.own_import_target(&job.owner)
+                    } else {
+                        hearts.import_target(&job.owner)
+                    }
+                    .map_err(TrickleHeld)?;
                     let external_id = ids.register(SoulseekRouting {
                         kind: RoutingKind::Song,
                         artist: Some(job.artist.clone()),

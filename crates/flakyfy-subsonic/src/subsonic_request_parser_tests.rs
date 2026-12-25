@@ -177,6 +177,22 @@ fn the_query_collection_keeps_every_value() {
 }
 
 #[test]
+fn a_query_of_many_keys_reads_in_linear_time() {
+    // Each key used to be looked up by a scan, so a long query took minutes of CPU per read.
+    let raw: String = (0..100_000).map(|i| format!("k{i}=v&")).collect();
+    let started = std::time::Instant::now();
+    let collection = parse_query(&raw);
+    assert_eq!(collection.len(), 100_000);
+    assert_eq!(collection.get("K99999"), Some(&["v".to_string()][..]));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+    // The exact spelling finds only the key as first sent.
+    let both = parse_query("u=a&U=b");
+    assert_eq!(both.get_spelled("u"), Some(&["a".to_string(), "b".into()][..]));
+    assert_eq!(both.get_spelled("U"), None);
+}
+
+#[test]
 fn form_fields_merge_ignoring_case_but_stay_apart_from_query_keys() {
     let result = extract_all_parameters(&with_body(
         Some("u=q"),
@@ -228,6 +244,10 @@ fn a_multipart_form_that_cannot_be_read_falls_back_or_reads_nothing() {
     // No boundary: the reader failed before reading, so the body was parsed as a query string.
     let result = extract_all_parameters(&with_body(None, "multipart/form-data", "a=1&b=2"));
     assert_eq!(pairs(&result), [("a", "1"), ("b", "2")]);
+    // That fallback holds no more values than a form may.
+    let many: String = (0..VALUE_COUNT_LIMIT + 10).map(|i| format!("k{i}=v&")).collect();
+    let result = extract_all_parameters(&with_body(None, "multipart/form-data", &many));
+    assert_eq!(result.len(), VALUE_COUNT_LIMIT);
     // A boundary the body never uses: the reader consumed the body, so nothing is left.
     let result = extract_all_parameters(&with_body(
         None,

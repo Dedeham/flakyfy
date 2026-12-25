@@ -147,6 +147,7 @@ test('Family on: head, four numbers, owner, members\' music, members, outside ad
   assert.equal(buttons(sections, 'Turn off').length, 1);
   assert.equal(find(sections, node => node.tag === 'a' && node.textContent === 'Open Family').length, 1);
   assert.match(text, /Members\s*Ann \(ann\)/);
+  assert.deepEqual(buttons(sections, 'Edit genres').map(node => node.attrs['data-open-tab']), ['mixes/taste-people', 'mixes/taste-people']);
   assert.deepEqual(classed(sections, 'family-chip').map(node => node.textContent), ['Member', 'Kid', 'Paused', "Hasn't joined yet"]);
   assert.match(text, /2 devices/);
   assert.match(text, /0 devices/);
@@ -270,4 +271,16 @@ test('the Family page points at Music server for the outside address', () => {
   assert.equal(familyJs.split('Set it on Music server').length - 1, 3);
   assert.equal(familyJs.split('Change it on Music server').length - 1, 1);
   assert.equal(familyJs.split('href: OUTSIDE_ADDRESS').length - 1, 4);
+});
+
+test('the Family settings card shows only while Family is on', async () => {
+  assert.match(indexHtml, /<div class="set-section" id="family-globals" hidden>/);
+  for (const enabled of [true, false]) {
+    const { ctx, els } = world({ answers: { 'GET /api/admin/family': reply(200, sample({ enabled, navidromeSkipsDotFolders: false })) } });
+    const globals = new Node('div');
+    globals.hidden = enabled;
+    els['family-globals'] = globals;
+    await ctx.loadFamily();
+    assert.equal(globals.hidden, !enabled, `Family ${enabled ? 'on' : 'off'}`);
+  }
 });

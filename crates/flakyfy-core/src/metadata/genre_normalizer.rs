@@ -378,6 +378,15 @@ fn title_letter(c: char) -> char {
     }
 }
 
+/// How genres are told apart: lower case, letters, digits and `&` only. "Hip-Hop", "Hip Hop"
+/// and "hip hop" are one genre.
+pub fn genre_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '&')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Invariant-culture title casing: each word's first letter upper-cased and the rest of it
 /// lower-cased, unless the word has no lower-case letter (an acronym), which is left as it is. An
 /// apostrophe inside a word starts a new stretch that is lower-cased ("Rock'n'roll").

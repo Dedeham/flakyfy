@@ -16264,7 +16264,7 @@ function renderTastePeople() {
     tasteRow('taste-p-days', 'Draw again every (days)', null,
       number('taste-p-days', own.refreshDays, limits.refreshDays || [1, 90], server.refreshDays)),
     tasteRow('taste-p-dl', 'Songs fetched a week', null,
-      number('taste-p-dl', own.downloadsPerWeek, limits.downloadsPerWeek || [0, 500], server.downloadsPerWeek)),
+      number('taste-p-dl', own.downloadsPerWeek, limits.downloadsPerWeek || [0, 1000], server.downloadsPerWeek)),
     familyEl('div', { class: 'set-row stack' },
       familyEl('div', { class: 'set-info' },
         familyEl('span', { class: 'set-info-t' }, 'Genres'),

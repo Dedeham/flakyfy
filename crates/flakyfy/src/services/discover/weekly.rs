@@ -908,7 +908,12 @@ mod tests {
         assert_eq!(queue_picks(queue, "cleo", &[pick_of_song("A", "One")]), 1);
         discover.build_if_due("cleo", &played(30), now).await;
         assert_eq!(discover.store.get("cleo").last_error, None);
-        assert!(queue.snapshot(Some("cleo")).iter().all(|job| job.state != "queued"));
+        assert!(
+            queue
+                .snapshot(Some("cleo"))
+                .iter()
+                .all(|job| job.state != "queued")
+        );
         assert!(discover.on_for("anna") && discover.on_for("bob"));
     }
 

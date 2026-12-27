@@ -501,6 +501,7 @@ async fn picked_ahead() -> PickedAhead {
         .choose_stream_video(
             &id,
             StreamChoice {
+                overrides_imported: false,
                 video: "v1".into(),
                 title: Some("Song picked".into()),
                 channel: None,

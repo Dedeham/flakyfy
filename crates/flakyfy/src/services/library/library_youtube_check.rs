@@ -215,6 +215,7 @@ impl YoutubeChecker for AppYoutubeChecker {
             title: &song.title,
             seconds,
             video_id: None,
+            trusted_video: false,
             marked: &marked,
             background: true,
         };
@@ -259,6 +260,7 @@ impl YoutubeChecker for AppYoutubeChecker {
             video_id: None,
             marked: &marked,
             background: true,
+            trusted_video: false,
         };
         let timeout = self
             .settings

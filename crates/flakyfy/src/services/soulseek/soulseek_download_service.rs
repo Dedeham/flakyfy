@@ -49,7 +49,7 @@ use regex::Regex;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
-use super::external_id_registry::{ExternalIdRegistry, LiveGuard, SharedRouting};
+use super::external_id_registry::{ExternalIdRegistry, LiveGuard, PickState, SharedRouting};
 use super::other_takes::Takes as TakeMarks;
 use super::rejected_peer_registry::{RejectedPeerRegistry, SongScope};
 use super::song_video_pick::{Lane, Pin, VideoPick, VideoPicker};
@@ -707,9 +707,10 @@ impl SoulseekDownloadService {
         // While a person's choice of the song's version stands, the download takes the video its
         // own gates heard (another person's heart keeps what that person heard), then the chosen
         // video, and never a searched or another pinned video.
-        let chosen: Option<Vec<String>> = {
+        let (chosen, chosen_imported): (Option<Vec<String>>, bool) = {
             let snapshot = routing.snapshot();
-            self.id_registry.pin_guarded(&snapshot).then(|| {
+            let imported = matches!(self.id_registry.pick_for(&snapshot), PickState::Imported);
+            let chosen = self.id_registry.pin_guarded(&snapshot).then(|| {
                 let heard = download
                     .gates
                     .iter()
@@ -723,7 +724,8 @@ impl SoulseekDownloadService {
                     }
                 }
                 order
-            })
+            });
+            (chosen, imported)
         };
         /// How many videos one download tries before it gives up.
         const MAX_VIDEOS: usize = 3;
@@ -1122,7 +1124,8 @@ impl SoulseekDownloadService {
                     ))
                     .into());
                 }
-                if names_another_recording(&verdict, &artist, &title, r.duration, &takes) {
+                if chosen.is_none() && names_another_recording(&verdict, &artist, &title, r.duration, &takes)
+                {
                     // Another recording is not a take of this song: kept, it would play under
                     // this song's name, and the video stays pinned for every later play.
                     warn!(
@@ -1176,6 +1179,7 @@ impl SoulseekDownloadService {
                     title: &title,
                     seconds: r.duration.filter(|s| *s > 0),
                     video_id: Some(video_id.as_str()),
+                    trusted_video: false,
                     marked: &[],
                     background: false,
                 };
@@ -1203,9 +1207,12 @@ impl SoulseekDownloadService {
             return Ok(path);
         }
         if chosen.is_some() {
-            return Err(file_not_found(
-                "The version chosen for this song could not be fetched from YouTube".to_string(),
-            ));
+            let msg = if chosen_imported {
+                "The video from this playlist could not be fetched from YouTube, so no other copy was tried"
+            } else {
+                "The version chosen for this song could not be fetched from YouTube"
+            };
+            return Err(file_not_found(msg.to_string()));
         }
         Err(file_not_found(last_refusal.unwrap_or_else(|| {
             format!("No YouTube match for '{artist} - {title}'")
@@ -1239,6 +1246,9 @@ impl SoulseekDownloadService {
         // The video the song plays for new work: a person's choice when one stands. A video the
         // song's takes mark is never the reference (none for a song a choice guards).
         let video = self.id_registry.song_video(routing);
+        // Only trust playlist-imported pins as preview references (existing manual version picks
+        // keep their previous behavior).
+        let trusted_video = matches!(self.id_registry.pick_for(routing), PickState::Imported);
         let marked = self.id_registry.unguarded_marks(routing);
         let request = PreviewRequest {
             artist: &artist,
@@ -1247,6 +1257,7 @@ impl SoulseekDownloadService {
             // shown length nothing vouches for this track.
             seconds: routing.duration.filter(|s| *s > 0),
             video_id: video.as_deref(),
+            trusted_video,
             marked: &marked,
             background,
         };
@@ -3917,6 +3928,14 @@ impl DownloadBackend for SoulseekDownloadService {
         let lossless = self.slskd.is_on() || self.spotiflac_on().is_some();
         let source = match source {
             DownloadSource::SoulseekThenYouTube if !lossless => DownloadSource::YouTube,
+            DownloadSource::SoulseekThenYouTube
+                if matches!(
+                    self.id_registry.pick_for(&checked_snapshot(&routing, download)),
+                    PickState::Imported
+                ) && is_fan_edit_title(&download.song.title) =>
+            {
+                DownloadSource::YouTube
+            }
             DownloadSource::YouTube => DownloadSource::YouTube,
             _ if !lossless => {
                 return Err(
@@ -4913,6 +4932,19 @@ fn find_directory(root: &str, name: &str, accept: impl Fn(&str) -> bool) -> std:
         }
     }
     Ok(None)
+}
+
+/// Whether a YouTube playlist title names a fan edit (slowed, sped up, nightcore, reverb, bass
+/// boosted, 8D audio, chopped and screwed) inside parentheses, brackets, or after a separator so
+/// regular titles like "Reverberation" or "Slowed Down" are not misclassified.
+pub(crate) fn is_fan_edit_title(title: &str) -> bool {
+    static FAN_EDIT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:[\(\[]\s*[^\)\]]*|(?:\s+[-–—|]\s+).*?)\b(?:slowed|sped\s+up|speed\s+up|nightcore|reverb|bass\s+boosted|8d\s+audio|chopped\s+and\s+screwed)\b",
+        )
+        .expect("fan edit regex compiles")
+    });
+    FAN_EDIT.is_match(title)
 }
 
 #[path = "spotiflac_download.rs"]

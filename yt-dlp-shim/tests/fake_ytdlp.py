@@ -83,6 +83,18 @@ def main():
     if fail:
         print(fail, file=sys.stderr)
         sys.exit(1)
+    stream_lines = os.environ.get("FAKE_YTDLP_STREAM_LINES")
+    if stream_lines:
+        import time
+        n = int(stream_lines)
+        pad = "x" * int(os.environ.get("FAKE_YTDLP_STREAM_PAD", "0"))
+        delay = float(os.environ.get("FAKE_YTDLP_STREAM_DELAY", "0"))
+        for i in range(n):
+            sys.stdout.write(json.dumps({"id": f"vid{i:08d}", "title": f"Song {i} {pad}"}) + "\n")
+            sys.stdout.flush()
+            if delay > 0:
+                time.sleep(delay)
+        return
     print("ok")
 '''
 

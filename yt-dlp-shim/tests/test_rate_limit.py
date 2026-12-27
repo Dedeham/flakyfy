@@ -31,6 +31,7 @@ HELD = (
     "/candidates?q=rate+limited+song+three",
     "/meta?q=rate+limited+song+four",
     "/facts?id=rlvid000005",
+    "/playlist?id=PLratelimited0001",
 )
 FRESH = (
     "/facts?id=rlvid000006&fresh=1",
@@ -237,10 +238,15 @@ def test_after_two_whole_fifteen_minute_cooldowns_youtube_blocks_the_shim_until_
     assert len(shim.runs()) == 8
     shim.clock.now += 900
     shim.fail(REMOVED)
+    assert shim.client.get("/playlist?id=PLratelimited0002").status_code == 404
+    answer = shim.client.get("/stream?id=rlvid000709")
+    assert answer.get_json() == {"error": "rate_limited", "retry_after": 900, "blocked": True}
+    assert len(shim.runs()) == 9
+    shim.clock.now += 900
     assert shim.client.get("/stream?id=rlvid000710").status_code == 410
     answer = shim.client.get("/stream?id=rlvid000711")
     assert answer.get_json() == {"error": "rate_limited", "retry_after": 900, "blocked": True}
-    assert len(shim.runs()) == 9
+    assert len(shim.runs()) == 10
     shim.clock.now += 900
     shim.succeed()
     assert shim.client.get("/stream?id=rlvid000712").status_code == 502
@@ -248,7 +254,7 @@ def test_after_two_whole_fifteen_minute_cooldowns_youtube_blocks_the_shim_until_
     answer = shim.client.get("/stream?id=rlvid000713")
     assert answer.get_json() == {"error": "rate_limited", "retry_after": 60}
     assert "X-Octo-Blocked" not in answer.headers
-    assert len(shim.runs()) == 11
+    assert len(shim.runs()) == 12
 
 
 def test_a_test_may_start_the_shims_own_cooldown():

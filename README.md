@@ -550,7 +550,7 @@ Yes. Every image is published for amd64 and arm64, so a Pi pulls Flakyfy, the yt
 
 It marks songs, albums and artists that are not in your library yet, so you can tell them apart in any app: a heart on one downloads it. Your own covers never carry it, it is never written into your files, and the Octo apps mark these songs their own way. To show those covers plain, turn off **Mark outside covers** under Settings, Search and discovery, or set `COVER_BADGE=false` in `.env`. Apps that saved a cover earlier keep their copy until they refresh it.
 
-On a small disk, mind the cover copies: Flakyfy keeps each library cover it has shown in its config folder (`cover-cache/`), up to 1024 MB by default. Set `COVER_CACHE_MB` in `.env` to a smaller number of megabytes, or to 0 to keep none.
+On a small disk, mind the songs downloaded ahead: they may use up to 100 GB by default, and none is downloaded while less than 10 GB is free. Set `PREFETCH_CACHE_GB` in `.env` to a smaller number of gigabytes, or `PREFETCH_ENABLED=false` to download none ahead. Mind the cover copies too: Flakyfy keeps each library cover it has shown in its config folder (`cover-cache/`), up to 1024 MB by default. Set `COVER_CACHE_MB` in `.env` to a smaller number of megabytes, or to 0 to keep none.
 
 ---
 
@@ -625,7 +625,7 @@ The earlier project leaned on SquidWTF (a public TIDAL proxy) for streaming. In 
 Octo's earliest commits descended from [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) (via [bransoned/octo-fiestarr](https://github.com/bransoned/octo-fiestarr)), so the *concept* is the same: a Subsonic proxy that fills in songs you don't own. The implementation has diverged completely:
 
 - **octo-fiesta's model:** when you play an unowned song, it hits the Qobuz / Deezer / Yandex API with your paid streaming credentials, decrypts the audio, and writes the FLAC to disk permanently. Every play = a downloaded file. Excellent if you have a paid streaming sub and want a unified Subsonic UX over your subscription catalog.
-- **Flakyfy's model:** when you play an unowned song, it *streams from YouTube* with zero disk impact. If you decide you want to keep it, you star it and Flakyfy grabs the FLAC from Soulseek peers. Streaming is free, ownership is opt-in.
+- **Flakyfy's model:** when you play an unowned song, it *streams from YouTube*, or plays from a size-limited cache when Flakyfy got it ahead. If you decide you want to keep it, you star it and Flakyfy grabs the FLAC from Soulseek peers; a cached song you play three times is kept too (`PREFETCH_KEEP_AFTER_PLAYS`). Streaming is free, ownership is opt-in.
 
 Different audience. If you pay for streaming and want every play to enrich your library, octo-fiesta is the right tool. If you don't pay for streaming and want discovery + selective FLAC ownership, Flakyfy is the right tool.
 
@@ -719,11 +719,12 @@ the account has. `DISCOVER_WEEKLY_ENABLED` (true), `DISCOVER_WEEKLY_SIZE` (50), 
 `DISCOVER_WEEKLY_MAX_PER_ARTIST` (5). `DISCOVER_WEEKLY_MAX_AGE_YEARS` (0, off) leaves out songs whose album is older,
 `DISCOVER_WEEKLY_GENRES` takes only these Deezer album genres, and `DISCOVER_WEEKLY_SKIP_GENRES` and
 `DISCOVER_WEEKLY_SKIP_ARTISTS` leave genres and artists out (all comma separated). The dashboard's Discover Weekly
-page has them all, and its preview shows each song's year and genre once a setting looked them up. Every pick is downloaded in advance into the library, whatever Download on
-play says, through the same slow queue as imports (so the imports songs-per-hour setting paces it, and 0 stops
-it). Last week's downloads that no one hearted or put in a playlist go to the library trash, where they can be
-put back; this happens in the account's first library refresh a day or more after the new list was made, on
-the hearts and playlists that refresh reads, and never for a song the library already had.
+page has them all, and its preview shows each song's year and genre once a setting looked them up. An account
+that has not played enough for a list yet (`TASTE_MIN_PLAYS`) is looked at again every day. The picks are not
+downloaded into the library; see [What happens to a song Flakyfy picked](#what-happens-to-a-song-flakyfy-picked).
+Earlier versions did download them. Those downloads still go to the library trash, where they can be put back,
+after their week, unless someone hearted them, has them in a playlist or played them at least
+`PREFETCH_KEEP_AFTER_PLAYS` times; a song the library already had never goes.
 YouTube Music and ListenBrainz receive the artist and title of the song a radio starts from.
 
 Sounds alike runs in the `flakyfy-sonic` service (bliss-rs). The same reading makes each song's
@@ -1100,6 +1101,58 @@ switch each off, as does the dashboard's Mixes page. Plays, hearts and ratings a
 read as that listener, so a list is made the next time their app lists playlists. A library
 bigger than 40,000 songs is read as far as its first 40,000.
 
+### Taste lists
+
+Every listener also gets a list for each genre they play most, split by where the artists are
+from: "Deutschrap" (Germany, Austria and Switzerland), "US-Rap", "UK-Rap", "Best of Pop". They
+are on by default, whether or not the mixes are, and read-only like them. While a genre has a
+taste list, that genre's mix is hidden; the other genre mixes stay.
+
+A genre keeps its list until its share of the listening falls below two thirds of
+`TASTE_CREATE_SHARE`, so one at the edge does not come and go. The dashboard's Mixes page has
+these settings, and each listener's own choices over them.
+
+| `.env` | Default | What it does |
+| --- | --- | --- |
+| `TASTE_MIXES` | `true` | Makes the taste lists |
+| `TASTE_MIX_COUNT` | `3` | Most lists a listener gets, their largest genres first (1 to 10) |
+| `TASTE_MIX_SIZE` | `50` | Songs per list (10 to 200) |
+| `TASTE_REFRESH_DAYS` | `14` | Days before the lists are drawn again (1 to 90) |
+| `TASTE_NEW_SHARE` | `20` | Percent of a list that is new songs the listener does not have (0: library only, 100: new songs only) |
+| `TASTE_MIN_PLAYS` | `30` | Plays in the last 90 days before a listener gets taste lists and Discover Weekly |
+| `TASTE_ACTIVE_HOURS_PER_WEEK` | `5` | Average hours a week a listener plays before new songs in their taste lists and Discover Weekly are downloaded ahead; counted from their first play, over at least 14 and at most 90 days |
+| `TASTE_CREATE_SHARE` | `15` | Percent of a listener's listening a genre needs before it gets a list |
+| `TASTE_MIN_ARTISTS` | `3` | Different artists a genre needs before it gets a list |
+| `TASTE_NAMES` | blank | Names in place of the built-in ones, such as `hip-hop@dach=Deutschrap; pop=Pop Hits` |
+| `TASTE_COMMENT_FORMAT` | blank | A list's comment, `{0}` being its name; blank is "Weil du viel {0} hörst" |
+
+### What happens to a song Flakyfy picked
+
+The new songs of a taste list and of Discover Weekly are in the list at once as outside songs,
+and are never downloaded into the library just for being picked:
+
+- If the listener plays at least `TASTE_ACTIVE_HOURS_PER_WEEK` hours a week, Flakyfy downloads the
+  song ahead into its cache, a folder outside the music folder.
+- If they play less, or `PREFETCH_ENABLED` is off, the song streams when it is played.
+- If someone hearts the song, it is kept in the library for good.
+- If a cached song is in a playlist of someone's own, or someone played it
+  `PREFETCH_KEEP_AFTER_PLAYS` times in 90 days, it is kept for good too, within the hour. Either
+  way a cached song is moved to the library, with no second download.
+- If nobody uses a cached song for `PREFETCH_KEEP_DAYS` days, it leaves the cache.
+- If the cache is full, the songs played least lately leave first. A picked song only takes the
+  place of one nobody used for a week, so nothing is downloaded over and over.
+
+The same cache holds the next songs of what is playing. Its main settings, with the rest under
+**Get upcoming songs ahead** in the dashboard:
+
+| `.env` | Default | What it does |
+| --- | --- | --- |
+| `PREFETCH_ENABLED` | `true` | Downloads songs ahead into the cache |
+| `PREFETCH_CACHE_GB` | `100` | Most space the cache uses, in GB (1 to 2000) |
+| `PREFETCH_MIN_FREE_GB` | `10` | Nothing is downloaded ahead while the disk has less free than this, in GB (1 to 500) |
+| `PREFETCH_KEEP_DAYS` | `30` | Days an unused song stays in the cache (1 to 365) |
+| `PREFETCH_KEEP_AFTER_PLAYS` | `3` | Plays after which a cached song is kept in the library (0 to 50; 0: only hearts and playlists) |
+
 ### Mixes
 
 `MIXES_ENABLED` adds genre and decade mixes drawn from each listener's own library, listed
@@ -1119,6 +1172,10 @@ of each mix, and of the Discovery Radio station, for tracks new to the listener:
 or added in the last `MIX_NEW_DAYS`. It is 0 by default, which changes nothing.
 `MIX_NAME_FORMAT` names every mix, `{0}` being the genre, decade, year, country or artist
 ("{0} Mix" when empty).
+
+`MIXES_REFRESHES_AT_ONCE` (default 2, 1 to 10) is how many listeners' lists are made at the same
+time while the others wait in line, and the dashboard's **Who's next** card shows whose are being
+made, who is waiting and who is due next.
 
 `MIXES_YEARS` (off by default) adds a mix per year ("1994 Mix"), counted from the same read
 of each listener's library as Made for you (up to 40,000 songs), with the same thresholds and
@@ -1274,7 +1331,7 @@ Mornye is not part of Flakyfy, so it never holds Flakyfy back: when its image ca
 
 ### Playback and acquisition
 
-Tracks already in your library play locally through Navidrome. Missing external results stream from YouTube. Playback does not acquire a permanent copy unless one of the two settings below is on; heart the song or album to run the configured source priority.
+Tracks already in your library play locally through Navidrome. Missing external results stream from YouTube. Playing a song does not put a copy in your library unless one of the two settings below is on, or the song was downloaded ahead and has been played `PREFETCH_KEEP_AFTER_PLAYS` times (see [What happens to a song Flakyfy picked](#what-happens-to-a-song-flakyfy-picked)); heart the song or album to run the configured source priority.
 
 Set `WAIT_FOR_LOSSLESS_ON_PLAY=true` if you would rather the first play wait for the lossless file. It is off by default because a Soulseek fetch routinely takes minutes and most clients time out long before that, which looks like the play failing. The setting also changes what searches advertise for external tracks, so it needs a restart, and clients that cached earlier results should re-search after you change it.
 

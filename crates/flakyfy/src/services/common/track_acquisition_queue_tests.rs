@@ -653,3 +653,23 @@ fn wrong_song_named_like_the_song_asked_for_refuses_only_its_own_recordings() {
     let right = answer_of(&[("roses-original", "Roses", "SAINt JHN", 40)]);
     assert_eq!(deny.refuses(&right, min), None, "the right song stands");
 }
+
+/// Coalesced requests merge `HeldProgress` handles rather than overwriting them, so refusal counts
+/// and `mornye_refused` fan out to every participating chain.
+#[test]
+fn held_progress_merge_fans_out_refusals_and_mornye_flag_to_all_coalesced_chains() {
+    let chain_a = HeldProgress::new(1, false);
+    let chain_b = HeldProgress::new(0, false);
+
+    let req = AcquisitionRequest::new("soulseek", "track-1", true, false, true, None, false, None);
+    req.add_held(&HeldFiles::of(Vec::new(), Vec::new()).with_context(Vec::new(), 1, false, chain_a.clone()));
+    req.add_held(&HeldFiles::of(Vec::new(), Vec::new()).with_context(Vec::new(), 0, false, chain_b.clone()));
+    let place = req.place();
+    place.held_progress.record_refusals(3);
+    place.held_progress.mark_mornye_refused();
+
+    assert_eq!(chain_a.hold_refusals(), 3);
+    assert_eq!(chain_b.hold_refusals(), 3);
+    assert!(chain_a.mornye_refused());
+    assert!(chain_b.mornye_refused());
+}

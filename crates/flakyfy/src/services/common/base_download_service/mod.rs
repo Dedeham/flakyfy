@@ -220,6 +220,14 @@ pub struct TrackDownload {
     pub held_files: Vec<String>,
     /// Those of `held_files` Lidarr brought, each with where its labels are read from.
     pub held_lidarr: Vec<crate::services::common::soulseek_hold_store::HeldLidarrFile>,
+    /// Candidate provenance for `held_files`.
+    pub held_origins: Vec<crate::services::common::soulseek_hold_store::HeldFileOrigin>,
+    /// Accumulated held-file refusals carried across hold resumes.
+    pub hold_refusals: u32,
+    /// Whether a held Mornye copy for this acquisition was already refused.
+    pub mornye_refused: bool,
+    /// Shared refusal progress handle across chain steps.
+    pub held_progress: crate::services::common::HeldProgress,
     /// Why the acquisition runs; None for one queued without an origin (the shipped checks).
     pub origin: Option<AcquisitionOrigin>,
     /// The gate of each heart or play that asked: a file is judged against each on its own.
@@ -1376,6 +1384,9 @@ impl BaseDownloadService {
                 files: Vec::new(),
                 lidarr: Vec::new(),
                 users: Vec::new(),
+                origins: Vec::new(),
+                hold_refusals: options.place.hold_refusals,
+                mornye_refused: options.place.mornye_refused,
             }
             .into());
         };
@@ -1805,6 +1816,13 @@ impl BaseDownloadService {
             ahead: options.prefetch,
             held_files: options.place.held_files.clone(),
             held_lidarr: options.place.held_lidarr.clone(),
+            held_origins: options.place.held_origins.clone(),
+            hold_refusals: options
+                .place
+                .hold_refusals
+                .max(options.place.held_progress.hold_refusals()),
+            mornye_refused: options.place.mornye_refused || options.place.held_progress.mornye_refused(),
+            held_progress: options.place.held_progress.clone(),
             origin: options.place.origin,
             gates: options.place.gates.clone(),
             live_gates: options.place.live_gates.clone(),

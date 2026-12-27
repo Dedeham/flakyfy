@@ -2004,6 +2004,11 @@ async fn discovery_radio_is_offered_only_while_discover_weekly_is_off() {
     let fixture = RadioFixture::new(Options::default()).await;
     fixture.install_station("");
     fixture.install_second_station();
+    // Two stations are warmed: enough conversions for both, so none waits at the gate.
+    fixture
+        .transcoder
+        .complete_calls
+        .store(2 * READY_POOL_SIZE, Ordering::SeqCst);
     warm(&fixture).await;
     assert!(discovery_offered(&fixture).await);
     set_discover_weekly(&fixture, true);

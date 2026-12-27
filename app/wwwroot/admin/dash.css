@@ -124,7 +124,7 @@
   --spot-bg: var(--brand-deep);
   --spot-wave: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='70 230 880 620'><path d='M110 512 C156 458.67 178 458.67 224 512 C270 672 292 672 338 512 C384 192 406 192 452 512 C498 912 520 912 566 512 C612 192 634 192 680 512 C726 672 748 672 794 512 C840 458.67 862 458.67 908 512' fill='none' stroke='%2322C3A6' stroke-width='70' stroke-linecap='round' stroke-linejoin='round'/></svg>");
 
-  /* Motion: fades and colour only, 150-200ms */
+  /* Motion: opacity, transform and colour only, 150-200ms, so nothing is laid out again */
   --ease: cubic-bezier(.2, .8, .2, 1);
   --ease-over: var(--ease);
   --t-hover: 150ms;
@@ -359,7 +359,7 @@ h1[tabindex="-1"]:focus-visible { outline-offset: 4px; border-radius: var(--r-ro
   min-width: 0;
   overflow-x: auto;
   /* Room for a count badge hanging off a tab; the margin gives it back. */
-  padding: 6px 8px;
+  padding: 8px;
   margin: 0 -8px;
   scrollbar-width: none;
 }
@@ -383,7 +383,11 @@ h1[tabindex="-1"]:focus-visible { outline-offset: 4px; border-radius: var(--r-ro
 }
 .subnav-item .icon { width: 16px; height: 16px; color: currentColor; }
 .subnav-item:hover { background: var(--hover); color: var(--ink); }
-.subnav-item.active { background: var(--hover); border-color: var(--glass-edge); color: var(--ink); }
+/* The page on show: a line on the strip's own edge, so a tab never looks like a button. */
+.subnav-item::before { content: ''; position: absolute; left: var(--s-l); right: var(--s-l); bottom: -8px; height: 2px; border-radius: 2px 2px 0 0; background: var(--brand); transform: scaleX(0); transition: transform var(--t-card) var(--ease); }
+.subnav-item.active { color: var(--ink); }
+.subnav-item.active::before { transform: none; }
+.subnav-item.active > .icon, .nav-group-item.active > .icon { color: var(--brand); }
 .subnav-item:focus-visible { outline-offset: -2px; }
 .subnav-item[hidden] { display: none; }
 
@@ -429,8 +433,9 @@ h1[tabindex="-1"]:focus-visible { outline-offset: 4px; border-radius: var(--r-ro
 .banner-dock .app-banner > :is(span, p) { flex: 1 1 240px; min-width: 0; }
 .banner-dock .app-banner > .btn { flex: 0 0 auto; }
 
-section[data-pane] { display: none; animation: pane-in var(--t-swap) var(--ease); }
+section[data-pane] { display: none; animation: page-in var(--t-card) var(--ease); }
 section[data-pane].active { display: block; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pane-in {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -604,11 +609,12 @@ input[type="file"]:focus-visible { outline: 2px solid var(--focus); outline-offs
   height: 18px;
   border-radius: 50%;
   background: var(--line-control);
-  transition: transform 220ms var(--ease-over), background-color var(--t-swap) var(--ease);
+  transition: transform 220ms var(--ease-over), scale var(--t-hover) var(--ease), background-color var(--t-swap) var(--ease);
   pointer-events: none;
 }
 .switch:hover .sw-track { border-color: var(--ash); }
-.switch input:checked ~ .sw-track { background-color: var(--ink); border-color: var(--ink); }
+.switch input:checked ~ .sw-track { background-color: var(--brand); border-color: var(--brand); }
+.switch:active input:not(:disabled) ~ .sw-thumb { scale: 0.86; }
 .switch input:checked ~ .sw-thumb { transform: translateX(14px); background: var(--page); }
 .switch input:focus-visible ~ .sw-track { outline: 2px solid var(--focus); outline-offset: 2px; }
 .switch input:disabled ~ .sw-track,
@@ -1067,8 +1073,16 @@ form[data-section] .form-actions:not(.unsaved) button[type="submit"]:not(:disabl
 @media (max-width: 760px) { #point-at-flakyfy { padding: var(--s-2xl); } }
 /* The wave only where the words leave it room. */
 @media (min-width: 1200px) {
-  #point-at-flakyfy { background: var(--spot-wave) right 40px center / auto 132px no-repeat, var(--spot-bg); padding-right: 280px; }
+  #point-at-flakyfy { position: relative; padding-right: 280px; }
+  #point-at-flakyfy::after { content: ''; position: absolute; top: 0; right: 40px; bottom: 0; width: 188px; background: var(--spot-wave) center / contain no-repeat; pointer-events: none; }
+  /* It is drawn from left to right as the card scrolls into view, with no script and no timer. */
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      #point-at-flakyfy::after { animation: wave-draw linear both; animation-timeline: view(); animation-range: entry 40% cover 35%; }
+    }
+  }
 }
+@keyframes wave-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 .callout-title { font-size: 22px; font-weight: 600; letter-spacing: var(--track-sec); color: var(--ink); margin-bottom: var(--s-s); }
 .callout p { margin: 0 0 var(--s-m); color: var(--text-muted); font-size: var(--t-table); line-height: 1.6; }
 .callout p:last-child { margin-bottom: 0; }
@@ -3459,3 +3473,21 @@ section[data-pane="listening"] { --accent-rgb: 34 195 166; --accent: var(--brand
 }
 .health-group, .health-copies, .health-item, .health-item .dl-main { min-width: 0; max-width: 100%; }
 .health-group .dl-path, .health-item .dl-path { display: block; max-width: 100%; }
+
+/* -- Finish: spacing, widths and small movements every page shares -- */
+/* A notice or a row of view buttons belongs to what follows, with room before the next heading. */
+.content :is(.page-views, .cr-views) { margin-bottom: var(--s-page); }
+.notice:has(+ .set-section), .notice:has(+ .set-head) { margin-bottom: var(--s-page); }
+/* A list of short choices needs no page-wide box. */
+.set-row.stack > select.set-input, .acc-picker select { max-width: 420px; }
+@media (min-width: 761px) { .set-row:not(.stack) > select.set-input { max-width: 240px; } }
+/* What a fold opens fades in; closing stays instant. */
+details[open] > :not(summary) { animation: pane-in var(--t-card) var(--ease); }
+.set-info-more:not([hidden]) { animation: pane-in var(--t-card) var(--ease); }
+/* Nothing fetched yet: the empty picture is a place for one, not a hole. */
+.now-card:not(.has-song) .now-art { background: var(--spot-wave) center / 72px no-repeat, var(--surface-2); }
+/* Rows answer the pointer, so a switch at the far end is easy to match to its words. */
+@media (hover: hover) {
+  .set-row:has(> .switch), .source-priority-row { transition: background-color var(--t-hover) var(--ease); }
+  .set-row:has(> .switch):hover, .source-priority-row:hover { background-color: rgb(255 255 255 / 0.02); }
+}

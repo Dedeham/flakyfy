@@ -869,8 +869,12 @@
 .fam-strength.fair { color: var(--text-secondary); }
 .fam-strength.good, .fam-strength.strong { color: var(--good); }
 
+/* A page arrives with the same small lift as the server dashboard's. */
+#view { animation: fam-view-in 200ms var(--ease); }
+@keyframes fam-view-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .fam-skel, .fam-arriving, .fam-qr-tile .fam-leaving, .fam-sheet[open], .fam-sheet[open]::backdrop { animation: none; }
+  #view, .fam-skel, .fam-arriving, .fam-qr-tile .fam-leaving, .fam-sheet[open], .fam-sheet[open]::backdrop { animation: none; }
   .fam-qr-tile .fam-leaving { opacity: 0; }
   .fam-app .sidebar, .fam-scrim { transition: none; }
 }

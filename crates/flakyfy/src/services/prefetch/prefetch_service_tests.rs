@@ -862,7 +862,7 @@ async fn the_status_reads_the_folder_and_clear_empties_it() {
     assert!(status.enabled);
     assert_eq!(status.ready, 1);
     assert_eq!(status.used_bytes, 4);
-    assert_eq!(status.cap_bytes, 20 * 1024 * 1024 * 1024);
+    assert_eq!(status.cap_bytes, 100 * 1024 * 1024 * 1024);
     // Played just now, so it stays.
     w.service.store().touch("soulseek", &w.ids[2]);
     assert_eq!(w.service.clear(), 0);
@@ -1056,7 +1056,10 @@ async fn the_status_says_the_room_and_what_it_comes_from() {
 /// downloaded for it, so plays alone never fill the disk.
 #[tokio::test]
 async fn only_a_song_in_the_cache_is_kept_for_good_and_once() {
-    let w = world(you_tube_first);
+    let w = world(|s| {
+        you_tube_first(s);
+        s.prefetch.pause_when_stopped = false;
+    });
     w.service
         .keep_ready(vec![("alice".into(), vec![w.ids[0].clone()])])
         .await;

@@ -7,7 +7,7 @@
 .src-pill {
   display: inline-block; flex: none; min-width: 6rem; text-align: center; white-space: nowrap;
   height: 20px; line-height: 20px; padding: 0 9px; border-radius: var(--r-pill);
-  font-size: 10.5px; font-weight: 500; background: var(--badge-bg); color: var(--badge-ink, var(--text-muted));
+  font-size: 12px; font-weight: 500; background: var(--badge-bg); color: var(--badge-ink, var(--text-muted));
 }
 .src-pill[data-state="ok"] { background: var(--good-wash); color: var(--good); }
 .src-pill[data-state="degraded"], .src-pill[data-state="rested"] { background: var(--badge-bg); color: var(--warn); }

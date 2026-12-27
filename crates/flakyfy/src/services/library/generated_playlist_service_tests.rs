@@ -2668,8 +2668,9 @@ async fn a_taste_list_has_its_new_songs_at_once_at_the_share_the_admin_chose() {
         assert!(charted.registry.lookup(id).is_some(), "it plays");
     }
 
-    // The share is the admin's, for everyone or for tina alone.
-    for (share, new) in [(0, 0), (50, 5), (100, 10)] {
+    // The share is the admin's, for everyone or for tina alone. The chart has five songs: past
+    // those the list is filled up with tina's own.
+    for (share, new, all) in [(0, 0, 9), (50, 5, 10), (100, 5, 10)] {
         let choices = TasteChoices {
             new_share: Some(share),
             ..charted.listeners.get("tina").unwrap().choices
@@ -2677,7 +2678,11 @@ async fn a_taste_list_has_its_new_songs_at_once_at_the_share_the_admin_chose() {
         let revision = charted.listeners.get("tina").unwrap().revision;
         assert!(charted.listeners.update_if("tina", revision, choices).is_ok());
         let mix = charted.hip_hop(&library, None).await;
-        assert_eq!(new_in(&mix).len(), new, "{share} percent");
+        assert_eq!(
+            (new_in(&mix).len(), mix.songs.len()),
+            (new, all),
+            "{share} percent"
+        );
     }
 }
 

@@ -1118,7 +1118,7 @@ these settings, and each listener's own choices over them.
 | `TASTE_MIX_COUNT` | `3` | Most lists a listener gets, their largest genres first (1 to 10) |
 | `TASTE_MIX_SIZE` | `50` | Songs per list (10 to 200) |
 | `TASTE_REFRESH_DAYS` | `14` | Days before the lists are drawn again (1 to 90) |
-| `TASTE_NEW_SHARE` | `20` | Percent of a list that is new songs the listener does not have (0: library only, 100: new songs only) |
+| `TASTE_NEW_SHARE` | `20` | Percent of a list that is new songs the listener does not have (0: library only, 100: new songs only, as far as the genre's chart has them) |
 | `TASTE_MIN_PLAYS` | `30` | Plays in the last 90 days before a listener gets taste lists and Discover Weekly |
 | `TASTE_ACTIVE_HOURS_PER_WEEK` | `5` | Average hours a week a listener plays before new songs in their taste lists and Discover Weekly are downloaded ahead; counted from their first play, over at least 14 and at most 90 days |
 | `TASTE_CREATE_SHARE` | `15` | Percent of a listener's listening a genre needs before it gets a list |

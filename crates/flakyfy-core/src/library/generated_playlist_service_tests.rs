@@ -357,16 +357,16 @@ fn kinds_and_staleness_follow_the_settings() {
     let defaults = GeneratedPlaylistSettings::default();
     assert_eq!(
         kinds_of(&defaults, all, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x0,m6,taste3x50d14s0"
+        ",,newReleases+rediscover+deepCuts,w8a50x0,m6,taste3x50d14n20"
     );
     assert_eq!(
         kinds_of(&defaults, ExplicitFilter::CleanOnly, false),
-        ",,newReleases+rediscover+deepCuts,w8a50x2,m6,taste3x50d14s0"
+        ",,newReleases+rediscover+deepCuts,w8a50x2,m6,taste3x50d14n20"
     );
     // Skip covers and instrumentals is part of New Releases' kinds only while it is on.
     assert_eq!(
         kinds_of(&defaults, all, true),
-        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6,taste3x50d14s0"
+        ",,newReleases+rediscover+deepCuts,w8a50x0s,m6,taste3x50d14n20"
     );
     let saved = UserMixes {
         counts_utc: now(),
@@ -384,7 +384,7 @@ fn kinds_and_staleness_follow_the_settings() {
             all,
             false
         ),
-        ",,rediscover+deepCuts,m6,taste3x50d14s0"
+        ",,rediscover+deepCuts,m6,taste3x50d14n20"
     );
     assert_eq!(
         describe("decade:1990"),

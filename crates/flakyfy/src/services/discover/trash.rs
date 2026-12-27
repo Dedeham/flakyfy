@@ -1,6 +1,6 @@
-//! What happens to last week's Discover Weekly downloads: a song nobody hearted (or gave five
-//! stars) and nobody put in a playlist goes to the library trash, which can be put back. A play
-//! alone keeps nothing. A song that was in the library before Discover Weekly fetched it is never
+//! What happens to the songs earlier versions downloaded for Discover Weekly (its picks go into
+//! the cache now): a week-old one nobody hearted, gave five stars or played KeepAfterPlays times,
+//! and nobody put in a playlist, goes to the library trash, which can be put back. A song that was in the library before Discover Weekly fetched it is never
 //! a pick (a build leaves out what the account already has), so it is never trashed. Nothing is
 //! deleted; the removal is the library action Delete, under the Library actions policy, so its
 //! switches, allowlist and rehearsal apply.
@@ -34,7 +34,7 @@ pub trait TrashLibrary: Send + Sync {
 }
 
 /// The library songs of `previous` to trash: the ones Discover Weekly fetched that are still in
-/// the library (`present`, the ids of this refresh's walk) and that nobody hearted (`hearted`, library
+/// the library (`present`, the ids of this refresh's walk) and that nobody likes (`hearted`, library
 /// song ids, never name keys: tags change a name) and no playlist holds.
 pub fn plan(
     previous: &[Pick],

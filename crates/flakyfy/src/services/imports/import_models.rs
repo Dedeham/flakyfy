@@ -174,8 +174,8 @@ pub struct TrickleJob {
     pub updated_utc: DateTime<Utc>,
     #[serde(with = "datetime::utc_option")]
     pub started_utc: Option<DateTime<Utc>>,
-    /// What queued it on its own ("discover", or "taste..." for a taste list), none for a song
-    /// someone imported: those go first. Absent from the file for none.
+    /// What queued it on its own in an earlier version ("discover", or "taste..."), none for a
+    /// song someone imported. Nothing is queued this way any more: picks go into the cache.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
 }

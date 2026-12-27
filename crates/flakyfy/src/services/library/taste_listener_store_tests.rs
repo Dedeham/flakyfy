@@ -38,8 +38,11 @@ fn a_stale_save_is_refused_with_the_row_as_it_is() {
 
     let refused = store.update_if("anna", 0, TasteChoices::default()).unwrap_err();
 
-    assert_eq!(refused.current.revision, 1);
-    assert_eq!(refused.current.choices.count, Some(5));
+    let NotSaved::Conflict(current) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(current.revision, 1);
+    assert_eq!(current.choices.count, Some(5));
     assert_eq!(store.get("anna").unwrap().choices.count, Some(5));
 }
 
@@ -123,25 +126,12 @@ fn no_row_follows_the_server_in_everything() {
 
     assert!(mine.on);
     assert_eq!((mine.count, mine.size, mine.refresh_days), (3, 50, 14));
-    assert_eq!(mine.source, TasteSource::LibraryAndDownload);
-    assert_eq!(mine.downloads_per_week, 30);
+    assert_eq!(mine.new_share, 20);
     assert_eq!(mine.auto_downloads, None);
     assert!(mine.discover_weekly);
-    assert!(mine.may_download(Some(5.0)));
-    assert!(!mine.may_download(Some(4.9)), "below TasteActiveHoursPerWeek");
-    assert!(!mine.may_download(None), "hours not known");
-    let charts = EffectiveTaste {
-        source: TasteSource::ChartsOnly,
-        ..mine
-    };
-    assert!(
-        charts.may_download(Some(5.0)),
-        "a chart list fetches its missing songs"
-    );
-    assert!(
-        !charts.may_download(Some(4.9)) && !charts.may_download(None),
-        "an inactive listener's chart list shows its songs and fetches none"
-    );
+    assert!(mine.active(Some(5.0)));
+    assert!(!mine.active(Some(4.9)), "below TasteActiveHoursPerWeek");
+    assert!(!mine.active(None), "hours not known");
 }
 
 #[test]
@@ -152,7 +142,7 @@ fn a_listeners_choices_win_and_the_servers_clamps_still_apply() {
             taste_mixes: Some(false),
             count: Some(99),
             size: Some(20),
-            source: Some(TasteSource::LibraryOnly),
+            new_share: Some(0),
             auto_downloads: Some(true),
             discover_weekly: Some(false),
             names: BTreeMap::from([("taste:hip-hop@dach".to_string(), "Rap auf Deutsch".to_string())]),
@@ -169,7 +159,7 @@ fn a_listeners_choices_win_and_the_servers_clamps_still_apply() {
     assert_eq!(mine.size, 20);
     assert_eq!(mine.refresh_days, 14, "left open: the server's");
     assert!(!mine.discover_weekly);
-    assert!(!mine.may_download(Some(50.0)), "the library only fetches nothing");
+    assert_eq!(mine.new_share, 0);
     let bucket = Bucket {
         key: "taste:hip-hop@dach".into(),
         genre: "Hip-Hop".into(),
@@ -198,27 +188,20 @@ fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() 
     let settings = GeneratedPlaylistSettings {
         taste_mix_count: 4,
         taste_refresh_days: 7,
-        taste_downloads_per_week: 10,
-        taste_source: TasteSource::ChartsOnly,
+        taste_new_share: 10,
         taste_active_hours_per_week: 2,
         ..Default::default()
     };
     let server = effective(None, &settings);
     assert_eq!(
-        (
-            server.count,
-            server.size,
-            server.refresh_days,
-            server.downloads_per_week
-        ),
+        (server.count, server.size, server.refresh_days, server.new_share),
         (4, 50, 7, 10)
     );
-    assert_eq!(server.source, TasteSource::ChartsOnly);
     assert!(
-        server.may_download(Some(2.0)),
+        server.active(Some(2.0)),
         "TasteActiveHoursPerWeek is the server's"
     );
-    assert!(!server.may_download(Some(1.9)));
+    assert!(!server.active(Some(1.9)));
 
     let row = |choices: TasteChoices| ListenerTaste {
         choices,
@@ -228,27 +211,24 @@ fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() 
         Some(&row(TasteChoices {
             size: Some(1),
             refresh_days: Some(0),
-            downloads_per_week: Some(9999),
-            source: Some(TasteSource::LibraryAndDownload),
+            new_share: Some(9999),
             ..Default::default()
         })),
         &settings,
     );
     assert_eq!(
-        (wild.count, wild.size, wild.refresh_days, wild.downloads_per_week),
-        (4, 10, 1, 1000)
+        (wild.count, wild.size, wild.refresh_days, wild.new_share),
+        (4, 10, 1, 100)
     );
-    assert_eq!(wild.source, TasteSource::LibraryAndDownload);
     let long = effective(
         Some(&row(TasteChoices {
             refresh_days: Some(365),
-            downloads_per_week: Some(-5),
+            new_share: Some(-5),
             ..Default::default()
         })),
         &settings,
     );
-    assert_eq!((long.refresh_days, long.downloads_per_week), (90, 0));
-    assert!(!long.may_download(Some(100.0)), "a cap of 0 fetches nothing");
+    assert_eq!((long.refresh_days, long.new_share), (90, 0));
 
     // The dashboard's own answer wins over activity, either way.
     let yes = effective(
@@ -258,7 +238,7 @@ fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() 
         })),
         &settings,
     );
-    assert!(yes.may_download(None) && yes.may_download(Some(0.0)));
+    assert!(yes.active(None) && yes.active(Some(0.0)));
     let no = effective(
         Some(&row(TasteChoices {
             auto_downloads: Some(false),
@@ -266,7 +246,7 @@ fn the_servers_values_reach_every_listener_and_their_own_are_clamped_the_same() 
         })),
         &settings,
     );
-    assert!(!no.may_download(Some(100.0)));
+    assert!(!no.active(Some(100.0)));
 }
 
 #[test]
@@ -364,4 +344,38 @@ fn a_listener_switched_on_gets_taste_lists_with_the_servers_off() {
 
     assert!(effective(Some(&on), &off).on);
     assert!(!effective(None, &off).on);
+}
+
+#[test]
+fn a_save_that_cannot_be_written_says_so_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("config");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("taste-listeners.json");
+    let store = TasteListenerStore::new(Some(path.clone()));
+    let saved = store.update_if("anna", 0, choices()).unwrap();
+    assert!(store.take_due("anna"));
+    // The config folder is gone, as on a disk that was unplugged.
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, b"not a folder").unwrap();
+
+    let refused = store.update_if("anna", saved.revision, TasteChoices::default());
+    let new = store.update_if("bob", 0, choices());
+
+    assert!(matches!(refused, Err(NotSaved::Disk(_))), "{refused:?}");
+    assert!(matches!(new, Err(NotSaved::Disk(_))), "{new:?}");
+    assert_eq!(store.get("anna"), Some(saved.clone()));
+    assert_eq!(store.get("bob"), None);
+    assert!(!store.take_due("anna") && !store.take_due("bob"));
+
+    // Once the disk is back the same save goes through, and is there after a restart.
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let changed = TasteChoices {
+        count: Some(2),
+        ..Default::default()
+    };
+    store.update_if("anna", saved.revision, changed).unwrap();
+    let again = TasteListenerStore::new(Some(path));
+    assert_eq!(again.get("anna").unwrap().choices.count, Some(2));
 }

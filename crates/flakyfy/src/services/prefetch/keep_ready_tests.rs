@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 
 use super::keep_ready::{
     KeepFlac, KeepReadyService, KeepReadySources, KeepReadyStore, ListSongs, Picks, UnknownList,
-    first_and_random, most_played, week_seed,
+    first_and_random, most_played, wanted_for_good, week_seed,
 };
 use super::preview_copies::{PreviewCopies, PreviewSource, WholePreview};
 
@@ -113,6 +113,7 @@ fn the_songs_a_list_keeps_at_random_change_once_a_week() {
 /// Lists, plays and videos as a test sets them.
 #[derive(Default)]
 struct FakeSources {
+    picks: Mutex<HashMap<String, Vec<String>>>,
     lists: Mutex<HashMap<String, Vec<ListSongs>>>,
     plays: Mutex<HashMap<String, Vec<String>>>,
     recording: bool,
@@ -124,6 +125,10 @@ struct FakeSources {
 impl KeepReadySources for FakeSources {
     async fn lists(&self, user: &str) -> Vec<ListSongs> {
         self.lists.lock().get(user).cloned().unwrap_or_default()
+    }
+
+    async fn picks(&self, user: &str) -> Vec<String> {
+        self.picks.lock().get(user).cloned().unwrap_or_default()
     }
 
     async fn plays_since(&self, user: &str, _since: DateTime<Utc>) -> Option<Vec<String>> {
@@ -156,6 +161,8 @@ impl KeepReadySources for FakeSources {
 struct FakeFlac {
     queued: Mutex<Vec<(String, Vec<String>)>>,
     ready: Mutex<HashSet<String>>,
+    /// Who wanted which songs for good.
+    kept: Mutex<Vec<(String, Vec<String>)>>,
     /// The bytes the songs fetched ahead take.
     bytes: Mutex<u64>,
 }
@@ -164,6 +171,11 @@ struct FakeFlac {
 impl KeepFlac for FakeFlac {
     async fn keep_ready(&self, songs: Vec<(String, Vec<String>)>) {
         *self.queued.lock() = songs;
+    }
+
+    async fn keep_for_good(&self, user: &str, ids: &[String]) -> usize {
+        self.kept.lock().push((user.to_string(), ids.to_vec()));
+        ids.len()
     }
 
     async fn flac_ready(&self, id: &str) -> bool {
@@ -543,5 +555,85 @@ fn keep_ready_knows_the_chosen_version_as_the_songs_video() {
     assert_eq!(
         super::keep_ready::known_video_in(&registry, &id).as_deref(),
         Some("new")
+    );
+}
+
+#[tokio::test]
+async fn the_picks_are_all_got_ahead_before_the_rest_and_without_choosing_a_list() {
+    let world = world(true, true);
+    let picks = songs_with_videos(&world, "p", 30, 0);
+    let mix = songs_with_videos(&world, "m", 5, 0);
+    world.sources.picks.lock().insert("anna".into(), picks.clone());
+    world
+        .sources
+        .plays
+        .lock()
+        .insert("anna".into(), vec![mix[0].clone(); 3]);
+    world
+        .sources
+        .lists
+        .lock()
+        .insert("anna".into(), vec![list("og-mix", mix.clone())]);
+
+    world.service.pass().await;
+
+    let queued = world.flac.queued.lock().clone();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].1[..30], picks[..], "every pick, first");
+    assert_eq!(queued[0].1.len(), 34, "then the mix they play from most");
+    wait_for(&world.copies, 35).await;
+}
+
+#[tokio::test]
+async fn a_pass_hands_over_what_someone_keeps_in_a_playlist_or_plays_often() {
+    let world = world(true, true);
+    let own = ListSongs {
+        kind: "playlist",
+        ..list("mine", vec!["out-in-playlist".into(), "lib1".into()])
+    };
+    let mix = list("og-mix", vec!["out-only-in-a-mix".into()]);
+    world.sources.lists.lock().insert("anna".into(), vec![own, mix]);
+    let plays = [
+        "out-loved",
+        "out-loved",
+        "out-loved",
+        "out-twice",
+        "out-twice",
+        "lib2",
+        "lib2",
+        "lib2",
+    ];
+    world
+        .sources
+        .plays
+        .lock()
+        .insert("anna".into(), plays.iter().map(|id| id.to_string()).collect());
+
+    world.service.pass().await;
+
+    assert_eq!(
+        *world.flac.kept.lock(),
+        [(
+            "anna".to_string(),
+            vec!["out-in-playlist".to_string(), "out-loved".to_string()]
+        )]
+    );
+}
+
+#[test]
+fn with_plays_switched_off_only_a_playlist_keeps_a_song() {
+    let own = ListSongs {
+        kind: "playlist",
+        ..list("mine", vec!["out1".into(), "out1".into()])
+    };
+    let plays = vec!["out2".to_string(); 50];
+    let outside = |id: &str| id.starts_with("out");
+    assert_eq!(
+        wanted_for_good(std::slice::from_ref(&own), &plays, None, outside),
+        ["out1"]
+    );
+    assert_eq!(
+        wanted_for_good(&[own], &plays, Some(3), outside),
+        ["out1", "out2"]
     );
 }

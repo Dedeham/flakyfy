@@ -816,11 +816,11 @@ fn taste_lists_are_their_own_kind_and_never_counted_with_the_mixes() {
         taste_mix_count: 2,
         taste_mix_size: 40,
         taste_refresh_days: 7,
-        taste_source: crate::settings::generated_playlist::TasteSource::ChartsOnly,
+        taste_new_share: 100,
         ..off.clone()
     };
     assert!(taste_mixes_on(&on) && !mixes_on(&on));
-    assert_eq!(kinds_of(&on, all, false), ",,,taste2x40d7s2");
+    assert_eq!(kinds_of(&on, all, false), ",,,taste2x40d7n100");
     assert_eq!(
         describe("taste:hip-hop@dach"),
         ("taste".to_string(), "hip-hop@dach".to_string())

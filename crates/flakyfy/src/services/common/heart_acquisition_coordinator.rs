@@ -1181,16 +1181,6 @@ impl HeartAcquisitionCoordinator {
         }
     }
 
-    /// [`Self::import_target`] for a song queued on its own for `user` (a taste list's): a
-    /// member's own library whatever their music goes to, with no request first; refused for a
-    /// member who only saves songs or whose library is full.
-    pub fn own_import_target(&self, user: &str) -> Result<AcquisitionTarget, String> {
-        match self.family.get() {
-            Some(family) => family.gate.own_target(user),
-            None => Ok(AcquisitionTarget::Shared),
-        }
-    }
-
     /// Where an approved request of `user`'s lands: their own library, or the shared library
     /// when their music goes there.
     pub fn request_target(&self, user: &str) -> AcquisitionTarget {
@@ -1671,6 +1661,50 @@ impl HeartAcquisitionCoordinator {
                 }
             }
         });
+    }
+
+    /// Keeps a cached song for good for `user`, who has it in a playlist of their own or played it
+    /// often: into the library their plays' copies go to, from the cache, as a download that finds
+    /// its file there. Nothing for someone whose songs must be asked for first, or when the
+    /// library has the song.
+    pub async fn keep_cached(
+        self: &Arc<Self>,
+        provider: &str,
+        external_id: &str,
+        client_id: &str,
+        user: &str,
+    ) -> bool {
+        let target = match self.family.get() {
+            Some(family) => match family.gate.play_target(Some(user)) {
+                Some(target) => target,
+                None => return false,
+            },
+            None => AcquisitionTarget::Shared,
+        };
+        let Some((source, _)) = self.play_source() else {
+            return false;
+        };
+        let scope = match &target {
+            AcquisitionTarget::Shared => LibraryScope::Shared,
+            AcquisitionTarget::Member(user) => LibraryScope::Viewer(user.clone()),
+        };
+        // Said to no one: the hourly look finds the same songs again until the cache drops them.
+        if self.owned_copy(provider, external_id, &scope).await.is_some() {
+            return false;
+        }
+        let gates = self.request_gates(provider, external_id, user).await;
+        self.queue_play_download(
+            provider,
+            external_id,
+            source,
+            Some(user),
+            Some(client_id),
+            Some(user),
+            &target,
+            gates,
+            None,
+        );
+        true
     }
 
     /// Whether AcoustID is on; without a way to ask, it counts as on.

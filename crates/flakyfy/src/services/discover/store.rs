@@ -31,8 +31,8 @@ pub struct Pick {
     pub duration: Option<i32>,
     /// The catalog's explicit mark (Deezer's `explicit_content_lyrics`), none when not known.
     pub explicit_content: Option<i32>,
-    /// The library song Discover Weekly fetched for it, once the download landed. Only a song
-    /// with this set is ever trashed, so a song the library already had is never touched.
+    /// The library song an earlier version downloaded for it. Only a song with this set is ever
+    /// trashed. Never set now: the picks go into the cache.
     pub library_id: Option<String>,
     /// The album's release year and genre, when an age or genre setting looked them up.
     pub year: Option<i32>,
@@ -46,6 +46,9 @@ pub struct AccountState {
     /// The week the list was made for (`week_index`), none before the first build.
     pub week: Option<i64>,
     pub built_utc: Option<DateTime<Utc>>,
+    /// When the account was last found to have played too little for a list: looked at again a
+    /// day later.
+    pub waiting_since: Option<DateTime<Utc>>,
     /// Why the last build failed; cleared by a good one. The list stays as it was.
     pub last_error: Option<String>,
     pub list: Vec<Pick>,
@@ -141,6 +144,7 @@ impl DiscoverStore {
             }
             state.week = Some(week);
             state.built_utc = Some(now);
+            state.waiting_since = None;
             state.last_error = None;
             state.due = false;
             state.counts = counts;
@@ -148,12 +152,17 @@ impl DiscoverStore {
         });
     }
 
-    /// A pick's download landed in the library as `id`: noted on the current and last lists.
-    pub fn note_fetched(&self, user: &str, key: &str, id: &str) {
+    /// The account imported these library songs by hand: they are its own now, never trashed.
+    pub fn release(&self, user: &str, ids: &std::collections::HashSet<String>) {
+        let theirs = |pick: &Pick| pick.library_id.as_ref().is_some_and(|id| ids.contains(id));
+        let state = self.get(user);
+        if !state.list.iter().chain(&state.previous).any(theirs) {
+            return;
+        }
         self.update(user, |state| {
             for pick in state.list.iter_mut().chain(state.previous.iter_mut()) {
-                if pick.key == key {
-                    pick.library_id = Some(id.to_string());
+                if theirs(pick) {
+                    pick.library_id = None;
                 }
             }
         });
@@ -176,11 +185,11 @@ impl DiscoverStore {
         }
     }
 
-    /// Records a week the account was not ready for (`why`): asked again next week, and the last
-    /// list stays.
-    pub fn record_waiting(&self, user: &str, week: i64, why: &str) {
+    /// Records that the account was not ready for a list (`why`): looked at again a day later,
+    /// and the last list stays.
+    pub fn record_waiting(&self, user: &str, now: DateTime<Utc>, why: &str) {
         self.update(user, |state| {
-            state.week = Some(week);
+            state.waiting_since = Some(now);
             state.due = false;
             state.last_error = Some(why.to_string());
         });
@@ -195,6 +204,15 @@ impl DiscoverStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A download an earlier version made for a pick.
+    fn fetched(store: &DiscoverStore, user: &str, key: &str, id: &str) {
+        store.update(user, |state| {
+            for pick in state.list.iter_mut().filter(|pick| pick.key == key) {
+                pick.library_id = Some(id.to_string());
+            }
+        });
+    }
 
     fn pick(key: &str, source: &str) -> Pick {
         Pick {
@@ -213,7 +231,7 @@ mod tests {
             vec![pick("one|1", "deezer"), pick("two|2", "deezer")],
             Utc::now(),
         );
-        store.note_fetched("a", "one|1", "42");
+        fetched(&store, "a", "one|1", "42");
         store.record_build("a", 2, vec![pick("three|3", "deezer")], Utc::now());
         let state = store.get("a");
         assert_eq!(state.previous[0].library_id.as_deref(), Some("42"));
@@ -224,18 +242,40 @@ mod tests {
     fn fetched_ids_cover_every_accounts_current_and_last_lists() {
         let store = DiscoverStore::new(None);
         store.record_build("a", 1, vec![pick("one|1", "deezer")], Utc::now());
-        store.note_fetched("a", "one|1", "1");
+        fetched(&store, "a", "one|1", "1");
         store.record_build("a", 2, vec![pick("two|2", "deezer")], Utc::now());
-        store.note_fetched("a", "two|2", "2");
+        fetched(&store, "a", "two|2", "2");
         store.record_build(
             "b",
             2,
             vec![pick("two|2", "deezer"), pick("x|x", "deezer")],
             Utc::now(),
         );
-        store.note_fetched("b", "x|x", "3");
+        fetched(&store, "b", "x|x", "3");
         let ids = store.fetched_ids();
         assert!(ids.contains("1") && ids.contains("2") && ids.contains("3") && ids.len() == 3);
+    }
+
+    #[test]
+    fn a_song_the_account_imported_itself_is_released_from_its_pick() {
+        let store = DiscoverStore::new(None);
+        store.record_build(
+            "a",
+            1,
+            vec![pick("one|1", "deezer"), pick("two|2", "deezer")],
+            Utc::now(),
+        );
+        fetched(&store, "a", "one|1", "1");
+        fetched(&store, "a", "two|2", "2");
+        store.record_build("a", 2, vec![pick("three|3", "deezer")], Utc::now());
+        store.release("a", &["1".to_string()].into());
+        let ids: Vec<Option<String>> = store
+            .get("a")
+            .previous
+            .into_iter()
+            .map(|p| p.library_id)
+            .collect();
+        assert_eq!(ids, [None, Some("2".to_string())]);
     }
 
     #[test]
@@ -257,13 +297,15 @@ mod tests {
     }
 
     #[test]
-    fn a_week_the_account_was_not_ready_for_keeps_its_list_and_is_not_asked_again() {
+    fn an_account_that_was_not_ready_keeps_its_list_and_its_week_stays_open() {
         let store = DiscoverStore::new(None);
         store.record_build("a", 1, vec![pick("x|y", "deezer")], Utc::now());
         store.mark_due("a");
-        store.record_waiting("a", 2, "Waiting for 30 plays in the last 90 days");
+        let now = Utc::now();
+        store.record_waiting("a", now, "Waiting for 30 plays in the last 90 days");
         let state = store.get("a");
-        assert_eq!((state.week, state.due, state.list.len()), (Some(2), false, 1));
+        assert_eq!((state.week, state.due, state.list.len()), (Some(1), false, 1));
+        assert_eq!(state.waiting_since, Some(now));
         assert!(state.last_error.is_some_and(|why| why.contains("30 plays")));
     }
 

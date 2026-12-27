@@ -10,25 +10,15 @@ pub const LIKED_SONGS_NAME: &str = "Liked Songs";
 /// A taste list's comment unless one is set; "{0}" is the list's name.
 pub const TASTE_COMMENT_FORMAT: &str = "Weil du viel {0} hörst";
 
-/// What TasteMixCount, TasteMixSize, TasteRefreshDays and TasteDownloadsPerWeek are held to, for
+/// What TasteMixCount, TasteMixSize, TasteRefreshDays and TasteNewShare are held to, for
 /// the server and for each listener alike.
 pub const TASTE_MIX_COUNTS: RangeInclusive<i32> = 1..=10;
 pub const TASTE_MIX_SIZES: RangeInclusive<i32> = 10..=200;
 pub const TASTE_REFRESH_DAYS: RangeInclusive<i32> = 1..=90;
-pub const TASTE_DOWNLOADS_PER_WEEK: RangeInclusive<i32> = 0..=1000;
+pub const TASTE_NEW_SHARES: RangeInclusive<i32> = 0..=100;
 
-/// Where a taste list's songs come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
-pub enum TasteSource {
-    /// The library, and songs fetched for the list (up to TasteDownloadsPerWeek).
-    #[default]
-    LibraryAndDownload,
-    /// The library only; nothing is fetched.
-    LibraryOnly,
-    /// The genre's charts only; the chart songs not in the library are fetched as for
-    /// LibraryAndDownload.
-    ChartsOnly,
-}
+/// How many listeners' lists may be made at once.
+pub const REFRESHES_AT_ONCE: RangeInclusive<i32> = 1..=10;
 
 /// Genre and decade mixes Flakyfy builds from the library and serves like radio stations: per
 /// listener, read-only, drawn again on a schedule (#54). Nothing is written to Navidrome, so a
@@ -180,30 +170,23 @@ pub struct GeneratedPlaylistSettings {
     /// How many days one draw of the taste lists lasts. Environment variable: TASTE_REFRESH_DAYS
     pub taste_refresh_days: i32,
 
-    /// Where the songs come from: LibraryAndDownload, LibraryOnly or ChartsOnly.
-    /// Environment variable: TASTE_SOURCE
-    pub taste_source: TasteSource,
-
-    /// The most songs fetched for one listener's taste lists in a week. 0 fetches none.
-    /// Environment variable: TASTE_DOWNLOADS_PER_WEEK
-    pub taste_downloads_per_week: i32,
+    /// Percent of a taste list that is new: songs of the genre's charts the listener does not
+    /// have, played from the cache. 0: their library only; 100: the genre's chart only.
+    /// Environment variable: TASTE_NEW_SHARE
+    pub taste_new_share: i32,
 
     /// Plays in the last 90 days before a listener gets taste lists (and Discover Weekly);
     /// below it the library's genre mixes stand in. Environment variable: TASTE_MIN_PLAYS
     pub taste_min_plays: i32,
 
-    /// Average hours a week, over the last 90 days, before songs are fetched for a listener's
-    /// taste lists and Discover Weekly; below it nothing is fetched ahead.
+    /// Average hours a week before the songs Flakyfy picks for a listener (their taste lists' new
+    /// songs, Discover Weekly) are got ahead into the cache; below it they are streamed.
     /// Environment variable: TASTE_ACTIVE_HOURS_PER_WEEK
     pub taste_active_hours_per_week: i32,
 
     /// Percent of a listener's listening a genre needs before it gets a list.
     /// Environment variable: TASTE_CREATE_SHARE
     pub taste_create_share: i32,
-
-    /// ...and the percent it keeps the list down to, so a genre at the edge does not come and go.
-    /// Environment variable: TASTE_REMOVE_SHARE
-    pub taste_remove_share: i32,
 
     /// Different artists a genre needs before it gets a list, so one artist is not a genre.
     /// Environment variable: TASTE_MIN_ARTISTS
@@ -217,6 +200,10 @@ pub struct GeneratedPlaylistSettings {
     /// A taste list's comment; "{0}" is its name. Empty means "Weil du viel {0} hörst".
     /// Environment variable: TASTE_COMMENT_FORMAT
     pub taste_comment_format: String,
+
+    /// How many listeners' lists are made at the same time; the others wait in line.
+    /// Environment variable: MIXES_REFRESHES_AT_ONCE
+    pub refreshes_at_once: i32,
 }
 
 impl Default for GeneratedPlaylistSettings {
@@ -258,15 +245,14 @@ impl Default for GeneratedPlaylistSettings {
             taste_mix_count: 3,
             taste_mix_size: 50,
             taste_refresh_days: 14,
-            taste_source: TasteSource::LibraryAndDownload,
-            taste_downloads_per_week: 30,
+            taste_new_share: 20,
             taste_min_plays: 30,
             taste_active_hours_per_week: 5,
             taste_create_share: 15,
-            taste_remove_share: 10,
             taste_min_artists: 3,
             taste_names: String::new(),
             taste_comment_format: TASTE_COMMENT_FORMAT.to_string(),
+            refreshes_at_once: 2,
         }
     }
 }
@@ -393,9 +379,14 @@ impl GeneratedPlaylistSettings {
             .clamp(*TASTE_REFRESH_DAYS.start(), *TASTE_REFRESH_DAYS.end())
     }
 
-    pub fn effective_taste_downloads_per_week(&self) -> i32 {
-        self.taste_downloads_per_week
-            .clamp(*TASTE_DOWNLOADS_PER_WEEK.start(), *TASTE_DOWNLOADS_PER_WEEK.end())
+    pub fn effective_taste_new_share(&self) -> i32 {
+        self.taste_new_share
+            .clamp(*TASTE_NEW_SHARES.start(), *TASTE_NEW_SHARES.end())
+    }
+
+    pub fn effective_refreshes_at_once(&self) -> usize {
+        self.refreshes_at_once
+            .clamp(*REFRESHES_AT_ONCE.start(), *REFRESHES_AT_ONCE.end()) as usize
     }
 
     pub fn effective_taste_min_plays(&self) -> i32 {
@@ -410,9 +401,10 @@ impl GeneratedPlaylistSettings {
         self.taste_create_share.clamp(1, 100)
     }
 
-    pub fn effective_taste_remove_share(&self) -> i32 {
-        self.taste_remove_share
-            .clamp(0, self.effective_taste_create_share())
+    /// The percent a genre keeps its list down to, two thirds of TasteCreateShare, so a genre at
+    /// the edge does not come and go.
+    pub fn taste_remove_share(&self) -> f64 {
+        f64::from(self.effective_taste_create_share()) * 2.0 / 3.0
     }
 
     pub fn effective_taste_min_artists(&self) -> i32 {
@@ -712,7 +704,7 @@ mod tests {
             taste_mix_count: -1,
             taste_mix_size: 0,
             taste_refresh_days: 0,
-            taste_downloads_per_week: -3,
+            taste_new_share: -3,
             taste_active_hours_per_week: -1,
             ..Default::default()
         };
@@ -721,7 +713,7 @@ mod tests {
                 low.effective_taste_mix_count(),
                 low.effective_taste_mix_size(),
                 low.effective_taste_refresh_days(),
-                low.effective_taste_downloads_per_week(),
+                low.effective_taste_new_share(),
                 low.effective_taste_active_hours_per_week(),
             ),
             (1, 10, 1, 0, 0)
@@ -730,7 +722,7 @@ mod tests {
             taste_mix_count: 99,
             taste_mix_size: 999,
             taste_refresh_days: 999,
-            taste_downloads_per_week: 9999,
+            taste_new_share: 9999,
             taste_active_hours_per_week: 999,
             ..Default::default()
         };
@@ -739,10 +731,10 @@ mod tests {
                 high.effective_taste_mix_count(),
                 high.effective_taste_mix_size(),
                 high.effective_taste_refresh_days(),
-                high.effective_taste_downloads_per_week(),
+                high.effective_taste_new_share(),
                 high.effective_taste_active_hours_per_week(),
             ),
-            (10, 200, 90, 1000, 168)
+            (10, 200, 90, 100, 168)
         );
     }
 
@@ -750,20 +742,20 @@ mod tests {
     fn taste_lists_are_on_with_their_defaults_and_clamped() {
         let defaults = GeneratedPlaylistSettings::default();
         assert!(defaults.taste_mixes);
-        assert_eq!(defaults.taste_source, TasteSource::LibraryAndDownload);
+        assert_eq!(defaults.taste_remove_share(), 10.0);
+        assert_eq!(defaults.effective_refreshes_at_once(), 2);
         assert_eq!(
             (
                 defaults.effective_taste_mix_count(),
                 defaults.effective_taste_mix_size(),
                 defaults.effective_taste_refresh_days(),
-                defaults.effective_taste_downloads_per_week(),
+                defaults.effective_taste_new_share(),
                 defaults.effective_taste_min_plays(),
                 defaults.effective_taste_active_hours_per_week(),
                 defaults.effective_taste_create_share(),
-                defaults.effective_taste_remove_share(),
                 defaults.effective_taste_min_artists(),
             ),
-            (3, 50, 14, 30, 30, 5, 15, 10, 3)
+            (3, 50, 14, 20, 30, 5, 15, 3)
         );
         assert_eq!(
             defaults.taste_comment("Deutschrap"),
@@ -775,14 +767,14 @@ mod tests {
             taste_mix_count: 0,
             taste_mix_size: 9999,
             taste_create_share: 5,
-            taste_remove_share: 50,
+            refreshes_at_once: 0,
             taste_comment_format: "{0".into(),
             taste_names: " Hip-Hop@DACH = Deutschrap ; =x; pop= ;rock=Rock Hits".into(),
             ..Default::default()
         };
         assert_eq!(set.effective_taste_mix_count(), 1);
         assert_eq!(set.effective_taste_mix_size(), 200);
-        assert_eq!(set.effective_taste_remove_share(), 5);
+        assert_eq!(set.effective_refreshes_at_once(), 1);
         assert_eq!(set.taste_comment("Pop"), "Weil du viel Pop hörst");
         assert_eq!(
             set.taste_name_overrides(),
@@ -798,10 +790,10 @@ mod tests {
         assert_eq!(blank.taste_comment("Pop"), "Weil du viel Pop hörst");
 
         let read: GeneratedPlaylistSettings =
-            serde_json::from_str(r#"{"TasteMixes":false,"TasteSource":"ChartsOnly","TasteMixCount":5}"#)
+            serde_json::from_str(r#"{"TasteMixes":false,"TasteNewShare":100,"TasteMixCount":5}"#)
                 .expect("the keys read");
         assert!(!read.taste_mixes);
-        assert_eq!(read.taste_source, TasteSource::ChartsOnly);
+        assert_eq!(read.taste_new_share, 100);
         assert_eq!(read.taste_mix_count, 5);
     }
 

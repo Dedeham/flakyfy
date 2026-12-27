@@ -291,13 +291,28 @@ fn hours_a_week_average_over_the_window() {
 }
 
 #[test]
+fn someone_new_is_averaged_from_their_first_play_over_two_weeks_at_least() {
+    // Thirty hours in their first twenty days: 10.5 a week, not 30 over ninety days.
+    let new: Vec<Play> = (1..=20).map(|day| play("A", "Pop", 5400, day)).collect();
+    assert!((hours_per_week(&new, now(), WINDOW_DAYS) - 10.5).abs() < 1e-9);
+    // Six hours on the first evening are three a week, not forty-two.
+    let evening = [play("A", "Pop", 6 * 3600, 1)];
+    assert!((hours_per_week(&evening, now(), WINDOW_DAYS) - 3.0).abs() < 1e-9);
+    // Plays older than the window never stretch it past the window.
+    let old = [play("A", "Pop", 3600, 400), play("A", "Pop", 90 * 3600, 89)];
+    let hours = hours_per_week(&old, now(), WINDOW_DAYS);
+    assert!((hours - 90.0 / (89.0 / 7.0)).abs() < 1e-9, "{hours}");
+}
+
+#[test]
 fn activity_is_the_default_five_hours_a_week_over_the_rolling_ninety_days() {
     let active = f64::from(defaults().effective_taste_active_hours_per_week());
     // Thirteen five-hour plays in the window: 65 h over 90/7 weeks is just over five a week.
     let mut plays: Vec<Play> = (0..13).map(|i| play("A", "Pop", 5 * 3600, 1 + i * 6)).collect();
     assert!(hours_per_week(&plays, now(), WINDOW_DAYS) >= active);
-    // The oldest rolls out of the window: 60 h is under five a week.
-    plays[12].played_at = now() - TimeDelta::days(WINDOW_DAYS + 1);
+    // A play of the first evening is short: 60 h and a bit is under five a week.
+    plays[12].seconds = 60;
+    plays[12].played_at = now() - TimeDelta::days(WINDOW_DAYS - 1);
     assert!(hours_per_week(&plays, now(), WINDOW_DAYS) < active);
 }
 

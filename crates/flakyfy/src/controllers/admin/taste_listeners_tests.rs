@@ -105,16 +105,13 @@ async fn the_list_holds_listeners_with_the_servers_settings_filled_in() {
     let anna = people.iter().find(|p| p["user"] == "Anna").unwrap();
     assert_eq!(anna["revision"], 0);
     assert_eq!(anna["effective"]["count"], 3);
-    assert_eq!(anna["effective"]["source"], "LibraryAndDownload");
+    assert_eq!(anna["effective"]["newShare"], 20);
     assert_eq!(anna["effective"]["discoverWeekly"], true);
     let bob = people.iter().find(|p| p["user"] == "bob").unwrap();
     assert_eq!(bob["hoursPerWeek"], 7.0);
     assert_eq!(bob["profileReady"], true);
     assert_eq!(body["server"]["size"], 50);
-    assert_eq!(
-        body["sources"],
-        json!(["LibraryAndDownload", "LibraryOnly", "ChartsOnly"])
-    );
+    assert_eq!(body["limits"]["newShare"], json!([0, 100]));
 }
 
 #[tokio::test]
@@ -124,14 +121,14 @@ async fn a_save_keeps_its_choices_and_a_stale_one_is_refused() {
     let (status, body) = put(
         &state,
         "anna",
-        json!({"count": 5, "source": "libraryonly", "pinned": ["Hip-Hop@DACH"], "discoverWeekly": false}),
+        json!({"count": 5, "newShare": 0, "pinned": ["Hip-Hop@DACH"], "discoverWeekly": false}),
     )
     .await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     let row = state.taste_listeners.get("anna").unwrap();
     assert_eq!(row.choices.count, Some(5));
-    assert_eq!(row.choices.source, Some(TasteSource::LibraryOnly));
+    assert_eq!(row.choices.new_share, Some(0));
     assert_eq!(row.choices.pinned, vec!["taste:hip-hop@dach"]);
     assert!(state.taste_listeners.take_due("anna"));
     let seen = row.revision;
@@ -169,8 +166,7 @@ async fn a_save_out_of_range_or_with_an_unknown_genre_is_refused() {
         json!({"count": 11}),
         json!({"size": 5}),
         json!({"refreshDays": 0}),
-        json!({"downloadsPerWeek": 1001}),
-        json!({"source": "Spotify"}),
+        json!({"newShare": 101}),
         json!({"pinned": ["pop@fr"]}),
         json!({"blocked": ["<b>"]}),
         json!({"names": {"pop": "two\nlines"}}),
@@ -297,4 +293,39 @@ async fn a_save_for_someone_navidrome_does_not_have_or_for_no_one_is_refused() {
             .and_then(|row| row.choices.count),
         Some(5)
     );
+}
+
+#[tokio::test]
+async fn a_save_the_disk_refuses_is_an_error_and_not_a_success() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = dir.path().join("config");
+    std::fs::create_dir(&config).unwrap();
+    let state = AppState::for_tests_with(
+        AppSettings::default(),
+        crate::app::TestServices {
+            config_dir: Some(config.clone()),
+            ..Default::default()
+        },
+    );
+    std::fs::remove_dir_all(&config).unwrap();
+    std::fs::write(&config, b"not a folder").unwrap();
+
+    let (status, body) = put(&state, "anna", json!({"count": 5})).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], SAVE_FAILED_WORDS);
+    assert_eq!(state.taste_listeners.get("anna"), None);
+}
+
+#[tokio::test]
+async fn the_queue_is_for_whoever_changes_the_dashboards_settings() {
+    let state = AppState::for_tests(AppSettings::default());
+    let (status, body) = answer(get_queue(State(state.clone()), admin()).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"atOnce": 2, "running": [], "waiting": [], "next": []})
+    );
+    let (status, _) = answer(get_queue(State(state), as_kind(AdminCallerKind::FamilyMember)).await).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use flakyfy_core::settings::generated_playlist::{
-    TASTE_DOWNLOADS_PER_WEEK, TASTE_MIX_COUNTS, TASTE_MIX_SIZES, TASTE_REFRESH_DAYS, TasteSource,
+    TASTE_MIX_COUNTS, TASTE_MIX_SIZES, TASTE_NEW_SHARES, TASTE_REFRESH_DAYS,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,32 +19,22 @@ use tracing::info;
 
 use super::listening::{Scope, scope_of};
 use super::plumbing::{error_json, object_result, ok};
+use super::settings_file::SAVE_FAILED_WORDS;
 use crate::app::AppState;
 use crate::middleware::admin_sign_in_gate::{Caller, caller_of};
 use crate::services::admin::AdminCallerKind;
 use crate::services::family::FamilyService;
-use crate::services::library::taste_listener_store::{self, EffectiveTaste, TasteChoices, bucket_key};
+use crate::services::library::taste_listener_store::{
+    self, EffectiveTaste, NotSaved, TasteChoices, bucket_key,
+};
 
 /// The words a caller who may not see anyone's genres is answered with.
 pub const SIGN_IN_FOR_TASTE: &str = "Sign in with your Navidrome admin account to see each person's genres.";
 
-/// The sources a save may name, as the settings spell them.
-pub const SOURCES: [(&str, TasteSource); 3] = [
-    ("LibraryAndDownload", TasteSource::LibraryAndDownload),
-    ("LibraryOnly", TasteSource::LibraryOnly),
-    ("ChartsOnly", TasteSource::ChartsOnly),
-];
 /// The most pinned, blocked or named genres one person can have.
 const MAX_KEYS: usize = 20;
 const MAX_NAME: usize = 80;
 const MAX_COMMENT: usize = 200;
-
-fn source_name(source: TasteSource) -> &'static str {
-    SOURCES
-        .iter()
-        .find(|(_, s)| *s == source)
-        .map_or("LibraryAndDownload", |(name, _)| name)
-}
 
 fn effective_json(mine: &EffectiveTaste) -> Value {
     json!({
@@ -52,8 +42,7 @@ fn effective_json(mine: &EffectiveTaste) -> Value {
         "count": mine.count,
         "size": mine.size,
         "refreshDays": mine.refresh_days,
-        "source": source_name(mine.source),
-        "downloadsPerWeek": mine.downloads_per_week,
+        "newShare": mine.new_share,
         "autoDownloads": mine.auto_downloads,
         "activeHoursPerWeek": mine.active_hours_per_week,
         "discoverWeekly": mine.discover_weekly,
@@ -131,12 +120,11 @@ async fn listeners_value(state: &AppState, show_profile: bool) -> Value {
     json!({
         "people": people,
         "server": effective_json(&taste_listener_store::effective(None, &settings)),
-        "sources": SOURCES.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         "limits": {
             "count": bounds(&TASTE_MIX_COUNTS),
             "size": bounds(&TASTE_MIX_SIZES),
             "refreshDays": bounds(&TASTE_REFRESH_DAYS),
-            "downloadsPerWeek": bounds(&TASTE_DOWNLOADS_PER_WEEK),
+            "newShare": bounds(&TASTE_NEW_SHARES),
         },
     })
 }
@@ -155,6 +143,15 @@ fn may_edit_taste(caller: &Caller) -> bool {
             AdminCallerKind::Dashboard | AdminCallerKind::NavidromeAdmin | AdminCallerKind::SignInOff
         )
     })
+}
+
+/// `GET /api/admin/mixes/queue`: whose lists are being made, who waits in which order, and who
+/// comes next.
+pub async fn get_queue(State(state): State<AppState>, caller: Caller) -> Response {
+    if !may_edit_taste(&caller) {
+        return error_json(StatusCode::FORBIDDEN, SIGN_IN_FOR_TASTE);
+    }
+    ok(&json!(state.generated_playlists.queue_view()))
 }
 
 /// `GET /api/admin/taste/listeners`: every person, with what was chosen, and what was found for
@@ -176,8 +173,7 @@ struct TasteSave {
     count: Option<i64>,
     size: Option<i64>,
     refresh_days: Option<i64>,
-    source: Option<String>,
-    downloads_per_week: Option<i64>,
+    new_share: Option<i64>,
     auto_downloads: Option<bool>,
     discover_weekly: Option<bool>,
     pinned: Vec<String>,
@@ -215,16 +211,6 @@ fn plain_text(text: &str, most: usize) -> bool {
 
 /// The choices a save asks for, or the words that say what is wrong with it.
 fn choices_of(save: TasteSave) -> Result<TasteChoices, String> {
-    let source = match save.source.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(asked) => Some(
-            SOURCES
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(asked))
-                .map(|(_, source)| *source)
-                .ok_or("Source is LibraryAndDownload, LibraryOnly or ChartsOnly.")?,
-        ),
-    };
     if save.names.len() > MAX_KEYS {
         return Err(format!("Names: at most {MAX_KEYS} genres."));
     }
@@ -250,12 +236,7 @@ fn choices_of(save: TasteSave) -> Result<TasteChoices, String> {
         count: in_range(save.count, &TASTE_MIX_COUNTS, "Lists")?,
         size: in_range(save.size, &TASTE_MIX_SIZES, "Songs per list")?,
         refresh_days: in_range(save.refresh_days, &TASTE_REFRESH_DAYS, "Draw again every")?,
-        source,
-        downloads_per_week: in_range(
-            save.downloads_per_week,
-            &TASTE_DOWNLOADS_PER_WEEK,
-            "Songs fetched a week",
-        )?,
+        new_share: in_range(save.new_share, &TASTE_NEW_SHARES, "New songs")?,
         auto_downloads: save.auto_downloads,
         discover_weekly: save.discover_weekly,
         pinned: keys(&save.pinned, "Always")?,
@@ -293,7 +274,11 @@ pub async fn put_listener(
         Ok(choices) => choices,
         Err(words) => return error_json(StatusCode::BAD_REQUEST, &words),
     };
-    if state.taste_listeners.update_if(&user, revision, choices).is_err() {
+    let saved = state.taste_listeners.update_if(&user, revision, choices);
+    if let Err(NotSaved::Disk(_)) = saved {
+        return error_json(StatusCode::INTERNAL_SERVER_ERROR, SAVE_FAILED_WORDS);
+    }
+    if saved.is_err() {
         let mut latest = listeners_value(&state, show_profile).await;
         latest["error"] = json!("Changed elsewhere just now; showing the latest.");
         return object_result(StatusCode::CONFLICT, &latest);

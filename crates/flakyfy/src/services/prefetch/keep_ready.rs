@@ -1,6 +1,9 @@
 //! Playlists kept ready. For each listener, the playlists they pick, and the ones they play from
 //! most, have their outside songs' previews copied ahead, so any player starts them at once, and
-//! their first songs (and a few at random) fetched as FLAC like a mix kept ready.
+//! their first songs (and a few at random) fetched as FLAC like a mix kept ready. The songs
+//! Flakyfy picked for a listener (their taste lists' new songs, Discover Weekly) are kept ready
+//! whole. A cached song a listener has in a playlist of their own, or played often enough, is
+//! kept for good in the library.
 
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -42,6 +45,8 @@ pub const MOST_PLAYED_LISTS: usize = 3;
 pub const MOST_PLAYED_FLOOR: usize = 3;
 /// The plays that count for most played: those of this long.
 pub const MOST_PLAYED_FOR: Duration = Duration::days(14);
+/// The plays that count toward keeping a cached song for good: those of this long.
+pub const KEEP_PLAYS_FOR: Duration = Duration::days(90);
 /// At most this many new copies start in one pass.
 const NEW_COPIES_PER_PASS: usize = 200;
 /// At most this many songs have a video picked for them in one pass, one at a time, so plays
@@ -165,6 +170,34 @@ pub fn most_played(lists: &[ListSongs], plays: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The outside songs a listener wants for good: those in a playlist of their own, and those they
+/// played at least `after_plays` times (None: plays keep nothing). Each once.
+pub fn wanted_for_good(
+    lists: &[ListSongs],
+    plays: &[String],
+    after_plays: Option<usize>,
+    is_outside: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in plays {
+        *counts.entry(id).or_default() += 1;
+    }
+    let in_playlists = lists
+        .iter()
+        .filter(|list| list.kind == "playlist")
+        .flat_map(|list| list.songs.iter().map(String::as_str));
+    let played = counts
+        .iter()
+        .filter(|(_, plays)| after_plays.is_some_and(|enough| **plays >= enough))
+        .map(|(id, _)| *id);
+    let mut seen = HashSet::new();
+    in_playlists
+        .chain(played)
+        .filter(|id| is_outside(id) && seen.insert(*id))
+        .map(str::to_string)
+        .collect()
+}
+
 /// A seed that stays the same for one list through one week, so the songs a list keeps at random
 /// change once a week, not on every pass.
 pub fn week_seed(list_id: &str, now: DateTime<Utc>) -> u64 {
@@ -200,6 +233,9 @@ pub fn first_and_random(songs: &[String], from_start: usize, at_random: usize, s
 pub trait KeepReadySources: Send + Sync {
     /// The playlists of `user` that can hold outside songs.
     async fn lists(&self, user: &str) -> Vec<ListSongs>;
+    /// The outside songs Flakyfy picked for `user` that are to be ready before they are played:
+    /// none for someone who hardly listens.
+    async fn picks(&self, user: &str) -> Vec<String>;
     /// The song of each play `user` started since `since`, or None when plays are not recorded.
     async fn plays_since(&self, user: &str, since: DateTime<Utc>) -> Option<Vec<String>>;
     /// Whether plays are recorded.
@@ -218,6 +254,8 @@ pub trait KeepReadySources: Send + Sync {
 #[async_trait]
 pub trait KeepFlac: Send + Sync {
     async fn keep_ready(&self, songs: Vec<(String, Vec<String>)>);
+    /// Moves those of `user`'s songs that are in the cache to the library.
+    async fn keep_for_good(&self, user: &str, ids: &[String]) -> usize;
     async fn flac_ready(&self, id: &str) -> bool;
     fn flac_bytes(&self) -> u64;
 }
@@ -226,6 +264,10 @@ pub trait KeepFlac: Send + Sync {
 impl KeepFlac for PrefetchService {
     async fn keep_ready(&self, songs: Vec<(String, Vec<String>)>) {
         PrefetchService::keep_ready(self, songs).await;
+    }
+
+    async fn keep_for_good(&self, user: &str, ids: &[String]) -> usize {
+        PrefetchService::keep_for_good(self, user, ids).await
     }
 
     async fn flac_ready(&self, id: &str) -> bool {
@@ -460,11 +502,27 @@ impl KeepReadyService {
         }
         let now = self.clock.now();
         let count = settings.effective_keep_ready_count();
+        let after_plays = settings.effective_keep_after_plays();
         let mut previews: Vec<String> = Vec::new();
         let mut flac: Vec<(String, Vec<String>)> = Vec::new();
         for user in self.listeners().await {
             let (lists, picks, by_most_played) = self.chosen(&user).await;
-            let mut theirs = Vec::new();
+            let plays = match after_plays {
+                Some(_) => self
+                    .sources
+                    .plays_since(&user, now - KEEP_PLAYS_FOR)
+                    .await
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
+            let good = wanted_for_good(&lists, &plays, after_plays, |id| self.sources.is_outside(id));
+            let kept = self.flac.keep_for_good(&user, &good).await;
+            if kept > 0 {
+                info!("Kept {kept} cached songs of {user} in the library");
+            }
+            // The picks first: they are what the listener opens a list for.
+            let mut theirs = self.sources.picks(&user).await;
+            previews.extend(theirs.iter().cloned());
             for list in lists
                 .iter()
                 .filter(|l| picks.lists.contains(&l.id) || by_most_played.contains(&l.id))
@@ -484,6 +542,8 @@ impl KeepReadyService {
                 ));
                 theirs.extend(first_and_random(&outside, count, count, seed));
             }
+            let mut once = HashSet::new();
+            theirs.retain(|id| once.insert(id.clone()));
             if !theirs.is_empty() {
                 flac.push((user.clone(), theirs));
             }
@@ -693,6 +753,14 @@ impl KeepReadySources for AppKeepReadySources {
         lists
     }
 
+    async fn picks(&self, user: &str) -> Vec<String> {
+        // The plays are read from disk the first time: off the async threads.
+        let (mixes, user) = (Arc::clone(&self.mixes), user.to_string());
+        tokio::task::spawn_blocking(move || mixes.picks_ahead(&user))
+            .await
+            .unwrap_or_default()
+    }
+
     async fn plays_since(&self, user: &str, since: DateTime<Utc>) -> Option<Vec<String>> {
         if !self.listening.recording() {
             return None;
@@ -716,10 +784,13 @@ impl KeepReadySources for AppKeepReadySources {
     }
 
     async fn listeners(&self) -> Vec<String> {
-        let listening = Arc::clone(&self.listening);
-        tokio::task::spawn_blocking(move || listening.people().into_iter().map(|(_, name)| name).collect())
-            .await
-            .unwrap_or_default()
+        let (listening, mixes) = (Arc::clone(&self.listening), Arc::clone(&self.mixes));
+        tokio::task::spawn_blocking(move || {
+            let people = listening.people().into_iter().map(|(_, name)| name);
+            people.chain(mixes.listeners()).collect()
+        })
+        .await
+        .unwrap_or_default()
     }
 
     fn is_outside(&self, id: &str) -> bool {

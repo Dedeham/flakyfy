@@ -88,10 +88,6 @@ fn missing_from(document: &Value) -> Vec<String> {
         if section == "Spotiflac" && document.get("Spotiflac").is_none() {
             continue;
         }
-        // And getting upcoming songs ahead (effective_document_keeps_prefetch).
-        if section == "Prefetch" && document.get("Prefetch").is_none() {
-            continue;
-        }
         // And Listening, once changed from its defaults or saved.
         if section == "Listening" && document.get("Listening").is_none() {
             continue;
@@ -619,19 +615,10 @@ async fn saving_another_setting_keeps_mornyes_row() {
     assert_eq!(mornye_row_of(&app).await["detail"], "Mornye 1.0.5");
 }
 
-/// With Prefetch at its defaults neither document lists it, so the settings answers stay as they
-/// were; once it is on (or saved in settings.json) both list every Prefetch property.
+/// Prefetch is on by default, and both documents always list every one of its properties.
 #[tokio::test]
 async fn effective_document_keeps_prefetch() {
-    let (_, off) = factory();
-    for path in ["/api/admin/settings", "/api/admin/raw-config"] {
-        let document = get(&off, path).await.json();
-        assert!(document.get("Prefetch").is_none(), "{path}");
-    }
-
-    let mut settings = factory_settings();
-    settings.prefetch.enabled = true;
-    let on = app(AppState::for_tests(settings));
+    let (_, on) = factory();
     for path in ["/api/admin/settings", "/api/admin/raw-config"] {
         let document = get(&on, path).await.json();
         assert_eq!(document["Prefetch"]["Enabled"], Value::Bool(true), "{path}");
@@ -741,12 +728,11 @@ async fn settings_list_the_taste_lists_on_with_their_defaults() {
         assert_eq!(mixes["TasteMixCount"], 3, "{path}");
         assert_eq!(mixes["TasteMixSize"], 50, "{path}");
         assert_eq!(mixes["TasteRefreshDays"], 14, "{path}");
-        assert_eq!(mixes["TasteSource"], "LibraryAndDownload", "{path}");
-        assert_eq!(mixes["TasteDownloadsPerWeek"], 30, "{path}");
+        assert_eq!(mixes["TasteNewShare"], 20, "{path}");
+        assert_eq!(mixes["RefreshesAtOnce"], 2, "{path}");
         assert_eq!(mixes["TasteMinPlays"], 30, "{path}");
         assert_eq!(mixes["TasteActiveHoursPerWeek"], 5, "{path}");
         assert_eq!(mixes["TasteCreateShare"], 15, "{path}");
-        assert_eq!(mixes["TasteRemoveShare"], 10, "{path}");
         assert_eq!(mixes["TasteMinArtists"], 3, "{path}");
         assert_eq!(mixes["TasteNames"], "", "{path}");
         assert_eq!(mixes["TasteCommentFormat"], "Weil du viel {0} hörst", "{path}");
@@ -1384,7 +1370,7 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     // GeneratedPlaylists:TasteMixes to :TasteCommentFormat, then the Music Graph's six
     // RadioSources keys, listed last,
     // then Metadata:LyricsBesideDownloads beside Metadata:FetchLyrics.
-    assert_eq!(rows.len(), 238);
+    assert_eq!(rows.len(), 237);
     assert!(!rows.iter().any(|r| {
         r["Key"]
             .as_str()
@@ -1431,11 +1417,8 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     assert_eq!(rows[218]["Key"], "LibraryActions:YoutubeUnsureAutoReplace");
     assert_eq!(row("LibraryActions:YoutubeUnsureAutoReplace")["IsSecret"], false);
     assert_eq!(rows[219]["Key"], "GeneratedPlaylists:TasteMixes");
-    assert_eq!(rows[231]["Key"], "GeneratedPlaylists:TasteCommentFormat");
-    assert_eq!(
-        row("GeneratedPlaylists:TasteSource")["Value"],
-        "LibraryAndDownload"
-    );
+    assert_eq!(rows[229]["Key"], "GeneratedPlaylists:TasteCommentFormat");
+    assert_eq!(rows[230]["Key"], "GeneratedPlaylists:RefreshesAtOnce");
     assert_eq!(row("GeneratedPlaylists:TasteNames")["IsSecret"], false);
     for (offset, key) in [
         "RadioSources:OpenMusicGraph",
@@ -1448,7 +1431,7 @@ async fn config_sources_masks_secrets_and_shows_lists() {
     .into_iter()
     .enumerate()
     {
-        assert_eq!(rows[232 + offset]["Key"], key);
+        assert_eq!(rows[231 + offset]["Key"], key);
         assert_eq!(row(key)["IsSecret"], false, "{key}");
     }
     assert_eq!(row("Subsonic:CoverBadge")["IsSecret"], false);

@@ -3251,7 +3251,7 @@ impl Radio {
             .with_recommendations(recommendations.clone()),
         );
         // Each listener's taste choices from the dashboard: their taste lists, whether they get
-        // Discover Weekly, and whether its songs are fetched for them.
+        // Discover Weekly, and whether their picks are got ahead.
         generated_playlists.use_taste_listeners(stores.taste_listeners.clone());
         {
             let (listeners, settings) = (stores.taste_listeners.clone(), settings.clone());
@@ -4620,11 +4620,8 @@ impl AppState {
             Some(clients.music_brainz.clone()),
         );
         imports.register_workers(&workers);
-        // Discover Weekly picks are fetched through the import trickle, into the library.
+        // Discover Weekly never trashes a song someone imported by hand.
         radio.discover.use_queue(imports.trickle.queue());
-        // Songs for the taste lists of active listeners too, each into the listener's own library.
-        radio.generated_playlists.use_taste_queue(imports.trickle.queue());
-        imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
             &navidrome,

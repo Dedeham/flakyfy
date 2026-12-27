@@ -109,6 +109,9 @@ pub struct TasteMix {
     pub rule: String,
     #[serde(deserialize_with = "null_as_default")]
     pub songs: Vec<String>,
+    /// The keys of the new songs the list has offered, oldest first: a later draw offers others.
+    #[serde(deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
+    pub offered: Vec<String>,
 }
 
 /// One artist mix as stored: the artist's name, when it first became a mix, and the songs of
@@ -197,11 +200,11 @@ pub fn kinds_of(
     // Only when on, so kinds saved with the taste lists off still compare equal.
     if taste_mixes_on(settings) {
         kinds.push_str(&format!(
-            ",taste{}x{}d{}s{}",
+            ",taste{}x{}d{}n{}",
             settings.effective_taste_mix_count(),
             settings.effective_taste_mix_size(),
             settings.effective_taste_refresh_days(),
-            settings.taste_source as i32
+            settings.effective_taste_new_share()
         ));
     }
     kinds

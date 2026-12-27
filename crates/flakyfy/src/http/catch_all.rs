@@ -225,6 +225,9 @@ pub fn is_flakyfy_owned(endpoint: &str) -> bool {
         || lower == "favicon.ico"
         || lower == "family"
         || lower.starts_with("family/")
+        || lower == "player"
+        || lower.starts_with("player/")
+        || lower.starts_with("brand/")
         || lower == "api/family"
         || lower.starts_with("api/family/")
 }

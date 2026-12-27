@@ -2408,11 +2408,9 @@ pub(crate) fn draws_its_own_marks(call: &SubsonicCall) -> bool {
 
 /// [`draws_its_own_marks`] over the request's parameters (`DrawsItsOwnMarks`).
 pub(crate) fn draws_its_own_marks_in(parameters: &flakyfy_subsonic::Parameters) -> bool {
-    parameters
-        .get("c")
-        .map_or("", String::as_str)
-        .trim()
-        .eq_ignore_ascii_case("Octo")
+    crate::services::common::star_on_arrival::StarOnArrival::is_flakyfy_app(
+        parameters.get("c").map(String::as_str),
+    )
 }
 
 /// Returns a 200 response with the Flakyfy placeholder JPEG. Used in every code path that

@@ -5,6 +5,7 @@
   "signInOff": false,
   "navidromeSet": false,
   "install": "docker",
+  "startupMode": "navidrome",
   "recoveryHint": {
     "logCommand": "docker logs flakyfy",
     "catCommand": "docker exec flakyfy cat /app/config/admin-recovery-code",

@@ -1,0 +1,7 @@
+<!-- Flakyfy's wave, lit from behind, for the sign-in pages. The same path as the logo's. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="868" height="720" viewBox="75 152 868 720">
+  <defs>
+    <linearGradient id="w" gradientUnits="userSpaceOnUse" x1="0" y1="190" x2="0" y2="830"><stop offset="0" stop-color="#5cd9c2"/><stop offset="0.5" stop-color="#22c3a6"/><stop offset="1" stop-color="#0b6b5b"/></linearGradient>
+  </defs>
+  <path d="M110 512 C156 458.67 178 458.67 224 512 C270 672 292 672 338 512 C384 192 406 192 452 512 C498 912 520 912 566 512 C612 192 634 192 680 512 C726 672 748 672 794 512 C840 458.67 862 458.67 908 512" fill="none" stroke="url(#w)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

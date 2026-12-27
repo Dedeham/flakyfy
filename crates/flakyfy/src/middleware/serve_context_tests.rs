@@ -353,6 +353,14 @@ fn the_exclusion_list_is_the_reviewed_one() {
             "scrobble",
             "importFile",
             "importText",
+            "octoConnectEvents",
+            "octoConnectDevices",
+            "octoConnectState",
+            "octoConnectCommand",
+            "octoConnectAck",
+            "octoConnectTransfer",
+            "octoConnectLeave",
+            "octoConnectResume",
         ]
     );
     assert_eq!(

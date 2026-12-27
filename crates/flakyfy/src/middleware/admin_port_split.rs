@@ -54,7 +54,7 @@ fn redirect_host(host: &str) -> Option<&str> {
 }
 
 /// What the layer needs to know: the dashboard's port (0: no split) and Flakyfy's main port when
-/// it is known, which the admin port sends Family pages to.
+/// it is known, which the admin port sends Family pages and the web player to.
 #[derive(Debug, Clone, Copy)]
 pub struct PortSplit {
     pub admin: u16,
@@ -62,7 +62,7 @@ pub struct PortSplit {
 }
 
 /// The answer when the request is on the wrong port for its path: a redirect to the dashboard,
-/// a redirect of a Family page (GET or HEAD, `target` with its query) to the same `host` on the
+/// a redirect of a Family page or the web player (GET or HEAD, `target` with its query) to the same `host` on the
 /// main port when that is known, or a bare 404. None when it may go on.
 pub fn refuse(
     target: &str,
@@ -91,7 +91,7 @@ pub fn refuse(
         return None;
     }
     let mut res = Response::new(Body::empty());
-    if on_admin_port && read_only && has_prefix(path, "/family") {
+    if on_admin_port && read_only && (has_prefix(path, "/family") || has_prefix(path, "/player")) {
         let location = split
             .main
             .zip(host.and_then(redirect_host))
@@ -243,6 +243,11 @@ mod tests {
             go("/family/", true, 5275, split, Some("nas.local")),
             to("http://nas.local:5274/family/")
         );
+        assert_eq!(
+            go("/player/", true, 5275, split, lan),
+            to("http://192.0.2.10:5274/player/")
+        );
+        assert_eq!(go("/players", true, 5275, split, lan), Some((404, None)));
         assert_eq!(go("/family/", false, 5275, split, lan), Some((404, None)));
         let unknown = PortSplit {
             admin: 5275,

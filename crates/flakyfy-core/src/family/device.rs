@@ -86,6 +86,9 @@ pub fn app_label(client: &str, user_agent: &str) -> String {
         }
         return "Octo".to_string();
     }
+    if client.eq_ignore_ascii_case("FlakyfyWeb") {
+        return "Flakyfy web player".to_string();
+    }
     let lower = client.to_ascii_lowercase();
     if let Some((key, name)) = KNOWN_CLIENTS.iter().find(|(key, _)| lower.starts_with(key)) {
         return match version_in(user_agent, key) {

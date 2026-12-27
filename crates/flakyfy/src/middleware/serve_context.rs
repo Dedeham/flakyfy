@@ -24,6 +24,7 @@ use super::client_address::ClientAddress;
 use super::family_gate::{GateReading, body_limit, gate_path};
 use crate::app::AppState;
 use crate::controllers::subsonic::action_helpers::native_username;
+use crate::services::common::star_on_arrival::StarOnArrival;
 use crate::services::family::{FamilyCaller, family_caller};
 use crate::services::prefetch::convert_rules::GateClient;
 use crate::services::prefetch::held_files::{HeldFiles, ServeInputs};
@@ -39,6 +40,14 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("scrobble", "answers with no rows"),
     ("importFile", "takes an upload"),
     ("importText", "takes an upload"),
+    ("octoConnectEvents", "answers with devices, not rows"),
+    ("octoConnectDevices", "answers with devices, not rows"),
+    ("octoConnectState", "answers with devices, not rows"),
+    ("octoConnectCommand", "answers with devices, not rows"),
+    ("octoConnectAck", "answers with devices, not rows"),
+    ("octoConnectTransfer", "answers with devices, not rows"),
+    ("octoConnectLeave", "answers with devices, not rows"),
+    ("octoConnectResume", "answers with devices, not rows"),
 ];
 
 /// Paths with no song rows, or a sign-in of their own.
@@ -90,7 +99,7 @@ impl ServeContext {
         ServeInputs {
             user,
             caller: self.family.as_ref(),
-            octo_app: self.client.trim().eq_ignore_ascii_case("Octo"),
+            octo_app: StarOnArrival::is_flakyfy_app(Some(&self.client)),
             prefetch_on: settings.prefetch.enabled,
             lossless: self.held.lossless(),
             client: GateClient::of(&self.client, &self.user_agent),

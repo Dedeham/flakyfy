@@ -159,6 +159,23 @@ pub const REST_ENDPOINTS: &[(&str, EndpointClass)] = &[
     ("setLyricsChoice", LibraryWrite),
     ("setStreamVersion", LibraryWrite),
     ("testPing", Read),
+    // Linking Last.fm or ListenBrainz from the web player: refused with the reason, for everyone.
+    ("getScrobbleLinks", Read),
+    ("linkLastFm", Read),
+    ("unlinkLastFm", Read),
+    ("linkListenBrainz", Read),
+    ("unlinkListenBrainz", Read),
+    ("getDashboardAddress", Admin),
+    // Flakyfy Connect (`octoConnect`): only the caller's own devices; any song a command starts
+    // still streams through the audio gate on the device that plays it.
+    ("octoConnectEvents", Read),
+    ("octoConnectDevices", Read),
+    ("octoConnectState", Read),
+    ("octoConnectCommand", Read),
+    ("octoConnectAck", Read),
+    ("octoConnectTransfer", Read),
+    ("octoConnectLeave", Read),
+    ("octoConnectResume", Read),
     // Flakyfy Family (`octoFamily`): each checks the caller's own rights.
     ("getFamily", Read),
     ("setFamilyQuality", Read),

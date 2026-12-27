@@ -239,6 +239,10 @@ impl StaticAssets {
         files.sort();
         for path in files {
             let Ok(rel) = path.strip_prefix(dir) else { continue };
+            if is_web_test_file(rel) {
+                debug!("Not serving {}: it is a test file", path.display());
+                continue;
+            }
             let segments: Vec<String> = rel
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -301,6 +305,10 @@ impl StaticAssets {
             .iter()
             .find(|a| a.url_path == url_path)
             .map(|a| a.as_ref())
+    }
+
+    pub fn get_arc(&self, url_path: &str) -> Option<Arc<StaticAsset>> {
+        self.assets.iter().find(|a| a.url_path == url_path).cloned()
     }
 
     /// One GET (and so HEAD) route per file, and the Family pages at their short addresses.
@@ -416,6 +424,19 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+/// A web UI test, never served: any file under a `tests` folder, or any `*.test.mjs` file.
+/// `rel` is the path below the static root.
+pub(crate) fn is_web_test_file(rel: &Path) -> bool {
+    let mut parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let Some(file) = parts.pop() else {
+        return false;
+    };
+    file.ends_with(".test.mjs") || parts.iter().any(|dir| dir == "tests")
 }
 
 /// A file or directory name that can be a route literal as it stands.
@@ -738,6 +759,12 @@ pub fn serve(asset: &StaticAsset, method: &Method, headers: &HeaderMap) -> Respo
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if asset.url_path == "/player/sw.js" {
+        h.insert(
+            header::HeaderName::from_static("service-worker-allowed"),
+            HeaderValue::from_static("/player"),
+        );
+    }
     if let Some(e) = encoding {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static(e.name()));
     }
@@ -776,6 +803,35 @@ fn bare(status: StatusCode, content_range: Option<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_player_is_served_without_its_tests() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/wwwroot");
+        let mut assets = StaticAssets::default();
+        assets.add_dir(&root.join("player"), "/player");
+        assets.add_dir(&root.join("brand"), "/brand");
+        for url in [
+            "/player/index.html",
+            "/player/app.js",
+            "/player/sw.js",
+            "/brand/wave-backlit.svg",
+        ] {
+            assert!(assets.get(url).is_some(), "{url}");
+        }
+        assert!(!assets.assets.iter().any(|a| a.url_path.contains("test")));
+        let worker = serve(
+            assets.get("/player/sw.js").unwrap(),
+            &Method::GET,
+            &HeaderMap::new(),
+        );
+        assert_eq!(worker.headers()["service-worker-allowed"], "/player");
+        let script = serve(
+            assets.get("/player/app.js").unwrap(),
+            &Method::GET,
+            &HeaderMap::new(),
+        );
+        assert!(!script.headers().contains_key("service-worker-allowed"));
+    }
 
     #[test]
     fn byte_ranges_are_normalized() {

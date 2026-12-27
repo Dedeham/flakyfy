@@ -154,10 +154,30 @@ Flakyfy, Navidrome and slskd run as root in their containers, so the files in th
 
 </details>
 
+## Web player
+
+Flakyfy has its own player in the browser: open `http://<your-server>:5274/player/` (or **Open web
+player** in the dashboard's side bar) and sign in with your Navidrome name and password. Nothing
+to install; on a phone, **Add to Home Screen** makes it an app of its own.
+
+It has your library, playlists, favorites, search with songs found online, radio, lyrics, an
+equalizer and a queue. A song you don't own streams at once, and hearting it adds it to your library, as
+in any other app. The bare address still opens Navidrome's own page.
+
+**Flakyfy Connect** is the Devices button: it lists your other open players signed in with the same
+account (this web player, and the Octo apps), controls one from another, moves the music between
+them, and picks up where another device stopped. It shows only your own devices. Behind a reverse
+proxy, the event stream `/rest/octoConnectEvents` needs a read timeout above 20 seconds.
+
+The player is [Octo](https://github.com/winters27/octo)'s, under GPL-3.0, with Flakyfy's name and
+colors. The mobile and desktop apps it links to are Octo's own, and work with Flakyfy.
+
 ## Compatible apps
 
 | Works | App | Platform |
 |---|---|---|
+| ✅ | Flakyfy web player (`/player/`) | any browser |
+| ✅ | [Octo apps](https://github.com/winters27/octo-player) | Android, iPhone, desktop |
 | ✅ | [Feishin](https://github.com/jeffvli/feishin) | desktop |
 | ✅ | [Supersonic](https://github.com/dweymouth/supersonic) | desktop |
 | ✅ | [Sublime Music](https://github.com/sublime-music/sublime-music) | Linux |
@@ -1414,6 +1434,9 @@ Flakyfy hijacks these endpoints; everything else proxies to Navidrome unchanged:
 | `getLyricsCandidates`, `setLyricsChoice` | the `octoLyrics` extension: every lyrics entry for a song, and pinning one, hiding lyrics, or going back to automatic |
 | `getStreamVersions`, `setStreamVersion` | the `octoStreamVersions` extension: the YouTube videos a song found online can stream from (title, channel, length and kind, the one playing marked with who picked it), and choosing the one it plays for everyone on the server, on every device and in every app, from each play's next start; `video=auto` goes back to Flakyfy's own pick. A play already under way keeps its video to its end. A family's Listener and Kid accounts cannot choose (error 50); while the chooser's own heart or request of the song is being added to their library, its version waits until that finishes |
 | `getStreamVersionChanges` | the `octoStreamVersionChanges` extension: the songs found online whose chosen version changed after a cursor (`epoch`, `since`), with every id each has, so an app drops its saved copies of them; `complete: false` means drop every saved song found online |
+| `octoConnectEvents`, `octoConnectDevices`, `octoConnectState`, `octoConnectCommand`, `octoConnectAck`, `octoConnectTransfer`, `octoConnectLeave`, `octoConnectResume` | the `octoConnect` extension 1 and 2 (Flakyfy Connect): the caller's own open devices, controlling one from another, moving playback, and picking up where another stopped. JSON only, with the `X-Octo-Device-Id` header |
+| `getDashboardAddress` | for the web player: whether the dashboard has a port of its own, and which. Navidrome admins only (error 50 for others) |
+| `getScrobbleLinks`, `linkLastFm`, `unlinkLastFm`, `linkListenBrainz`, `unlinkListenBrainz` | refused with `octoCode` `scrobble-links-not-octo`: Last.fm and ListenBrainz are linked on the dashboard |
 | `getLibraryActions`, `libraryAction`, `getLibraryTrash` | the `octoLibraryActions` extension: what the caller may do to library files, removing one song the way the Delete playlist does, putting it back, and the tag, album and cover fixes of Library health |
 | `getAcquisitions`, `getAcquisition`, `clearAcquisitions` | the `octoAcquisitions` extension: the caller's downloads; version 2 adds each one's log and clearing finished ones; version 4 adds `keepAnyway: true` on a row the caller may keep anyway (a song held while AcoustID is off, or a hearted album's held tracks; only for someone waiting in its hold, and dropped once they asked), and `heldTracks` (how many tracks a hearted album's row holds: the button reads Keep these anyway at 2 or more, else Keep anyway); each is left out otherwise; version 5: a done row carries `libraryId` whenever Navidrome showed its file while Flakyfy watched for it after the import (looked for by the file's own artist and title, then the request's), and null otherwise, so an app keeps its own match for that; version 6: a row carries `removable: true` while the caller has a heart on it that can be taken back (a song's or a hearted album's row that still waits; never a replacement, a picked copy, a play, a request or a finished row), left out otherwise |
 | `keepAcquisitionAnyway` | `octoAcquisitions` 4, by the row's `key`: keeps a held row for the caller (a song keeps the version they heard, a hearted album lands its held tracks, each marked "kept by you, version not proven", and a copy proven later still replaces it). It acts for the caller alone: a hearted album's held tracks land in the caller's library, and stay held for the others who hearted it. It answers a plain `ok` only once the keep is saved, so a restart in the middle still finishes it. An admin may add `user` to keep for someone. Errors: 10 for a missing `key`, and "Name the person whose copy to keep" for an admin who named nobody on a row others wait in; 50 "Only someone who hearted this can keep it" for someone the row is not theirs; 70 "Nothing is waiting to be kept" when nothing waits for the caller (or, for the admin, nothing waits at all) |
@@ -1425,7 +1448,7 @@ Flakyfy hijacks these endpoints; everything else proxies to Navidrome unchanged:
 | `setChartCountry`, `pinChartCountry` | `octoTopSongs` 3: the caller's own chart country (`country`, or `auto` to follow the server's), and pinning (`pinned=true` or `1`) or unpinning (`pinned=false` or `0`) one more `country`, at most 3; error 10 for a country Apple does not have, error 0 while two other countries are already loading for the caller, which frees as they finish; each answers like `getCharts`, which then says the caller's `setting`, `pinned`, the `serverCountry`, Apple's `countries` and `maxPinned` |
 | `getPlace` | the `octoPlaces` extension, for the apps' Live radio near you: a postal code (`code` and `country`, any case or spacing, `UK` for `GB`; a full UK, Canadian or Dutch code finds the part GeoNames keeps, and a ZIP+4 its five digits), a city (`name`, optional `state` by name or code, and `country`; of the towns with that name, and that state when one is sent, the one with the most postal codes, at the postal code nearest its others) or a coordinate (`latitude` and `longitude` in decimal degrees: the nearest place within 30 km), in that order when several are sent, answered as `place` with `code`, `name`, `state` (when known), `country`, `latitude` and `longitude` (2 decimals). Error 70 for a place Flakyfy does not know, error 10 for missing parameters or coordinates that are not decimal degrees. Answered from GeoNames' postal codes, built into the image; nothing is sent anywhere |
 | `/api/artist/{id}`, `/api/album?artist_id=` | Navidrome's own API, for clients that use it (Feishin): an outside artist's page and its albums |
-| `getOpenSubsonicExtensions` | Navidrome's list plus `octoAcquisitions` 1 to 6, `octoLyrics` (while lyrics lookups are on), `octoLibraryActions` (while library actions are on), `octoTopSongs` 1 to 3 (while search discovery is on), `octoImports`, `octoRadioSources` (while radio can answer: radio songs carry `octoSuggestedBy`), `octoPlaces` (while the place data can be read, so an app without it keeps to its own lookup), `octoStreamVersions` (for every account but a family's Listener and Kid accounts), `octoStreamVersionChanges` and `songLyrics` 1 and 2 |
+| `getOpenSubsonicExtensions` | Navidrome's list plus `octoConnect` 1 and 2, `octoAcquisitions` 1 to 6, `octoLyrics` (while lyrics lookups are on), `octoLibraryActions` (while library actions are on), `octoTopSongs` 1 to 3 (while search discovery is on), `octoImports`, `octoRadioSources` (while radio can answer: radio songs carry `octoSuggestedBy`), `octoPlaces` (while the place data can be read, so an app without it keeps to its own lookup), `octoStreamVersions` (for every account but a family's Listener and Kid accounts), `octoStreamVersionChanges` and `songLyrics` 1 and 2 |
 
 ### Soulseek download details
 
@@ -1537,6 +1560,7 @@ Project layout:
 | `crates/flakyfy-media/` | tags (lofty), audio checks, list covers |
 | `crates/flakyfy-subsonic/` | request parsing, response building |
 | `app/wwwroot/admin/` | the admin UI (vanilla JS, hand-rolled CSS, no build step) |
+| `app/wwwroot/player/`, `app/wwwroot/brand/` | the web player and its sign-in look, from Octo (vanilla JS, no build step) |
 | `yt-dlp-shim/` | Python/Flask sidecar (~200 lines) |
 | `sonic/` | flakyfy-sonic, the Sounds alike and transition profile reader (Rust) |
 

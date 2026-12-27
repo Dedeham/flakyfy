@@ -26,7 +26,7 @@ use crate::services::subsonic::CredentialVerdict;
 
 /// Endpoints whose answers are never song lists, the hearts' own, which say it themselves, and
 /// the imports, whose bodies are a whole file or list.
-const UNMARKED: &[&str] = &[
+pub(crate) const UNMARKED: &[&str] = &[
     "stream",
     "download",
     "getcoverart",
@@ -38,6 +38,14 @@ const UNMARKED: &[&str] = &[
     "getstarred2",
     "importfile",
     "importtext",
+    "octoconnectevents",
+    "octoconnectdevices",
+    "octoconnectstate",
+    "octoconnectcommand",
+    "octoconnectack",
+    "octoconnecttransfer",
+    "octoconnectleave",
+    "octoconnectresume",
 ];
 
 pub async fn heart_marks(State(state): State<AppState>, request: Request, next: Next) -> Response {

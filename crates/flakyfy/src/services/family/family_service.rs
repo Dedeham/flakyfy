@@ -1167,6 +1167,7 @@ impl FamilyService {
         if existing.is_some() {
             // The account's old sign-ins on the Family page stop too.
             state.browse_sessions.revoke_user(&member.username);
+            state.connect.revoke_user(&member.username);
         }
         member.username = member.username.trim().to_string();
         state.family_store.upsert_member(member.clone());
@@ -1374,6 +1375,7 @@ impl FamilyService {
         drop(repairs);
         state.family_request_service.close_member(&member.username).await;
         state.family_saved.remove_user(&member.username);
+        state.connect.purge_user(&member.username);
         if kept.is_some() {
             // Only Family page sign-ins belong to the family; any other of theirs stays.
             state.browse_sessions.revoke_family_user(&member.username);
@@ -1559,6 +1561,7 @@ impl FamilyService {
     fn sign_out_everywhere(&self, state: &AppState, username: &str) {
         state.family_store.drop_web_sessions(username);
         state.browse_sessions.revoke_user(username);
+        state.connect.revoke_user(username);
         state.last_fm_radio_stream_sessions.revoke_user(username);
         self.handover.end_user(username);
         state.family_store.drop_invites(username);
@@ -1644,6 +1647,7 @@ impl FamilyService {
         if !own && !(as_manager && a_members) {
             return Err(FamilyError::NotFound("There is no such device.".into()));
         }
+        state.connect.revoke_device(&device.username, &device.id);
         if !state.family_store.remove_device(&device.id) {
             state.family_store.forget_detected(&device.id);
         }

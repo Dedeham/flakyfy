@@ -152,6 +152,8 @@ pub async fn get_open_subsonic_extensions(State(state): State<AppState>, req: Re
     reply = flakyfy_subsonic::subsonic_response_builder::with_stream_versions_extensions(
         reply, &format, may_pick,
     );
+    // Flakyfy Connect is always on: each person's own devices only.
+    reply = flakyfy_subsonic::subsonic_response_builder::with_connect_extension(reply, &format);
     if capped && let Some(body) = audio_gate::without_extension(&reply.body, format == "json", "transcoding")
     {
         reply.body = body;

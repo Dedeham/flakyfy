@@ -140,6 +140,8 @@ pub struct StarOnArrival {
 impl StarOnArrival {
     /// What Flakyfy's own apps send as c. Their star is the Add button: a copy, not a like.
     pub const FLAKYFY_APP_CLIENT: &'static str = "Octo";
+    /// What Flakyfy's own web player sends as c: it shows and stars songs as the apps do.
+    pub const WEB_PLAYER_CLIENT: &'static str = "FlakyfyWeb";
 
     pub fn new(
         tracker: Arc<AcquisitionTracker>,
@@ -188,7 +190,10 @@ impl StarOnArrival {
     }
 
     pub fn is_flakyfy_app(client: Option<&str>) -> bool {
-        client.is_some_and(|c| eq_ignore_case(c.trim(), Self::FLAKYFY_APP_CLIENT))
+        client.is_some_and(|c| {
+            eq_ignore_case(c.trim(), Self::FLAKYFY_APP_CLIENT)
+                || eq_ignore_case(c.trim(), Self::WEB_PLAYER_CLIENT)
+        })
     }
 
     /// How many sign-ins are held.

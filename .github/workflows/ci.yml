@@ -202,10 +202,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Syntax check
-        run: for f in app/wwwroot/admin/*.js app/wwwroot/family/*.js; do node --check "$f"; done
+        run: for f in app/wwwroot/admin/*.js app/wwwroot/family/*.js app/wwwroot/player/*.js app/wwwroot/brand/*.js; do node --check "$f"; done
 
       - name: Dashboard tests
         run: node --test app/wwwroot/admin/tests/*.test.mjs
+
+      - name: Web player tests
+        run: node --test app/wwwroot/player/tests/*.test.mjs
 
   # Flakyfy's Mornye image (mornye/) adds a launcher and an assist helper to Mornye's published
   # image; compose builds it on the server. The helper's rules (the token, which of Mornye's

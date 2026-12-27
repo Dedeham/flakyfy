@@ -223,6 +223,8 @@ impl Deref for AppState {
 
 /// The services.
 pub struct AppInner {
+    /// Flakyfy Connect: each person's open devices, and moving playback between them.
+    pub connect: Arc<crate::services::connect::ConnectHub>,
     /// How long the Subsonic calls take, for the Performance page.
     pub request_stats: Arc<RequestStats>,
     /// The live settings: every section typed, and the raw configuration by key.
@@ -4668,11 +4670,23 @@ impl AppState {
             let keep_ready = keep_ready.clone();
             workers.register("KeepReady", move |stopping| keep_ready.clone().run(stopping));
         }
+        let connect_places = Arc::new(crate::services::connect::FilePlaceStore::new(
+            config_dir.join("connect-places.json"),
+        ));
+        let connect = Arc::new(crate::services::connect::ConnectHub::with_places(
+            crate::services::connect::ConnectHub::max_streams_from_env(),
+            connect_places.clone(),
+            crate::services::connect::wall_clock(),
+        ));
+        workers.register("ConnectPlaces", move |token| {
+            connect_places.clone().run_flusher(token)
+        });
         // The app's own stop, which the downloads' tracker reads: a stop decides no row.
         let lifetime = CancellationToken::new();
         acquisition.acquisition_tracker.use_stop(lifetime.clone());
         let inner = AppInner {
             request_stats: Arc::default(),
+            connect,
             settings_writer,
             restart_tracker: Arc::new(restart_tracker),
             settings,
@@ -5271,6 +5285,11 @@ impl AppState {
         acquisition.acquisition_tracker.use_stop(lifetime.clone());
         let inner = AppInner {
             request_stats: Arc::default(),
+            connect: Arc::new(crate::services::connect::ConnectHub::with_places(
+                crate::services::connect::ConnectHub::max_streams_from_env(),
+                crate::services::connect::MemoryPlaceStore::new(),
+                crate::services::connect::wall_clock(),
+            )),
             restart_tracker,
             settings,
             settings_writer,

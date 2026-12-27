@@ -584,6 +584,11 @@ function showSpot(spot) {
 // ── end Folds
 window.addEventListener('popstate', followHash);
 window.addEventListener('hashchange', followHash);
+// The hash names the page on show, so the skip link moves the focus itself.
+document.getElementById('skip-link')?.addEventListener('click', e => {
+  e.preventDefault();
+  document.getElementById('content').focus();
+});
 // The #pane in the address on load is honoured at Boot, once every pane's loader exists.
 
 // ── Page views

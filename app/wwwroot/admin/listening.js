@@ -336,7 +336,7 @@
       state.layout = 'locked';
       rangeSeg.hidden = true;
       body.innerHTML = `
-        <section class="ls-panel ls-state ls-rise">
+        <section class="ls-panel ls-state">
           <span class="ls-state-ic">${svg('headphones')}</span>
           <h2>Listening is hidden</h2>
           <p>${esc(message || 'Sign in to see listening.')}</p>
@@ -349,7 +349,7 @@
       state.layout = 'error';
       rangeSeg.style.visibility = '';
       body.innerHTML = `
-        <section class="ls-panel ls-state ls-error ls-rise" role="alert">
+        <section class="ls-panel ls-state ls-error" role="alert">
           <span class="ls-state-ic">${svg('warning')}</span>
           <h2>Listening didn't load</h2>
           <p>${esc(message || NO_ANSWER_WORDS)}</p>
@@ -380,7 +380,7 @@
       }
       const note = recordingNote(d, typeof o.turnOnRecording === 'function');
       body.innerHTML = `
-        <section class="ls-panel ls-state ls-rise">
+        <section class="ls-panel ls-state">
           <span class="ls-state-ic">${svg('headphones')}</span>
           <h2>${esc(title)}</h2>
           <p>${esc(text)}</p>
@@ -400,12 +400,12 @@
       shown.clear();
       state.top = null;
       body.innerHTML = `
-        <section class="ls-panel ls-rise" style="--i:1" data-part="people" aria-labelledby="${uid}-people" hidden>
+        <section class="ls-panel" data-part="people" aria-labelledby="${uid}-people" hidden>
           <h2 id="${uid}-people">People</h2>
           <p class="ls-sub">Everyone who listens through this server. Open a person to see their own page.</p>
           <div class="ls-people"></div>
         </section>
-        <section class="ls-panel ls-hero ls-rise" style="--i:2" aria-label="Summary">
+        <section class="ls-panel ls-hero" aria-label="Summary">
           <div>
             <div class="ls-eyebrow" data-part="eyebrow"></div>
             <div class="ls-big"><span class="ls-num" data-part="hours">0</span><span class="ls-unit">hours</span></div>
@@ -423,34 +423,34 @@
           </div>
         </section>
         <div class="ls-grid">
-          <section class="ls-panel ls-span-8 ls-rise" style="--i:3" aria-labelledby="${uid}-time">
+          <section class="ls-panel ls-span-8" aria-labelledby="${uid}-time">
             <h2 id="${uid}-time">Listening over time</h2>
             <p class="ls-sub">Hours per day.</p>
             <div class="ls-chart" data-part="chart"><div class="ls-tip"></div></div>
           </section>
-          <section class="ls-panel ls-span-4 ls-rise" style="--i:4" aria-labelledby="${uid}-hl">
+          <section class="ls-panel ls-span-4" aria-labelledby="${uid}-hl">
             <h2 id="${uid}-hl">Highlights</h2>
             <p class="ls-sub">The moments that stood out.</p>
             <div class="ls-highlights" data-part="highlights"></div>
           </section>
-          <section class="ls-panel ls-span-12 ls-rise" style="--i:5" aria-labelledby="${uid}-heat">
+          <section class="ls-panel ls-span-12" aria-labelledby="${uid}-heat">
             <h2 id="${uid}-heat">When ${o.canSeeEveryone ? 'people listen' : 'you listen'}</h2>
             <p class="ls-sub" data-part="heat-sub"></p>
             <div class="ls-heat" data-part="heat"></div>
             <div class="ls-heat-foot"><span data-part="peak"></span>
               <span class="ls-scale" aria-hidden="true">Less <i style="--a:.06"></i><i style="--a:.25"></i><i style="--a:.5"></i><i style="--a:.75"></i><i style="--a:1"></i> More</span></div>
           </section>
-          <section class="ls-panel ls-span-6 ls-rise" style="--i:6" aria-labelledby="${uid}-ta">
+          <section class="ls-panel ls-span-6" aria-labelledby="${uid}-ta">
             <h2 id="${uid}-ta">Top artists</h2>
             <p class="ls-sub">By plays.</p>
             <div class="ls-rows" data-part="artists-list"></div>
           </section>
-          <section class="ls-panel ls-span-6 ls-rise" style="--i:7" aria-labelledby="${uid}-ts">
+          <section class="ls-panel ls-span-6" aria-labelledby="${uid}-ts">
             <h2 id="${uid}-ts">Top songs</h2>
             <p class="ls-sub">By plays.</p>
             <div class="ls-rows" data-part="songs-list"></div>
           </section>
-          <section class="ls-panel ls-span-7 ls-rise" style="--i:8" aria-labelledby="${uid}-g">
+          <section class="ls-panel ls-span-7" aria-labelledby="${uid}-g">
             <h2 id="${uid}-g">Genres</h2>
             <p class="ls-sub">Share of listening time.</p>
             <div class="ls-genres">
@@ -460,7 +460,7 @@
             </div>
             <div class="ls-untagged" data-part="untagged"></div>
           </section>
-          <section class="ls-panel ls-span-5 ls-rise" style="--i:9" aria-labelledby="${uid}-ap">
+          <section class="ls-panel ls-span-5" aria-labelledby="${uid}-ap">
             <h2 id="${uid}-ap">Apps and devices</h2>
             <p class="ls-sub">Where the music played.</p>
             <div class="ls-apps" data-part="apps"></div>
@@ -482,7 +482,7 @@
         const pts = days.map((h, j) => `${((j / Math.max(1, days.length - 1)) * 100).toFixed(2)},${(20 - (h / max) * 18).toFixed(2)}`).join(' L');
         const genre = p.topGenre ? ` · mostly ${esc(p.topGenre)}` : '';
         return `<button type="button" class="ls-person" data-person="${i}" aria-label="Open ${esc(p.name)}">
-          <span class="ls-avatar" style="--hue:${[...(p.name || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)}" aria-hidden="true">${esc((p.name || '?').slice(0, 1).toUpperCase())}</span>
+          <span class="ls-avatar" aria-hidden="true">${esc((p.name || '?').slice(0, 1).toUpperCase())}</span>
           <span class="ls-text"><span class="ls-n" title="${esc(p.name)}">${esc(p.name)}</span><span class="ls-s" title="${esc(`${fmt1(p.hours)} h${p.topGenre ? ` · mostly ${p.topGenre}` : ''}`)}">${fmt1(p.hours)} h${genre}</span>
           ${pts ? `<svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M${pts}"/></svg>` : ''}</span></button>`;
       }).join('');
@@ -560,7 +560,7 @@
       const peak = pts.reduce((a, p, i) => (p.hours > pts[a].hours ? i : a), 0);
       const id = `${uid}-${++state.chart}`;
       const html = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Hours listened per day, the most ${fmt1(pts[peak].hours)} hours on ${esc(shortDate(dayOf(pts[peak].day)))}">
-        <defs><linearGradient id="fill-${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="rgb(var(--accent-rgb))" stop-opacity=".42"/><stop offset="1" stop-color="rgb(var(--accent-rgb))" stop-opacity="0"/></linearGradient>
+        <defs><linearGradient id="fill-${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="rgb(var(--accent-rgb))" stop-opacity=".22"/><stop offset="1" stop-color="rgb(var(--accent-rgb))" stop-opacity="0"/></linearGradient>
         <clipPath id="draw-${id}"><rect x="0" y="0" height="${H}" width="${still ? W : 0}">${still ? '' : `<animate attributeName="width" from="0" to="${W}" dur="0.9s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".2 .8 .2 1"/>`}</rect></clipPath></defs>
         <g class="ls-tick">${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${t % 1 ? t.toFixed(1) : t}h</text>`).join('')}${xl}</g>
         <g clip-path="url(#draw-${id})"><path d="${area}" fill="url(#fill-${id})"/><path class="ls-line" d="${line}"/>

@@ -2,8 +2,8 @@
    admin.css stays frozen for the family pages). Rules only for what Octo added or changed in that release. */
 .info-card p code, .info-card li code { overflow-wrap: normal; }
 .info-card .ordered-list code { white-space: nowrap; }
-.seg { position: relative; display: inline-flex; max-width: 100%; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--glaze-film); box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.18), inset 0 0 0 0.5px var(--accent-line), 0 2px 10px rgba(0, 0, 0, 0.12); }
-.seg-thumb { position: absolute; top: 3px; height: calc(100% - 6px); border-radius: var(--r-pill); background: rgba(255, 255, 255, 0.15); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.28); transition: left 300ms var(--ease-over), width 300ms var(--ease-over), opacity 140ms; z-index: 0; opacity: 0; }
+.seg { position: relative; display: inline-flex; max-width: 100%; gap: 2px; padding: 3px; border-radius: var(--r-btn); background: var(--seg-track); }
+.seg-thumb { position: absolute; top: 3px; height: calc(100% - 6px); border-radius: var(--r-seg); background: var(--seg-on-bg); transition: left var(--t-card) var(--ease), width var(--t-card) var(--ease), opacity 140ms; z-index: 0; opacity: 0; }
 @container (max-width: 480px) { .set-row:not(.stack):has(.seg), .set-row:not(.stack):has(> input[type="number"]), .set-row:not(.stack):has(> .btn) { flex-direction: column; align-items: stretch; gap: var(--s-l); } }
 @container (max-width: 480px) { .set-row:not(.stack):has(> .btn) > .btn { align-self: flex-start; } }
 @container (max-width: 480px) { .playback-source-row .seg { flex-direction: column; width: 100%; border-radius: var(--r-field); } }
@@ -22,7 +22,7 @@
 @media (max-width: 760px) { :has(> .set-saved) { position: relative; } }
 @media (max-width: 760px) { .set-saved { position: absolute; top: var(--s-xs); right: var(--s-2xl); min-width: 0; pointer-events: none; } }
 @media (prefers-reduced-motion: reduce) { .set-saved, .set-saved.is-shown { transition: none; } }
-.set-group-label { padding: var(--s-xl) var(--s-2xl) 0; font-size: var(--t-label); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.set-group-label { padding: var(--s-xl) var(--s-2xl) 0; font-size: var(--t-label); font-weight: 600; color: var(--text-muted); }
 .set-group-label + .set-row { padding-top: var(--s-m); }
 .set-group > .set-row + .set-row { border-top: 1px solid var(--hairline); }
 .set-card details.set-more > .set-row.sub:not([hidden]):not([type="hidden"]) { position: relative; border-top-color: transparent; padding-top: var(--s-xs); padding-left: calc(var(--s-2xl) + var(--s-xl)); }
@@ -86,7 +86,7 @@
 #library-action-list > .library-action-row, #library-action-list > .lib-actions-head { grid-column: 1 / -1; grid-template-columns: subgrid; }
 #library-action-list { border: 0; background: none; border-radius: 0; }
 .library-action-row.is-disabled .source-title { opacity: 1; }
-.lib-actions-head { display: grid; align-items: end; gap: 10px; padding: var(--s-m) 12px var(--s-2xs) 14px; font-size: var(--t-label); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.lib-actions-head { display: grid; align-items: end; gap: 10px; padding: var(--s-m) 12px var(--s-2xs) 14px; font-size: var(--t-label); font-weight: 600; color: var(--text-muted); }
 #action-users-add-me { align-self: flex-start; }
 #library-actions-history .config-table, #notices-list .config-table, #ignored-ratings-list .config-table { max-height: 380px; overflow-y: auto; }
 #library-actions-history, #notices-list, #ignored-ratings-list { padding: 0 var(--s-xl); }
@@ -127,7 +127,7 @@
 .family-stat-l { font-size: var(--t-label); color: var(--text-muted); }
 .family-user { font-weight: 400; color: var(--text-muted); }
 .family-chips { display: flex; flex-wrap: wrap; gap: var(--s-xs); margin-top: var(--s-xs); }
-.family-chip { padding: var(--s-2xs) var(--s-m); border-radius: var(--r-pill); background: var(--accent-wash); color: var(--accent); font-size: var(--t-label); font-weight: 500; white-space: nowrap; }
+.family-chip { padding: var(--s-2xs) var(--s-m); border-radius: var(--r-chip); background: var(--accent-wash); color: var(--accent); font-size: var(--t-label); font-weight: 500; white-space: nowrap; }
 .family-chip.warn { background: var(--warn-wash); color: var(--warn); }
 .family-devices { flex-shrink: 0; font-size: var(--t-meta); color: var(--text-muted); white-space: nowrap; }
 .set-card > .family-result { margin: 0; padding: var(--s-xl) var(--s-2xl); }
@@ -136,7 +136,7 @@
 .update-hero { padding: var(--s-2xl) var(--s-page); margin-bottom: var(--s-section); }
 .update-hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-l) var(--s-xl); }
 .update-hero-text { flex: 1 1 18rem; min-width: 0; display: flex; flex-direction: column; gap: var(--s-2xs); }
-.update-hero-kicker { font-size: var(--t-meta); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.update-hero-kicker { font-size: var(--t-meta); font-weight: 600; color: var(--text-muted); }
 .update-hero-version { font-size: 26px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; color: var(--ink); overflow-wrap: anywhere; }
 .update-status { display: flex; align-items: baseline; gap: var(--s-s); margin-top: var(--s-2xs); }
 .update-status .status-dot { flex: 0 0 auto; align-self: flex-start; margin-top: calc((1.5em - 8px) / 2); }
@@ -170,7 +170,8 @@
 .source-use p { margin: 0; }
 .source-use-line { color: var(--ink-1); }
 .source-use-note { margin-top: var(--s-xs); color: var(--text-muted); }
-.source-priority-row.is-paused .source-title, .source-priority-row.is-paused .source-detail, .source-priority-row.is-paused .source-step, .source-priority-row.is-paused .source-mark { opacity: 0.42; }
+.source-priority-row.is-paused .source-title, .source-priority-row.is-paused .source-detail, .source-priority-row.is-paused .source-step { color: var(--mute); }
+.source-priority-row.is-paused .source-mark { opacity: 0.42; }
 .set-info-d + .album-warning { margin-top: var(--s-s); }
 .prefetch-room { margin-top: var(--s-s); color: var(--ink-1); }
 .share-card > .set-row[data-held-only] .share-line { color: var(--text-muted); }

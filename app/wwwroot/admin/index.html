@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" style="background:#000">
+<html lang="en" style="background:#090909">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#090909" />
   <title>Flakyfy</title>
   <!-- Absolute paths so the page renders correctly whether the browser is at
        /admin, /admin/, or /admin/index.html. -->
@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/fonts/inter.css" />
 </head>
 <body>
+  <button type="button" class="skip-link" id="skip-link">Skip to the page</button>
   <!-- Afterglow: the lights behind the glass, colored by the chosen fetched song's cover. -->
   <div class="ambient" aria-hidden="true"><span class="ambient-light a1"></span><span class="ambient-light a2"></span><span class="ambient-light a3"></span></div>
   <div class="app">
@@ -124,10 +125,10 @@
     <!-- ══════════════════════════════════════════════════════════ -->
     <!--  CONTENT                                                    -->
     <!-- ══════════════════════════════════════════════════════════ -->
-    <main class="content">
+    <main class="content" id="content" tabindex="-1">
       <div class="banner-dock">
         <div class="notice notice-error app-banner" id="signin-off-banner" role="alert" hidden>
-          Sign-in is off (<code>ADMIN_SIGN_IN=off</code>), so anyone who can reach this page can change Flakyfy. Only run it this way behind a proxy that signs people in.
+          <span>Sign-in is off (<code>ADMIN_SIGN_IN=off</code>), so anyone who can reach this page can change Flakyfy. Only run it this way behind a proxy that signs people in.</span>
         </div>
         <div class="notice notice-error app-banner" id="settings-unavailable" role="alert" hidden>
           <span><span class="msg"></span> Saving is off until they load, so nothing blank is written over them.</span>

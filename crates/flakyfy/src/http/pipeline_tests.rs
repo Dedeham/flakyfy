@@ -752,10 +752,11 @@ async fn admin_redirects_to_the_dashboard_page() {
         assert_eq!(r.header("content-length"), Some("0"));
         assert!(r.body.is_empty());
     }
-    for method in [Method::HEAD, Method::POST] {
-        let r = send(method.clone(), "/admin", &[]).await;
-        assert_eq!(r.status, StatusCode::NOT_FOUND, "{method} /admin");
-    }
+    // The web player's sign-in page asks with HEAD.
+    let head = send(Method::HEAD, "/admin", &[]).await;
+    assert_eq!(head.status, StatusCode::FOUND);
+    let post = send(Method::POST, "/admin", &[]).await;
+    assert_eq!(post.status, StatusCode::NOT_FOUND);
 }
 
 /// #80: the bare address sends to Navidrome's web app, relative, so a

@@ -1,6 +1,6 @@
-//! `GET /admin` (and `/admin/`, since a trailing slash is ignored) redirects to the dashboard
-//! page. GET only: `HEAD /admin` and other methods reach the catch-all, which answers 404 for
-//! this Flakyfy-owned path ([`RouteSet::route`] sends HEAD there).
+//! `GET` and `HEAD /admin` (and `/admin/`, since a trailing slash is ignored) redirect to the
+//! dashboard page. The web player asks with HEAD whether the dashboard opens from its address.
+//! Other methods reach the catch-all, which answers 404 for this Flakyfy-owned path.
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -10,7 +10,7 @@ use axum::routing::get;
 use super::routes::RouteSet;
 
 pub fn routes() -> RouteSet {
-    RouteSet::new().route("/admin", get(admin_root))
+    RouteSet::new().route_with_head("/admin", get(admin_root))
 }
 
 /// The redirect to `/admin/index.html`: a 302 with an empty body.

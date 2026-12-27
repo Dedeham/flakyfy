@@ -342,6 +342,20 @@ async fn an_ack_needs_ok_or_progress() {
     drop(stream);
 }
 
+#[tokio::test]
+async fn stopping_flakyfy_ends_an_open_stream() {
+    let h = harness().await;
+    let request = Request::builder()
+        .uri(uri("octoConnectEvents", "good"))
+        .header(DEVICE.0, DEVICE.1)
+        .body(Body::empty())
+        .expect("a request");
+    let response = h.app.clone().oneshot(request).await.expect("answered");
+    h.state.lifetime.cancel();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), response.into_body().collect()).await;
+    assert!(ended.is_ok(), "the stream ends at once");
+}
+
 #[test]
 fn two_tabs_of_one_browser_are_two_devices() {
     let one = super::connect::tab_device_id("x_base", "tab-1");

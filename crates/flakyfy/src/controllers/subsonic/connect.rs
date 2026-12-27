@@ -9,9 +9,11 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use futures::StreamExt;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 use super::caller_checks::{SubsonicCall, check_caller, refuse_unless_signed_in, signed_in_user};
 use crate::app::AppState;
@@ -68,13 +70,21 @@ pub async fn events(State(state): State<AppState>, req: Request) -> AppResult {
         .name
         .unwrap_or_default();
     match state.connect.open_read(&session, &name).await {
-        Ok(subscription) => Ok(event_stream(subscription)),
+        Ok(subscription) => Ok(event_stream(subscription, state.lifetime.clone())),
         Err(refusal) => Ok(failed(&state, 0, refusal.words())),
     }
 }
 
-fn event_stream(subscription: crate::services::connect::Subscription) -> Response {
-    let mut response = Response::new(Body::from_stream(subscription.into_body_stream()));
+/// The stream ends when Flakyfy stops, so an open player never holds a restart up; the device
+/// connects again by itself.
+fn event_stream(
+    subscription: crate::services::connect::Subscription,
+    stopping: CancellationToken,
+) -> Response {
+    let events = subscription
+        .into_body_stream()
+        .take_until(stopping.cancelled_owned());
+    let mut response = Response::new(Body::from_stream(events));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
     headers.insert(

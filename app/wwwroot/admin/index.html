@@ -637,17 +637,17 @@
             </details>
           </form>
         </div>
-        <div class="set-section" id="prefetch-section">
+        <div class="set-section" id="prefetch-section" data-spot="prefetch-section">
           <div class="set-head">
             <h3 class="set-title">Get upcoming songs ahead</h3>
-            <p class="set-desc">Downloads the next songs of what is playing as FLAC before they play, so a song you don't own starts in full quality.</p>
+            <p class="set-desc">Downloads the next songs of what is playing as FLAC before they play, so a song you don't own starts in full quality. The new songs of the genre lists and Discover Weekly go here too.</p>
           </div>
           <form data-section="prefetch" class="set-card" id="prefetch-form">
             <div class="set-row">
               <div class="set-info">
                 <label class="set-info-t" for="f-prefetch-enabled">Download songs ahead</label>
-                <div class="set-info-d">Flakyfy's apps play the ready copy. Other apps play it only when <button type="button" class="link-button" data-open-tab="downloads/songs-you-dont-own">Songs you don't own play from</button> is A FLAC download. Off by default.</div>
-                <div class="set-info-more">Songs are kept in their own folder, outside your library. One nobody plays is deleted after the days set under More settings. A heart on a song keeps it: it moves into your library with no second download.</div>
+                <div class="set-info-d">Flakyfy's apps play the ready copy. Other apps play it only when <button type="button" class="link-button" data-open-tab="downloads/songs-you-dont-own">Songs you don't own play from</button> is A FLAC download. On by default.</div>
+                <div class="set-info-more">Songs are kept in their own folder, outside your library. One nobody plays is deleted after the days set under More settings. A heart, a playlist of your own or enough plays keep a song: it moves into your library with no second download.</div>
               </div>
               <label class="switch"><input type="checkbox" id="f-prefetch-enabled" name="Prefetch.Enabled" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
@@ -710,12 +710,19 @@
                   <label class="set-info-t" for="f-prefetch-cache-gb">Space to use <span class="set-opt">GB</span></label>
                   <div class="set-info-d">Once the folder holds this much, the songs played longest ago are deleted first.</div>
                 </div>
-                <input class="set-input" id="f-prefetch-cache-gb" name="Prefetch.CacheGb" type="number" min="1" max="2000" value="20" />
+                <input class="set-input" id="f-prefetch-cache-gb" name="Prefetch.CacheGb" type="number" min="1" max="2000" value="100" />
+              </div>
+              <div class="set-row">
+                <div class="set-info">
+                  <label class="set-info-t" for="f-prefetch-keep-after">Keep after plays <span class="set-opt">0 to 50</span></label>
+                  <div class="set-info-d">A song someone played this many times in 90 days moves into the library. 0 keeps only songs hearted or put in a playlist.</div>
+                </div>
+                <input class="set-input" id="f-prefetch-keep-after" name="Prefetch.KeepAfterPlays" type="number" min="0" max="50" value="3" />
               </div>
               <div class="set-row">
                 <div class="set-info">
                   <label class="set-info-t" for="f-prefetch-keep-days">Keep for <span class="set-opt">days</span></label>
-                  <div class="set-info-d">A song nobody played for this long is deleted, unless you hearted it.</div>
+                  <div class="set-info-d">A song nobody played for this long is deleted, unless it moved into the library.</div>
                 </div>
                 <input class="set-input" id="f-prefetch-keep-days" name="Prefetch.KeepDays" type="number" min="1" max="365" value="30" />
               </div>
@@ -3392,7 +3399,7 @@
         <div class="set-section" data-spot="discover-weekly">
           <div class="set-head">
             <h3 class="set-title">Discover Weekly</h3>
-            <p class="set-desc">A fresh list of new songs for every account, made again every week as a Made for you list. It never repeats a song from an earlier week or one the account already has. Songs that nobody hearts or puts in a playlist go to Recently removed after the next list, where they can be put back.</p>
+            <p class="set-desc">A fresh list of new songs for every account, made again every week as a Made for you list. It never repeats a song from an earlier week or one the account already has. Its songs play from the cache, and join the library only by a heart, a playlist or enough plays.</p>
           </div>
           <form data-section="discover-weekly" class="set-card" id="discover-weekly-form">
             <div class="set-row">
@@ -3738,7 +3745,7 @@
         <div class="set-section">
           <div class="set-head">
             <h3 class="set-title">Genre lists by taste</h3>
-            <p class="set-desc">Lists for the genres each listener plays most, by where the artists are from, such as Deutschrap, US-Rap or Best of Pop. They take the place of the genre mixes above for anyone who has played enough.</p>
+            <p class="set-desc">Lists for the genres each listener plays most, by where the artists are from, such as Deutschrap, US-Rap or Best of Pop. A genre with a list here gets no genre mix as well.</p>
           </div>
           <form data-section="generated-playlists-taste" class="set-card">
             <div class="set-row">
@@ -3758,34 +3765,22 @@
               <input class="set-input" name="GeneratedPlaylists.TasteRefreshDays" type="number" min="1" max="90" data-number="true" aria-label="Draw the lists again every this many days" />
             </div>
             <div class="set-row" data-depends-on="f-taste-on">
-              <div class="set-info"><div class="set-info-t">Songs come from</div><div class="set-info-d">Downloaded songs go to the listener's own library.</div></div>
-              <select class="set-input" id="f-taste-source" name="GeneratedPlaylists.TasteSource">
-                <option value="LibraryAndDownload">The library, and songs fetched for the list</option>
-                <option value="LibraryOnly">The library only</option>
-                <option value="ChartsOnly">The genre's charts, missing songs fetched</option>
-              </select>
-            </div>
-            <div class="set-row" data-depends-on="f-taste-on">
-              <div class="set-info"><div class="set-info-t">Songs fetched a week per listener</div><div class="set-info-d">0 fetches none.</div></div>
-              <input class="set-input" name="GeneratedPlaylists.TasteDownloadsPerWeek" type="number" min="0" max="1000" data-number="true" aria-label="Songs fetched a week per listener" />
+              <div class="set-info"><div class="set-info-t">New songs <span class="set-opt">percent</span></div><div class="set-info-d">Of each list, songs the listener does not have yet. They play from the cache, and join the library only by a heart, a playlist or enough plays.</div><div class="set-info-more">0 uses the library only, 100 only new songs. Keep after plays, on the <button type="button" class="link-button" data-open-tab="downloads/prefetch-section">Streams &amp; hearts page</button>, sets how many plays are enough.</div></div>
+              <input class="set-input" name="GeneratedPlaylists.TasteNewShare" type="number" min="0" max="100" data-number="true" aria-label="New songs in each list, in percent" />
             </div>
             <details class="set-more" data-depends-on="f-taste-on">
               <summary>Who gets lists, and their names</summary>
               <div class="set-row">
-                <div class="set-info"><div class="set-info-t">Lists after <span class="set-opt">plays</span></div><div class="set-info-d">Plays a listener needs, in the last 90 days or in their library's play counts, before they get lists and Discover Weekly. Below it the genre mixes stand in.</div></div>
+                <div class="set-info"><div class="set-info-t">Lists after <span class="set-opt">plays</span></div><div class="set-info-d">Plays a listener needs, in the last 90 days or in their library's play counts, before they get lists and Discover Weekly. Until then the genre mixes stand in.</div></div>
                 <input class="set-input" name="GeneratedPlaylists.TasteMinPlays" type="number" min="0" max="10000" data-number="true" aria-label="Plays before a listener gets lists" />
               </div>
               <div class="set-row">
-                <div class="set-info"><div class="set-info-t">Songs are fetched from <span class="set-opt">hours a week</span></div><div class="set-info-d">Average listening over the last 90 days. Below it nothing is fetched ahead, for their lists or Discover Weekly.</div></div>
-                <input class="set-input" name="GeneratedPlaylists.TasteActiveHoursPerWeek" type="number" min="0" max="168" data-number="true" aria-label="Hours a week before songs are fetched" />
+                <div class="set-info"><div class="set-info-t">New songs are downloaded ahead from <span class="set-opt">hours a week</span></div><div class="set-info-d">Average listening, over up to 90 days. Below it the new songs of their lists and Discover Weekly stream when played.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteActiveHoursPerWeek" type="number" min="0" max="168" data-number="true" aria-label="Hours a week before new songs are downloaded ahead" />
               </div>
               <div class="set-row">
-                <div class="set-info"><div class="set-info-t">A genre gets a list at <span class="set-opt">percent</span></div><div class="set-info-d">Of the listener's listening.</div></div>
+                <div class="set-info"><div class="set-info-t">A genre gets a list at <span class="set-opt">percent</span></div><div class="set-info-d">Of the listener's listening. It keeps the list until it falls below two thirds of this.</div></div>
                 <input class="set-input" name="GeneratedPlaylists.TasteCreateShare" type="number" min="1" max="100" data-number="true" aria-label="Percent of listening before a genre gets a list" />
-              </div>
-              <div class="set-row">
-                <div class="set-info"><div class="set-info-t">A genre keeps its list down to <span class="set-opt">percent</span></div><div class="set-info-d">Below the first number, so a list at the edge does not come and go.</div></div>
-                <input class="set-input" name="GeneratedPlaylists.TasteRemoveShare" type="number" min="0" max="100" data-number="true" aria-label="Percent a genre keeps its list down to" />
               </div>
               <div class="set-row">
                 <div class="set-info"><div class="set-info-t">A genre needs <span class="set-opt">artists</span></div><div class="set-info-d">So one artist is not a genre.</div></div>
@@ -3801,6 +3796,20 @@
               </div>
             </details>
           </form>
+        </div>
+
+        <div class="set-section" data-spot="mixes-queue">
+          <div class="set-head">
+            <h3 class="set-title">Who's next</h3>
+            <p class="set-desc">Whose lists are being made, and who follows. A due list is made the next time that person's app asks for playlists.</p>
+          </div>
+          <form data-section="generated-playlists-queue" class="set-card">
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Listeners at once</div><div class="set-info-d">How many listeners' lists are made at the same time. The others wait in line.</div></div>
+              <input class="set-input" name="GeneratedPlaylists.RefreshesAtOnce" type="number" min="1" max="10" data-number="true" aria-label="Listeners at once" />
+            </div>
+          </form>
+          <div class="set-card mixes-queue" id="mixes-queue" hidden></div>
         </div>
 
         <div class="set-section" id="taste-people" data-spot="taste-people" data-own-save hidden>

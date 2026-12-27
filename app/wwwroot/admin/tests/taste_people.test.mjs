@@ -49,7 +49,7 @@ function all(root) {
 
 const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, clone() { return this; } });
 
-const SERVER = { tasteMixes: true, count: 3, size: 50, refreshDays: 14, source: 'LibraryAndDownload', downloadsPerWeek: 30, activeHoursPerWeek: 5 };
+const SERVER = { tasteMixes: true, count: 3, size: 50, refreshDays: 14, newShare: 20, activeHoursPerWeek: 5 };
 
 function person(extra = {}) {
   return {
@@ -100,10 +100,11 @@ test('the Mixes page holds the card, and the Family page the form for its settin
   assert.match(html, /<div class="set-section" id="taste-people" data-spot="taste-people" data-own-save hidden>/);
   assert.match(html, /<form data-section="generated-playlists-taste" class="set-card">/);
   assert.match(html, /<form data-section="family-globals" class="set-card">/);
-  for (const key of ['TasteMixes', 'TasteMixCount', 'TasteMixSize', 'TasteRefreshDays', 'TasteSource', 'TasteDownloadsPerWeek',
-    'TasteMinPlays', 'TasteActiveHoursPerWeek', 'TasteCreateShare', 'TasteRemoveShare', 'TasteMinArtists', 'TasteNames', 'TasteCommentFormat']) {
+  for (const key of ['TasteMixes', 'TasteMixCount', 'TasteMixSize', 'TasteRefreshDays', 'TasteNewShare', 'RefreshesAtOnce',
+    'TasteMinPlays', 'TasteActiveHoursPerWeek', 'TasteCreateShare', 'TasteMinArtists', 'TasteNames', 'TasteCommentFormat']) {
     assert.match(html, new RegExp(`name="GeneratedPlaylists\\.${key}"`), key);
   }
+  for (const gone of ['TasteSource', 'TasteDownloadsPerWeek', 'TasteRemoveShare']) assert.ok(!html.includes(gone), gone);
   for (const key of ['HomeNetworks', 'InviteDays', 'OwnerSeesMemberLibraries', 'OwnerSeesMemberPlaylists', 'UnmanagedAccounts',
     'KidUnratedIsExplicit', 'FastPullFactor', 'RadioStreamsPerPerson', 'ManageFromAway']) {
     assert.match(html, new RegExp(`name="Family\\.${key}"`), key);
@@ -112,7 +113,7 @@ test('the Mixes page holds the card, and the Family page the form for its settin
 
 test("an untouched page saves the person's choices as they are, with the row's revision", async () => {
   const anna = person({
-    choices: { count: 5, discoverWeekly: false, source: 'LibraryOnly', pinned: ['taste:pop'], names: { 'taste:hip-hop@dach': 'Rap' }, comment: 'Für {0}' },
+    choices: { count: 5, discoverWeekly: false, newShare: 0, pinned: ['taste:pop'], names: { 'taste:hip-hop@dach': 'Rap' }, comment: 'Für {0}' },
   });
   const { context, card, body, puts } = world([anna], sent => reply(200, { people: [{ ...anna, revision: 5 }], server: SERVER }));
 
@@ -130,11 +131,10 @@ test("an untouched page saves the person's choices as they are, with the row's r
     tasteMixes: null,
     discoverWeekly: false,
     autoDownloads: null,
-    source: 'LibraryOnly',
+    newShare: 0,
     count: 5,
     size: null,
     refreshDays: null,
-    downloadsPerWeek: null,
     pinned: ['taste:pop'],
     blocked: [],
     names: { 'taste:hip-hop@dach': 'Rap' },
@@ -211,4 +211,42 @@ test("a save the server refuses shows the server's words", async () => {
 
   assert.match(body.textContent, /Lists: 1 to 10\./);
   assert.doesNotMatch(body.textContent, /Saved\./);
+});
+
+test('the share of new songs shows the server value while empty, and is sent as a number', async () => {
+  const anna = person();
+  const { context, body, puts, byId } = world([anna], () => reply(200, { people: [{ ...anna, revision: 5 }], server: SERVER }));
+  await context.loadTastePeople();
+
+  const share = byId('taste-p-new');
+  assert.equal(share.value, '');
+  assert.equal(share.attrs.placeholder, '20');
+  assert.equal(share.attrs.max, '100');
+  assert.match(body.textContent, /join the library only by a heart, a playlist or enough plays/);
+  share.value = '35';
+  await context.saveTastePerson();
+
+  assert.equal(puts[0].body.newShare, 35);
+  assert.ok(!('source' in puts[0].body) && !('downloadsPerWeek' in puts[0].body));
+});
+
+test('a save the server could not write shows its error and keeps the edits for another try', async () => {
+  const anna = person({ choices: { count: 2 } });
+  let answer = () => reply(500, { error: 'The choices could not be saved.' });
+  const { context, body, puts, byId } = world([anna], sent => answer(sent));
+  await context.loadTastePeople();
+  byId('taste-p-count').value = '7';
+  byId('taste-p-new').value = '40';
+
+  await context.saveTastePerson();
+
+  assert.match(body.textContent, /The choices could not be saved\./);
+  assert.doesNotMatch(body.textContent, /Saved\./);
+  assert.equal(byId('taste-p-count').value, '7');
+  assert.equal(byId('taste-p-new').value, '40');
+
+  answer = () => reply(200, { people: [{ ...anna, revision: 5 }], server: SERVER });
+  await context.saveTastePerson();
+  assert.deepEqual([puts[1].body.count, puts[1].body.newShare, puts[1].body.revision], [7, 40, 4]);
+  assert.match(body.textContent, /Saved\./);
 });

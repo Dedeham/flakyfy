@@ -170,7 +170,7 @@ test('the prefetch card: only the switch is open while it is off; rare rows sit 
   const order = ['f-prefetch-enabled', 'f-prefetch-scope', 'f-prefetch-mixes', 'f-prefetch-ready-count']
     .map(id => rowOf(id).index);
   const fold = form.indexOf('<details class="set-more"');
-  const folded = ['f-prefetch-count', 'f-prefetch-at-once', 'f-prefetch-pause', 'f-prefetch-cache-gb', 'f-prefetch-keep-days', 'f-prefetch-min-free', 'f-prefetch-folder']
+  const folded = ['f-prefetch-count', 'f-prefetch-at-once', 'f-prefetch-pause', 'f-prefetch-cache-gb', 'f-prefetch-keep-after', 'f-prefetch-keep-days', 'f-prefetch-min-free', 'f-prefetch-folder']
     .map(id => rowOf(id).index);
   const closed = form.indexOf('</details>');
   const ready = rowOf('prefetch-status').index;
@@ -188,6 +188,9 @@ test('Songs at once carries the room line; Folder has no optional marker; the wo
 
   const section = html.slice(html.indexOf('id="prefetch-section"'), html.indexOf('<form data-section="prefetch"'));
   assert.ok(section.includes('so a song you don\'t own starts in full quality.'));
-  assert.ok(form.includes('Flakyfy\'s apps play the ready copy. Other apps play it only when <button type="button" class="link-button" data-open-tab="downloads/songs-you-dont-own">Songs you don\'t own play from</button> is A FLAC download. Off by default.'));
+  assert.ok(form.includes('Flakyfy\'s apps play the ready copy. Other apps play it only when <button type="button" class="link-button" data-open-tab="downloads/songs-you-dont-own">Songs you don\'t own play from</button> is A FLAC download. On by default.'));
   assert.ok(fn('loadPrefetch').includes('renderPrefetchRoom(status);'));
+  assert.match(form, /name="Prefetch\.KeepAfterPlays" type="number" min="0" max="50" value="3"/);
+  assert.match(form, /name="Prefetch\.CacheGb" type="number" min="1" max="2000" value="100"/);
+  assert.ok(section.includes('The new songs of the genre lists and Discover Weekly go here too.'));
 });

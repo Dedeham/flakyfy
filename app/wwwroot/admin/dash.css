@@ -3429,6 +3429,8 @@ section[data-pane="listening"] { --accent-rgb: 255 255 255; }
 .health-group .dl-path, .health-item .dl-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-label); color: var(--text-muted); }
 .health-group > .health-actions { padding-top: var(--s-s); border-top: 1px solid var(--hairline); }
 .health-check > .set-card { margin-bottom: var(--s-xl); }
+/* Who's next: the list under its setting is a card of its own. */
+.set-section > .mixes-queue { margin-top: var(--s-l); }
 .health-foot { margin-top: var(--s-section); }
 .health-foot + .health-foot { margin-top: var(--s-s); }
 .health-foot ~ .set-section { margin-top: var(--s-section); }

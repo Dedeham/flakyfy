@@ -444,6 +444,7 @@ if (name === 'accuracy' && window.FlakyfyAccuracyPage) window.FlakyfyAccuracyPag
   if (name === 'lidarr' && typeof refreshStatus === 'function') refreshStatus();
   if (typeof showListening === 'function') showListening(name === 'listening');
   if (typeof showListeningNow === 'function') showListeningNow(name === 'listening');
+  if (typeof showMixesQueue === 'function') showMixesQueue(name === 'mixes');
   if (typeof showCrashes === 'function') showCrashes(name === 'crashes');
   if (focus) {
     window.scrollTo({ top: 0 });
@@ -2460,6 +2461,7 @@ async function saveFormRun(form) {
     if (form.dataset.section === 'generated-playlists-draw') renderNewShareMirror();
     // The people card shows the server's taste values beside each person's own.
     if (form.dataset.section === 'generated-playlists-taste') setTimeout(loadTastePeople, 700);
+    if (form.dataset.section === 'generated-playlists-queue') setTimeout(loadMixesQueue, 700);
     if (form.dataset.section === 'listenbrainz') syncLbReach();
     if (form.dataset.section === 'lastfm') loadRadioKeyState();
     if (form.dataset.section === 'radio-sources') setTimeout(loadMusicGraph, 700);
@@ -16179,11 +16181,6 @@ async function loadFamily() {
 // elsewhere is refused (409) and the latest is shown. Words from the server go on the page as text.
 let tastePeople = null;
 let tastePeopleUser = null;
-const TASTE_SOURCES = {
-  LibraryAndDownload: 'The library, and songs fetched for the list',
-  LibraryOnly: 'The library only',
-  ChartsOnly: "The genre's charts, missing songs fetched",
-};
 const TASTE_ROLES = { Owner: 'Owner', CoAdmin: 'Co-admin', Member: 'Member', Listener: 'Listener', Kid: 'Kid', Unmanaged: 'Not in the family' };
 
 async function loadTastePeople() {
@@ -16301,18 +16298,15 @@ function renderTastePeople() {
       tasteSelect('taste-p-on', 'Genre lists', server.tasteMixes ? 'On' : 'Off', onOff, own.tasteMixes)),
     tasteRow('taste-p-dw', 'Discover Weekly', 'Once they have played enough.',
       tasteSelect('taste-p-dw', 'Discover Weekly', 'On', onOff, own.discoverWeekly)),
-    tasteRow('taste-p-auto', 'Fetch songs for their lists', null,
-      tasteSelect('taste-p-auto', 'Fetch songs for their lists', `while they listen ${server.activeHoursPerWeek ?? 5} hours a week or more`,
+    tasteRow('taste-p-auto', 'Download new songs ahead', 'Into the cache, for their lists and Discover Weekly. Otherwise they stream when played.',
+      tasteSelect('taste-p-auto', 'Download new songs ahead', `while they listen ${server.activeHoursPerWeek ?? 5} hours a week or more`,
         [['true', 'Always'], ['false', 'Never']], own.autoDownloads)),
-    tasteRow('taste-p-source', 'Songs come from', null,
-      tasteSelect('taste-p-source', 'Songs come from', TASTE_SOURCES[server.source] || server.source,
-        Object.entries(TASTE_SOURCES), own.source)),
     tasteRow('taste-p-count', 'Lists', null, number('taste-p-count', own.count, limits.count || [1, 10], server.count)),
     tasteRow('taste-p-size', 'Songs per list', null, number('taste-p-size', own.size, limits.size || [10, 200], server.size)),
     tasteRow('taste-p-days', 'Draw again every (days)', null,
       number('taste-p-days', own.refreshDays, limits.refreshDays || [1, 90], server.refreshDays)),
-    tasteRow('taste-p-dl', 'Songs fetched a week', null,
-      number('taste-p-dl', own.downloadsPerWeek, limits.downloadsPerWeek || [0, 1000], server.downloadsPerWeek)),
+    tasteRow('taste-p-new', 'New songs (percent)', 'Songs they do not have. They join the library only by a heart, a playlist or enough plays.',
+      number('taste-p-new', own.newShare, limits.newShare || [0, 100], server.newShare)),
     familyEl('div', { class: 'set-row stack' },
       familyEl('div', { class: 'set-info' },
         familyEl('span', { class: 'set-info-t' }, 'Genres'),
@@ -16350,11 +16344,10 @@ function tasteChoicesOnPage() {
     tasteMixes: flag('taste-p-on'),
     discoverWeekly: flag('taste-p-dw'),
     autoDownloads: flag('taste-p-auto'),
-    source: value('taste-p-source') || null,
     count: number('taste-p-count'),
     size: number('taste-p-size'),
     refreshDays: number('taste-p-days'),
-    downloadsPerWeek: number('taste-p-dl'),
+    newShare: number('taste-p-new'),
     pinned,
     blocked,
     names,
@@ -16402,6 +16395,88 @@ async function saveTastePerson() {
   tastePeopleNote(`Saved. ${user}'s lists are drawn again soon.`);
 }
 // ── end Taste people
+
+// ── Who's next
+// Whose lists are being made on the Mixes page, from /api/admin/mixes/queue: who is on now, who
+// waits in turn order, and who comes after. Read again every few seconds while the page is on
+// screen. Names from the server go on the page as text.
+const MIXES_QUEUE_EVERY_MS = 5000;
+let mixesQueueTimer = null;
+let mixesQueueBusy = false;
+
+async function loadMixesQueue() {
+  const card = document.getElementById('mixes-queue');
+  if (!card || mixesQueueBusy) return;
+  mixesQueueBusy = true;
+  try {
+    const r = await api('/api/admin/mixes/queue', { cache: 'no-store' });
+    // Someone who may not see everyone's lists sees no one's turn.
+    if ([401, 403, 404].includes(r.status)) {
+      card.hidden = true;
+      clearInterval(mixesQueueTimer);
+      return;
+    }
+    if (!r.ok) throw await failure(r, "Couldn't read who's next. Trying again.");
+    renderMixesQueue(await r.json());
+  } catch (error) {
+    card.replaceChildren(mixesQueueLine(failureWords(error, "Couldn't read who's next. Trying again.")));
+    card.hidden = false;
+  } finally {
+    mixesQueueBusy = false;
+  }
+}
+
+function mixesQueueLine(text) {
+  return familyEl('div', { class: 'set-row' }, familyEl('div', { class: 'set-info-d' }, text));
+}
+
+function mixesQueueRow(title, desc, when) {
+  return familyEl('div', { class: 'set-row' },
+    familyEl('div', { class: 'set-info' },
+      familyEl('div', { class: 'set-info-t' }, title),
+      desc ? familyEl('div', { class: 'set-info-d' }, desc) : null),
+    familyEl('div', { class: 'set-info-d' }, when));
+}
+
+function renderMixesQueue(queue, now = new Date()) {
+  const card = document.getElementById('mixes-queue');
+  if (!card) return;
+  const { running = [], waiting = [], next = [] } = queue || {};
+  const past = iso => new Date(iso).getTime() <= now.getTime();
+  const at = (iso, before = '') => {
+    const when = mornyeWhen(iso, now);
+    return when ? before + when : '';
+  };
+  const group = (label, rows, empty) => familyEl('div', { class: 'set-group' },
+    familyEl('div', { class: 'set-group-label' }, label),
+    ...(rows.length ? rows : [mixesQueueLine(empty)]));
+
+  const expected = row => (!row.expectedAt ? 'Time not known yet' : past(row.expectedAt) ? 'Any moment' : at(row.expectedAt, 'About '));
+  const due = row => (past(row.dueAt) ? 'Due, when their app asks' : at(row.dueAt, 'From '));
+  card.replaceChildren(
+    group(`Being made now, up to ${queue?.atOnce ?? 1} at once`,
+      running.map(row => mixesQueueRow(row.user, '', at(row.startedAt, 'Since '))),
+      'No lists are being made right now.'),
+    group('Waiting, in this order',
+      waiting.map((row, index) => mixesQueueRow(`${index + 1}. ${row.user}`, at(row.queuedAt, 'Waiting since '), expected(row))),
+      'Nobody is waiting.'),
+    group('Next',
+      next.map(row => mixesQueueRow(row.user, at(row.updatedAt, 'Last made '), due(row))),
+      'Nobody else is due. People show up here once their lists have been made.'));
+  card.hidden = false;
+}
+
+// Polls while the Mixes page is on screen; leaving stops it.
+function showMixesQueue(on) {
+  clearInterval(mixesQueueTimer);
+  mixesQueueTimer = null;
+  if (!on) return;
+  loadMixesQueue();
+  mixesQueueTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && !gatePromise) loadMixesQueue();
+  }, MIXES_QUEUE_EVERY_MS);
+}
+// ── end Who's next
 
 // ────────────────────────────────────────────────────────────────
 // Boot

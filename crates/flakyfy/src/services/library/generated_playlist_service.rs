@@ -1385,7 +1385,7 @@ impl GeneratedPlaylistService {
                 None => {
                     let wanted = (size * usize::try_from(new_share).unwrap_or(0)).div_ceil(100);
                     let chart = if wanted > 0 {
-                        self.taste_chart(bucket, &apart, &countries).await
+                        self.taste_chart(username, bucket, &apart, &countries).await
                     } else {
                         Vec::new()
                     };
@@ -1484,12 +1484,13 @@ impl GeneratedPlaylistService {
         }
     }
 
-    /// Apple's chart of the bucket's genre in its region's country (the server's own without a
-    /// region), without the takes Skip covers and instrumentals leaves out and, for a region,
+    /// Apple's chart of the bucket's genre in its region's country (the listener's chart country
+    /// without a region), without the takes Skip covers and instrumentals leaves out and, for a region,
     /// the songs by artists known to be from elsewhere; without a region, those by artists known
     /// to be from a region in `apart`. Empty for a genre with no chart.
     async fn taste_chart(
         &self,
+        username: &str,
         bucket: &Bucket,
         apart: &[Region],
         countries: &SongCountries<'_>,
@@ -1497,6 +1498,8 @@ impl GeneratedPlaylistService {
         let (Some((top_songs, _)), Some((id, country))) = (self.charts.get(), chart_of(bucket)) else {
             return Vec::new();
         };
+        // Without a region, the listener's own chart country, else the server's.
+        let country = country.or_else(|| top_songs.home_of(username));
         let list = top_songs.chart_in(country, id).await;
         let skip = self.skips_covers_and_instrumentals();
         list.songs
@@ -3143,7 +3146,7 @@ fn bucket_of(key: &str, mix: &TasteMix) -> Bucket {
 }
 
 /// Apple's genre chart for a bucket's genre, and the country it is read for (None: the
-/// server's own); None for a genre Apple has no chart of.
+/// listener's chart country); None for a genre Apple has no chart of.
 fn chart_of(bucket: &Bucket) -> Option<(&'static str, Option<String>)> {
     let id = match bucket.genre.as_str() {
         "Hip-Hop" => "18",

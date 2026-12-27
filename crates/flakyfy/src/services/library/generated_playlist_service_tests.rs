@@ -2184,6 +2184,15 @@ fn names_of(lists: &[GeneratedPlaylist]) -> Vec<&str> {
     lists.iter().map(|list| list.name.as_str()).collect()
 }
 
+/// The taste lists' names, without the genre mixes beside them.
+fn taste_names(lists: &[GeneratedPlaylist]) -> Vec<&str> {
+    lists
+        .iter()
+        .filter(|list| list.kind == "taste")
+        .map(|list| list.name.as_str())
+        .collect()
+}
+
 /// The dashboard's choices for tina.
 fn tinas_choices(choices: TasteChoices) -> Arc<TasteListenerStore> {
     let store = Arc::new(TasteListenerStore::new(None));
@@ -2192,7 +2201,7 @@ fn tinas_choices(choices: TasteChoices) -> Arc<TasteListenerStore> {
 }
 
 #[tokio::test]
-async fn taste_lists_split_genres_by_where_the_artists_are_from_and_replace_the_genre_mixes() {
+async fn taste_lists_split_genres_by_where_the_artists_are_from_and_leave_other_genres_their_mix() {
     let fixture = fixture().await;
     let service = taste_service(&fixture, tastes());
     let listeners = Arc::new(TasteListenerStore::new(None));
@@ -2200,10 +2209,19 @@ async fn taste_lists_split_genres_by_where_the_artists_are_from_and_replace_the_
 
     let lists = tinas_lists(&service).await;
 
-    // Largest first; no list is of rock, so the Rock Mix the library's genres make stays.
-    assert_eq!(names_of(&lists)[..2], ["Deutschrap", "US-Pop"]);
+    // Largest first.
+    assert_eq!(taste_names(&lists), ["Deutschrap", "US-Pop"]);
+    // No list is of rock, so the Rock Mix the library's genres make stays beside them.
+    let mut beside = false;
+    for _ in 0..100 {
+        beside = names_of(&service.list("tina", &auth_of("tina")).await).contains(&"Rock Mix");
+        if beside {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(beside);
     let lists: Vec<_> = lists.into_iter().filter(|list| list.kind == "taste").collect();
-    assert!(lists.iter().all(|list| list.kind == "taste"));
     // What was found is kept for the dashboard; how long tina listens is not known from a walk.
     let found = listeners.get("tina").expect("tina's row");
     let keys: Vec<&str> = found.detected.iter().map(|bucket| bucket.key.as_str()).collect();
@@ -2229,7 +2247,7 @@ async fn taste_lists_split_genres_by_where_the_artists_are_from_and_replace_the_
     // The same list after a restart, without asking Navidrome.
     let restarted = taste_service(&fixture, tastes());
     assert_eq!(
-        names_of(&restarted.current_lists("tina")),
+        taste_names(&restarted.current_lists("tina")),
         ["Deutschrap", "US-Pop"]
     );
 }
@@ -2257,7 +2275,12 @@ async fn genre_mixes_hidden_by_taste_lists_free_their_places_for_the_decades() {
     };
     let shown = fixture().await;
     let service = taste_service(&shown, one_place.clone());
-    // Rock (40 songs) would take the one place before the 1990s (25), but it is not shown. The
+    service.use_taste_listeners(tinas_choices(TasteChoices {
+        count: Some(1),
+        pinned: vec!["Rock".into()],
+        ..Default::default()
+    }));
+    // Rock (40 songs) would take the one place before the 1990s (25), but tina has a list of rock. The
     // decade mix is listed once its draw lands.
     let mut names = Vec::new();
     for _ in 0..100 {
@@ -2265,12 +2288,12 @@ async fn genre_mixes_hidden_by_taste_lists_free_their_places_for_the_decades() {
             .into_iter()
             .map(str::to_string)
             .collect();
-        if names.len() == 3 {
+        if names.len() == 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(names, ["Deutschrap", "US-Pop", "1990s Mix"]);
+    assert_eq!(names, ["Best of Rock", "1990s Mix"]);
 
     // Without taste lists the genre mix keeps its place.
     let below = fixture().await;
@@ -2294,7 +2317,10 @@ async fn the_admin_pins_blocks_counts_and_switches_off_a_listeners_taste_lists()
         ..Default::default()
     }));
     // A pinned genre is shown even with no plays, a blocked one never.
-    assert_eq!(names_of(&tinas_lists(&service).await), ["Best of Rock", "US-Pop"]);
+    assert_eq!(
+        taste_names(&tinas_lists(&service).await),
+        ["Best of Rock", "US-Pop"]
+    );
 
     let counted = fixture().await;
     let service = taste_service(&counted, tastes());
@@ -2305,7 +2331,7 @@ async fn the_admin_pins_blocks_counts_and_switches_off_a_listeners_taste_lists()
         ..Default::default()
     }));
     let lists = tinas_lists(&service).await;
-    assert_eq!(names_of(&lists), ["Rap auf Deutsch"]);
+    assert_eq!(taste_names(&lists), ["Rap auf Deutsch"]);
     assert_eq!(service.taste_comment("tina", &lists[0].name), "Nur für dich");
 
     let off = fixture().await;
@@ -2323,7 +2349,10 @@ async fn a_dashboard_save_makes_the_listeners_lists_again_at_once() {
     let service = taste_service(&fixture, tastes());
     let listeners = Arc::new(TasteListenerStore::new(None));
     service.use_taste_listeners(listeners.clone());
-    assert_eq!(names_of(&tinas_lists(&service).await), ["Deutschrap", "US-Pop"]);
+    assert_eq!(
+        taste_names(&tinas_lists(&service).await),
+        ["Deutschrap", "US-Pop"]
+    );
 
     assert!(
         listeners
@@ -2339,7 +2368,7 @@ async fn a_dashboard_save_makes_the_listeners_lists_again_at_once() {
     );
     let mut names = Vec::new();
     for _ in 0..100 {
-        names = names_of(&service.list("tina", &auth_of("tina")).await)
+        names = taste_names(&service.list("tina", &auth_of("tina")).await)
             .into_iter()
             .map(str::to_string)
             .collect();
@@ -2357,7 +2386,10 @@ async fn a_dashboard_save_during_a_running_refresh_still_makes_the_lists_again()
     let service = taste_service(&fixture, tastes());
     let listeners = Arc::new(TasteListenerStore::new(None));
     service.use_taste_listeners(listeners.clone());
-    assert_eq!(names_of(&tinas_lists(&service).await), ["Deutschrap", "US-Pop"]);
+    assert_eq!(
+        taste_names(&tinas_lists(&service).await),
+        ["Deutschrap", "US-Pop"]
+    );
     while service.refreshes.in_flight_count() > 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -2391,7 +2423,7 @@ async fn a_dashboard_save_during_a_running_refresh_still_makes_the_lists_again()
 
     let mut names = Vec::new();
     for _ in 0..100 {
-        names = names_of(&service.list("tina", &auth_of("tina")).await)
+        names = taste_names(&service.list("tina", &auth_of("tina")).await)
             .into_iter()
             .map(str::to_string)
             .collect();
@@ -2417,7 +2449,10 @@ async fn a_genres_rest_list_leaves_out_the_region_that_has_its_own() {
         ..Default::default()
     }));
 
-    assert_eq!(names_of(&tinas_lists(&service).await), ["Deutschrap", "US-Pop"]);
+    assert_eq!(
+        taste_names(&tinas_lists(&service).await),
+        ["Deutschrap", "US-Pop"]
+    );
 }
 
 #[tokio::test]
@@ -2430,7 +2465,7 @@ async fn a_blocked_genre_lets_the_next_one_in() {
         ..Default::default()
     }));
 
-    assert_eq!(names_of(&tinas_lists(&service).await), ["US-Pop"]);
+    assert_eq!(taste_names(&tinas_lists(&service).await), ["US-Pop"]);
 }
 
 #[tokio::test]
@@ -2459,7 +2494,7 @@ struct Charted {
 }
 
 async fn charted(settings: GeneratedPlaylistSettings, discovery: bool) -> Charted {
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 
     use crate::services::charts::apple_music_pages::AppleMusicPages;
     use crate::services::metadata::deezer_metadata_service::DeezerMetadataService;
@@ -2486,6 +2521,7 @@ async fn charted(settings: GeneratedPlaylistSettings, discovery: bool) -> Charte
     ] {
         Mock::given(method("GET"))
             .and(path(at))
+            .and(query_param_is_missing("genreId"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(body.as_bytes().to_vec(), "text/html"))
             .mount(&apple)
             .await;
@@ -2720,7 +2756,7 @@ async fn a_new_song_the_listener_keeps_becomes_their_own_copy_in_the_list() {
 async fn only_an_active_listeners_new_songs_are_got_ahead() {
     let charted = charted(tastes(), true).await;
     let lists = tinas_lists(&charted.service).await;
-    assert_eq!(names_of(&lists), ["Best of Hip-Hop"]);
+    assert_eq!(taste_names(&lists), ["Best of Hip-Hop"]);
     // How long tina listens is not known: nothing is got ahead.
     assert!(charted.service.picks_ahead("tina").is_empty());
 
@@ -2755,11 +2791,11 @@ fn new_songs_follow_the_artist_cap_and_the_explicit_filter_and_come_once() {
     let chart = || {
         vec![
             song("A", "One", Some(1)),
-            song("A", "Two", Some(2)),
-            song("A", "Two", Some(2)),
+            song("A", "Two", Some(0)),
+            song("A", "Two", Some(0)),
             song("A", "Three", None),
-            song("A", "Four", Some(2)),
-            song("B", "Five", Some(2)),
+            song("A", "Four", Some(0)),
+            song("B", "Five", Some(0)),
         ]
     };
     let titles = |filter, unrated_is_explicit, count| -> Vec<String> {

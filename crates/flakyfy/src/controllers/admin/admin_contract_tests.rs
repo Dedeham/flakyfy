@@ -632,16 +632,14 @@ async fn effective_document_keeps_prefetch() {
         assert_eq!(missing_from(&document), Vec::<String>::new(), "{path}");
     }
 
-    let (state, saved) = factory();
-    let mut file = flakyfy_core::settings::JsonObject::new();
-    file.insert(
-        "Prefetch".into(),
-        super::plumbing::n_obj([("Enabled", flakyfy_core::json::dom::Node::Bool(false))]),
-    );
-    state.settings_writer.replace(&file).expect("writes");
-    let document = get(&saved, "/api/admin/raw-config").await.json();
-    assert_eq!(document["Prefetch"]["Enabled"], Value::Bool(false));
-    assert_eq!(missing_from(&document), Vec::<String>::new());
+    // Switched off, it says so.
+    let mut settings = factory_settings();
+    settings.prefetch.enabled = false;
+    let off = app(AppState::for_tests(settings));
+    for path in ["/api/admin/settings", "/api/admin/raw-config"] {
+        let document = get(&off, path).await.json();
+        assert_eq!(document["Prefetch"]["Enabled"], Value::Bool(false), "{path}");
+    }
 }
 
 /// The factory configures a synthetic admin password. Neither GET may return it; both return

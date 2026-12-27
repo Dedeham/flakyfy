@@ -138,6 +138,7 @@ pub trait HeartGates: Send + Sync {
         _user: &str,
         _heard: Option<&HeardRecord>,
         _question: Option<String>,
+        _class: LookupClass,
     ) {
     }
 
@@ -4511,6 +4512,10 @@ impl HeartAcquisitionCoordinator {
                 let held = HeldFiles {
                     files: record.held_files.clone(),
                     lidarr: record.lidarr_files.clone(),
+                    origins: record.file_origins.clone(),
+                    hold_refusals: record.hold_refusals,
+                    mornye_refused: record.mornye_refused,
+                    progress: super::HeldProgress::new(record.hold_refusals, record.mornye_refused),
                     shared: true,
                 };
                 // A holder whose music may not be fetched now runs no chain (None) and stays.
@@ -4590,7 +4595,12 @@ impl HeartAcquisitionCoordinator {
                         origin,
                         record.holders.clone(),
                         true,
-                        HeldFiles::of(record.held_files.clone(), record.lidarr_files.clone()),
+                        HeldFiles::of(record.held_files.clone(), record.lidarr_files.clone()).with_context(
+                            record.file_origins.clone(),
+                            record.hold_refusals,
+                            record.mornye_refused,
+                            super::HeldProgress::new(record.hold_refusals, record.mornye_refused),
+                        ),
                         &mut filed,
                         false,
                     )
@@ -4670,7 +4680,31 @@ impl HeartAcquisitionCoordinator {
             }
             // Someone still waits here (a file landed only for the others): the row says so, held
             // again with this hold's line, even when the landing closed it as done.
-            Some(still) => self.show_hold(still),
+            Some(still) => {
+                // On a single-holder re-hold under the same key, prune files confirmed deleted
+                // on disk (never unreachable folders) so dead paths/origins do not accumulate.
+                let still = if record.holders.len() <= 1 && !still.held_files.is_empty() {
+                    let told = holds.tell_async(&still).await;
+                    let gone: Vec<String> = told
+                        .into_iter()
+                        .filter(|(_, judged)| judged.state == FileState::Gone)
+                        .map(|(file, _)| file)
+                        .collect();
+                    if !gone.is_empty() {
+                        holds
+                            .update(&key, |kept| {
+                                kept.held_files.retain(|file| !gone.contains(file));
+                                kept.tidy_lidarr_files();
+                            })
+                            .unwrap_or(still)
+                    } else {
+                        still
+                    }
+                } else {
+                    still
+                };
+                self.show_hold(still);
+            }
         }
         // A hearted album's track that ran its chain: the album's row counts what still waits.
         if let Some((provider, album_id)) = record
@@ -4874,6 +4908,7 @@ impl HeartAcquisitionCoordinator {
                                 &holder.user,
                                 holder.heard.as_ref(),
                                 question,
+                                LookupClass::for_origin(record.origin()),
                             );
                         }
                     }
@@ -5022,6 +5057,17 @@ impl HeartAcquisitionCoordinator {
                     .filter(|brought| brought.path == file)
                     .cloned()
                     .collect(),
+            )
+            .with_context(
+                record
+                    .file_origins
+                    .iter()
+                    .filter(|origin| origin.path == file)
+                    .cloned()
+                    .collect(),
+                record.hold_refusals,
+                record.mornye_refused,
+                super::HeldProgress::new(record.hold_refusals, record.mornye_refused),
             ),
             first_target,
             false,
@@ -6352,9 +6398,13 @@ impl HeartAcquisitionCoordinator {
             waiting_for: Some(waiting_for),
             holders,
             album_track,
-            // The files, their labels and the line are written with the hold, in one write.
+            // The files, their labels, their origins, refusal progress and the line are written
+            // with the hold, in one write.
             held_files: held.map(|held| held.files.clone()).unwrap_or_default(),
             lidarr_files: held.map(|held| held.lidarr.clone()).unwrap_or_default(),
+            file_origins: held.map(|held| held.origins.clone()).unwrap_or_default(),
+            hold_refusals: held.map_or(0, |held| held.hold_refusals),
+            mornye_refused: held.is_some_and(|held| held.mornye_refused),
             line: Some(line.to_string()).filter(|line| !line.trim().is_empty()),
             ..Default::default()
         };
@@ -6833,6 +6883,13 @@ impl HeartAcquisitionCoordinator {
             .collect();
         let steps = mornye_first_for_imports(steps, origin);
         let members = self.lossless_members(&steps);
+        // Shared across every source step of this chain so held-file refusals incremented inside
+        // an earlier step survive fallback to a later step.
+        let chain_progress = super::HeldProgress::new(
+            held.hold_refusals.max(held.progress.hold_refusals()),
+            held.mornye_refused || held.progress.mornye_refused(),
+        );
+        held.progress = chain_progress.clone();
         // A file one of these gates could not tell apart from another version was passed over.
         let mut undecided = false;
         for (index, &step) in steps.iter().enumerate() {
@@ -6896,6 +6953,8 @@ impl HeartAcquisitionCoordinator {
                 // Lidarr's file of the song waits in the one hold path for what its gate needs:
                 // the chain stops here and the hold resumes it, as for any source's held file.
                 if let Some(held) = self.lidarr.held_file(provider, external_id) {
+                    let held =
+                        held.with_progress(chain_progress.hold_refusals(), chain_progress.mornye_refused());
                     return Ok(self.hold_downloaded(
                         provider,
                         external_id,
@@ -6958,12 +7017,16 @@ impl HeartAcquisitionCoordinator {
                 if stops && self.taken_back(provider, external_id, requested_by) {
                     return Ok(TrackOutcome::TakenBack);
                 }
+                let mut step_held = std::mem::take(&mut held);
+                step_held.hold_refusals = step_held.hold_refusals.max(chain_progress.hold_refusals());
+                step_held.mornye_refused |= chain_progress.mornye_refused();
+                step_held.progress = chain_progress.clone();
                 let completion = self.direct_queue.enqueue_with_member(
                     None,
                     false,
                     Some(origin),
                     gates.clone(),
-                    std::mem::take(&mut held),
+                    step_held,
                     target,
                     false,
                     provider,
@@ -7045,6 +7108,29 @@ impl HeartAcquisitionCoordinator {
                                 held,
                                 filed,
                             ));
+                        }
+                        // Terminal refusal cap reached across hold resumes: stop trying further
+                        // sources immediately and end cleanly through `nothing_proven`.
+                        if failure.downcast_ref::<super::HoldRefusalLimit>().is_some() {
+                            let ended = ChainEnd {
+                                holders: &holders,
+                                gates: &gates,
+                                undecided,
+                                beside_owned,
+                                steps: &steps,
+                                reason: failure.to_string(),
+                            };
+                            return Ok(self
+                                .nothing_proven(
+                                    provider,
+                                    external_id,
+                                    requested_by,
+                                    origin,
+                                    target,
+                                    ended,
+                                    filed,
+                                )
+                                .await);
                         }
                         if !self.soulseek_dropped(wait_until).await {
                             break failure;

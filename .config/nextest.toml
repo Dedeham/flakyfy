@@ -1,0 +1,5 @@
+# Each test runs in its own process under nextest. Timing tests measure milliseconds, so they
+# run alone: threads-required takes every test thread, nothing else runs beside them.
+[[profile.default.overrides]]
+filter = 'test(a_cover_draws_quickly)'
+threads-required = "num-cpus"

@@ -1,4 +1,5 @@
 // Draws the README's bands (docs/images/readme/*.webp), each for a wide page and for a phone.
+// The dashboard pictures in them come from shots.js beside this file.
 // Run from anywhere: node scripts/readme-art/make.js  (needs Playwright with Chromium, and
 // Python's Pillow, which writes the WebP files). The words here are the bands' alt text in
 // README.md too: change both.
@@ -38,6 +39,8 @@ const badge = `<svg class="badge" viewBox="60 60 904 904"><path d="${wavePath}" 
 const pair = `<div class="grid pair"><div>${cover('', '#ffd166', '#ef476f', '#5a189a')}<p>In your library</p></div>
   <div>${cover('', '#90e0ef', '#3a86ff', '#14213d').replace('<b>', badge + '<b>')}<p>Plays right away</p></div></div>`;
 
+const page = (name, title, words) => `<figure>${shot(name, 0, 0, 1440, 900)}<figcaption><b>${title}</b> ${words}</figcaption></figure>`;
+
 const points = (list) => `<div class="points">${list.map(([h, p]) => `<div><h3>${h}</h3><p>${p}</p></div>`).join('')}</div>`;
 const feature = (title, lead, art, list, flip) =>
   `<div class="top ${flip ? 'flip' : ''}"><div class="say"><h2>${title}</h2><p class="lead">${lead}</p></div>${art}</div>${points(list)}`;
@@ -58,7 +61,7 @@ const bands = {
       ['Easy to tell apart', 'Covers of songs outside your library carry the Flakyfy wave. Your own never do.'],
     ])],
   keep: ['#7a2e1d', feature('A heart keeps it', 'FLAC first, checked before it is filed.',
-    shot('better-quality', 320, 604, 400, 136), [
+    shot('fetched', 308, 566, 470, 112), [
       ['Your sources, your order', 'Soulseek, your own Lidarr, Mornye and YouTube, tried from top to bottom until one has it.'],
       ['The right recording', 'Downloads are checked by their sound. A “lossless” file made from an MP3 is caught, and doubtful ones wait for your answer.'],
       ['Filed properly', 'Full tags, a large cover, synced lyrics and ReplayGain, in the folder layout you choose.'],
@@ -72,7 +75,7 @@ const bands = {
       ['Mixes and charts', 'Genre, decade, year and artist mixes from your library, and what is popular in your country.'],
     ])],
   dashboard: ['#1c2430', feature('One page runs it all', 'Every setting, every download, every service, in your browser.',
-    shot('listening', 300, 425, 400, 260), [
+    shot('listening', 300, 72, 400, 250), [
       ['Status at a glance', 'What still needs setting up, where to point your apps, and whether every service answers.'],
       ['Listening', 'Hours, plays and most played artists, for everyone on the server.'],
       ['Family', 'Everyone gets a login, stations and, if you like, a library of their own.'],
@@ -81,15 +84,20 @@ const bands = {
   apps: ['#8a3b12', `<div class="intro"><h2>Pick your app</h2><p class="lead">Any Subsonic app works. These are our favourites.</p>
       <div class="apps"><div><h3>iPhone and iPad</h3><p class="app"><i>A</i>Arpeggi</p><p class="app"><i>A</i>Aura</p></div>
       <div><h3>Android</h3><p class="app"><i class="s">S</i>Octo for Android</p></div></div></div>`],
+  overview: ['#141a24', `<div class="over"><div class="hold">${shot('status', 0, 0, 1440, 900)}
+      <div class="shot hand"><svg viewBox="0 0 390 844"><image href="${data('docs/images/dashboard/phone.webp', 'image/webp')}" width="390" height="844"/></svg></div></div>
+      <div class="two">${page('listening', 'Listening.', 'Who plays what, and how much.')}${page('fetched', 'Fetched songs.', 'What is on its way, and what landed.')}</div></div>`],
   start: ['#22c3a6', `<div class="start"><h2 class="big">Get Flakyfy</h2>
       <p class="lead">A computer that stays on, Docker, and one script. It works with the Navidrome you have, or starts one for you.</p></div>`],
 };
 
 const css = `@font-face{font-family:Inter;src:url(${font});font-weight:100 900}
 *{box-sizing:border-box;margin:0}body{font-family:Inter;color:#fff;-webkit-font-smoothing:antialiased}
-#band{width:900px}.apps{display:grid;grid-template-columns:1fr 1fr;gap:28px 44px;margin-top:40px}
+#band{width:900px}figure b{font-weight:700}figcaption{font-size:18px;line-height:1.4;margin-top:14px;opacity:.9}
+.over{padding:44px}.hold{position:relative;padding-right:96px}.hand{position:absolute;right:0;bottom:-28px;width:176px;border-radius:22px;border:3px solid #39414f}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:64px}.apps{display:grid;grid-template-columns:1fr 1fr;gap:28px 44px;margin-top:40px}
 .app{display:flex;align-items:center;gap:16px;font-size:26px;font-weight:650;margin-top:16px}.app i{font-style:normal;font-weight:800;width:52px;height:52px;border-radius:12px;display:grid;place-items:center;background:#ffb457;color:#3b1604}.app i.s{background:#5eead4;color:#04201b}
-.phone .apps{grid-template-columns:1fr}.cover{position:relative}.badge{position:absolute;right:10px;top:10px;width:44px;background:#04201bcc;border-radius:50%;padding:4px}.pair p{font-size:18px;font-weight:600;margin-top:12px}h2{font-size:46px;line-height:1.08;letter-spacing:-.03em;font-weight:750}.big{font-size:76px;line-height:1}
+.phone .over{padding:26px}.phone .hold{padding-right:44px}.phone .hand{width:104px;border-radius:14px;bottom:-40px}.phone .two{grid-template-columns:1fr;margin-top:68px}.phone .apps{grid-template-columns:1fr}.cover{position:relative}.badge{position:absolute;right:10px;top:10px;width:44px;background:#04201bcc;border-radius:50%;padding:4px}.pair p{font-size:18px;font-weight:600;margin-top:12px}h2{font-size:46px;line-height:1.08;letter-spacing:-.03em;font-weight:750}.big{font-size:76px;line-height:1}
 .lead{font-size:23px;line-height:1.42;opacity:.86;margin-top:18px}.strong{font-weight:650;opacity:1}
 .hero{position:relative;height:330px;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .hero h1{font-size:212px;letter-spacing:-.055em;font-weight:800;line-height:1;position:relative}

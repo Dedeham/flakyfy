@@ -1,28 +1,77 @@
+<p><picture><source media="(max-width: 600px)" srcset="docs/images/readme/hero-phone.webp"><img src="docs/images/readme/hero.webp" width="100%" align="top" alt="Flakyfy"></picture></p>
+
 <div align="center">
 
-<img src="app/Assets/flakyfy_logo.svg" alt="Flakyfy logo" width="160" />
+**Your own music service, on your own server.** Search any song and play it right away.<br>Keep the ones you love as files, and listen in the app you already use.
 
-# Flakyfy
-
-**A self-hosted music service.**
-Search any song and play it right away. Keep the ones you love as files on your own server.
-
-<sub>Credits: forked from [**Octo** by winters27](https://github.com/winters27/octo), the project that made this possible.</sub>
+<a href="#get-started"><b>Get started</b></a> · <a href="#compatible-apps"><b>Apps</b></a> · <a href="#admin-dashboard"><b>Dashboard</b></a> · <a href="#frequently-asked-questions"><b>FAQ</b></a> · <a href="https://github.com/Dedeham/flakyfy/releases/latest"><b>Latest release</b></a>
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Rust](https://img.shields.io/badge/Rust-1.99-B7410E)](https://www.rust-lang.org/)
 [![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED)](https://docs.docker.com/compose/)
 [![CI](https://github.com/Dedeham/flakyfy/actions/workflows/ci.yml/badge.svg)](https://github.com/Dedeham/flakyfy/actions/workflows/ci.yml)
 
+<sub>Free and open source · amd64 and arm64, Raspberry Pi included · No subscription</sub>
+<br>
+<sub>Forked from <a href="https://github.com/winters27/octo"><b>Octo</b> by winters27</a>, the project that made this possible.</sub>
+
 </div>
 
----
+<p>
+<picture><source media="(max-width: 600px)" srcset="docs/images/readme/covers-phone.webp"><img src="docs/images/readme/covers.webp" width="100%" align="top" alt="Four of the lists Flakyfy makes: Discover Weekly, New Releases, Popular right now and Deep Cuts"></picture>
+<picture><source media="(max-width: 600px)" srcset="docs/images/readme/intro-phone.webp"><img src="docs/images/readme/intro.webp" width="100%" align="top" alt="Any song. Your server. Search for a song and it plays, whether you own it or not. Press the heart, and it becomes a file in your library: tagged, with its cover and lyrics, and yours to keep. Flakyfy is a server, not a player. It sits in front of Navidrome, and the music app you already use gets all of this."></picture>
+<a href="#importing-your-music"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/play-phone.webp"><img src="docs/images/readme/play.webp" width="100%" align="top" alt="Play what you don’t own yet. Your own music comes first. Everything else is right below it. One search. Your library, then the songs and albums you don’t have. Outside songs stream from YouTube the moment you pick them. Whole artist pages. Albums, EPs and singles beside the ones you own, and the tracks missing from an album you have in part. Bring your playlists. From Spotify, Apple Music, YouTube Music, TIDAL, Deezer and more. Stream them, or let Flakyfy fetch the missing songs a few an hour. Easy to tell apart. Covers of songs outside your library carry the Flakyfy wave. Your own never do."></picture></a>
+<a href="#tags-covers-and-lyrics"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/keep-phone.webp"><img src="docs/images/readme/keep.webp" width="100%" align="top" alt="A heart keeps it. FLAC first, checked before it is filed. Your sources, your order. Soulseek, your own Lidarr, Mornye and YouTube, tried from top to bottom until one has it. The right recording. Downloads are checked by their sound. A “lossless” file made from an MP3 is caught, and doubtful ones wait for your answer. Filed properly. Full tags, a large cover, synced lyrics and ReplayGain, in the folder layout you choose. Better later. Better quality lists every song that is not lossless and looks for a higher quality copy."></picture></a>
+<a href="#radio-sources"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/discover-phone.webp"><img src="docs/images/readme/discover.webp" width="100%" align="top" alt="Radio that learns. Stations and lists from what you actually play. Your stations. Your Radio, discovery, artist and genre stations, for each listener on their own. Made for you. New Releases, Rediscover and Deep Cuts, new every day, and a Discover Weekly list. Four sources. Last.fm, YouTube Music, ListenBrainz and Sounds alike, Flakyfy’s own analysis of your files. Mixes and charts. Genre, decade, year and artist mixes from your library, and what is popular in your country."></picture></a>
+<a href="#admin-dashboard"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/dashboard-phone.webp"><img src="docs/images/readme/dashboard.webp" width="100%" align="top" alt="One page runs it all. Every setting, every download, every service, in your browser. Status at a glance. What still needs setting up, where to point your apps, and whether every service answers. Listening. Hours, plays and most played artists, for everyone on the server. Family. Everyone gets a login, stations and, if you like, a library of their own. Updates. A new release shows up by itself. With the helper, one button installs it."></picture></a>
+<a href="#compatible-apps"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/apps-phone.webp"><img src="docs/images/readme/apps.webp" width="100%" align="top" alt="Pick your app. Any Subsonic app works. These are our favourites. iPhone and iPad: Arpeggi and Aura, A tier. Android: Octo for Android, S tier."></picture></a>
+<a href="#get-started"><picture><source media="(max-width: 600px)" srcset="docs/images/readme/start-phone.webp"><img src="docs/images/readme/start.webp" width="100%" align="top" alt="Get Flakyfy A computer that stays on, Docker, and one script. It works with the Navidrome you have, or starts one for you."></picture></a>
+</p>
 
-Flakyfy gives a home server what a streaming app has: search that reaches past your own library, songs that play the moment you pick them, and radio that learns what you like. When a song is worth keeping, Flakyfy downloads the best copy it can find, tags it and files it in your library, where it stays with no subscription.
+<details>
+<summary><b>Read all of this as text</b></summary>
+<br>
+
+Any song. Your server. Search for a song and it plays, whether you own it or not. Press the heart, and it becomes a file in your library: tagged, with its cover and lyrics, and yours to keep. Flakyfy is a server, not a player. It sits in front of Navidrome, and the music app you already use gets all of this.
+
+**Play what you don’t own yet.** Your own music comes first. Everything else is right below it.
+
+- **One search**<br>Your library, then the songs and albums you don’t have. Outside songs stream from YouTube the moment you pick them.
+- **Whole artist pages**<br>Albums, EPs and singles beside the ones you own, and the tracks missing from an album you have in part.
+- **Bring your playlists**<br>From Spotify, Apple Music, YouTube Music, TIDAL, Deezer and more. Stream them, or let Flakyfy fetch the missing songs a few an hour.
+- **Easy to tell apart**<br>Covers of songs outside your library carry the Flakyfy wave. Your own never do.
+
+**A heart keeps it.** FLAC first, checked before it is filed.
+
+- **Your sources, your order**<br>Soulseek, your own Lidarr, Mornye and YouTube, tried from top to bottom until one has it.
+- **The right recording**<br>Downloads are checked by their sound. A “lossless” file made from an MP3 is caught, and doubtful ones wait for your answer.
+- **Filed properly**<br>Full tags, a large cover, synced lyrics and ReplayGain, in the folder layout you choose.
+- **Better later**<br>Better quality lists every song that is not lossless and looks for a higher quality copy.
+
+**Radio that learns.** Stations and lists from what you actually play.
+
+- **Your stations**<br>Your Radio, discovery, artist and genre stations, for each listener on their own.
+- **Made for you**<br>New Releases, Rediscover and Deep Cuts, new every day, and a Discover Weekly list.
+- **Four sources**<br>Last.fm, YouTube Music, ListenBrainz and Sounds alike, Flakyfy’s own analysis of your files.
+- **Mixes and charts**<br>Genre, decade, year and artist mixes from your library, and what is popular in your country.
+
+**One page runs it all.** Every setting, every download, every service, in your browser.
+
+- **Status at a glance**<br>What still needs setting up, where to point your apps, and whether every service answers.
+- **Listening**<br>Hours, plays and most played artists, for everyone on the server.
+- **Family**<br>Everyone gets a login, stations and, if you like, a library of their own.
+- **Updates**<br>A new release shows up by itself. With the helper, one button installs it.
+
+**Pick your app.** Any Subsonic app works. These are our favourites.
+
+- **iPhone and iPad**<br>Arpeggi and Aura, both A tier.
+- **Android**<br>Octo for Android, S tier.
+
+</details>
+
+## In short
 
 It runs on [Navidrome](https://www.navidrome.org/), the open-source music server. If you already run Navidrome, Flakyfy sits in front of it and your library stays as it is. If you don't, the installer starts one for you.
-
-## What you get
 
 - **Search everything.** Your own music comes first, then the songs and albums you don't have yet. Any of it plays straight away, streamed from YouTube.
 - **Radio that learns.** Your Radio, discovery, artist and genre stations grow from what you play, plus optional genre and decade mixes from your own library.
@@ -32,81 +81,6 @@ It runs on [Navidrome](https://www.navidrome.org/), the open-source music server
 - **Yours to run.** The files are on your disk, everyone in the house gets their own login and their own stations, and there is nothing to pay each month.
 
 > If you pay for Qobuz, Deezer or Yandex Music and want that catalog in your library, [V1ck3s/octo-fiesta](https://github.com/V1ck3s/octo-fiesta) fits better, since it downloads from those services directly. Flakyfy needs no paid streaming account.
-
-## Admin dashboard
-
-Flakyfy's own web page for every setting. Open `http://<your-host>:5274/admin` and sign in with a Navidrome admin account (see [Signing in](#signing-in)). With `ADMIN_PORT=5275` it moves to `http://<your-host>:5275/admin`; also uncomment the matching `ports` line in `docker-compose.yml` (see [A port of its own](#signing-in)).
-
-![The Status page of the Flakyfy dashboard: setup steps, where to point your apps, and every service it depends on](docs/images/dashboard/status.webp)
-
-The sidebar has seven groups (**Overview**, **Downloads**, **Library**, **Metadata**, **Discovery**, **Server** and **System**), and each group's pages sit as tabs along the top. **Ctrl K** (**Cmd K** on a Mac) jumps to any page by name. **Status** shows what Flakyfy still needs, where to point your apps and whether every service answers; **Actions** lists everything Flakyfy is working on, running and finished, and stops what can be stopped; **Listening** shows what everyone on the server has been playing.
-
-Every setting has a form, every backing service has a live status indicator, and **System**, **Raw config** lets you edit the whole effective configuration as a JSON file if you'd rather work that way. Changes hot-reload: no rebuild, and no restart for most settings. The few that only apply after a restart are marked **Restart** where you edit them, and anything saved but still waiting on a restart is shown in a bar at the bottom of every page until you restart Flakyfy. A new Flakyfy release shows as a card at the foot of the sidebar.
-
-![Listening: hours, plays and the people on the server over the last 30 days](docs/images/dashboard/listening.webp)
-
-![Streams & hearts under Downloads: what plays when a song is missing and what a heart saves](docs/images/dashboard/downloads.webp)
-
-![Better quality under Library: songs that are not lossless, filtered and picked for a higher quality copy](docs/images/dashboard/better-quality.webp)
-
-<table>
-<tr><td width="66%"><img src="docs/images/dashboard/actions.webp" alt="Actions: the jobs Flakyfy is running, with their progress and a Stop button"></td><td width="33%"><img src="docs/images/dashboard/phone-menu.webp" alt="The dashboard on a phone, with its menu open"></td></tr>
-</table>
-
-The pictures use made-up example data.
-
-To use your own logo instead of the Flakyfy wave, upload it under **About**, **Logo**. It shows in the dashboard, the family pages, the browser tab and on the covers of songs outside your library.
-
-### Signing in
-
-The dashboard asks for a **Navidrome admin** account. Flakyfy checks it with your Navidrome and
-never keeps the password. A browser stays signed in for 90 days after its last visit, across
-restarts. **Sign out** at the bottom of the sidebar ends it now, and **Sign out everywhere**
-ends every browser and script signed in as you. Flakyfy also ends them within an hour of
-Navidrome removing your admin role or your account, as long as Flakyfy has its own Navidrome admin
-sign-in: the admin login on the **Music server** page, or a dashboard sign-in in the last day or
-so.
-
-- **Locked out?** If Navidrome is down or its address is wrong, choose **Use the recovery
-  code** and type the code from `admin-recovery-code` in Flakyfy's config folder
-  (`docker exec flakyfy cat /app/config/admin-recovery-code`). Each code works once, signs in for
-  an hour, and can change settings but not library files. On a fresh install with no Navidrome
-  found, the code is also printed in `docker logs flakyfy`. Setting the Navidrome address restarts
-  Flakyfy, which ends a recovery sign-in; sign in with Navidrome after that.
-- **Scripts** sign in the same way and keep the cookie. Keep the login in a file rather than
-  on the command line, where it lands in shell history:
-
-  ```bash
-  # flakyfy-login.json holds {"username":"admin","password":"..."}; chmod 600 it.
-  curl -c flakyfy.cookies -H 'Content-Type: application/json' -H 'X-Octo-Admin: 1' \
-    --data @flakyfy-login.json http://<your-host>:5274/api/admin/browse/auth
-  curl -b flakyfy.cookies -c flakyfy.cookies -H 'X-Octo-Admin: 1' -X POST \
-    http://<your-host>:5274/api/admin/update/check
-  ```
-
-- **Behind a proxy that signs people in** (Authelia, Authentik), set `ADMIN_SIGN_IN=off` to
-  skip Flakyfy's own sign-in. The dashboard shows a red banner while it is off, because anyone
-  who reaches it can then change Flakyfy.
-- **A port of its own:** `ADMIN_PORT=5275` serves the dashboard only on that port and refuses
-  it on 5274, so 5274 can face your music apps while 5275 stays at home. Uncomment the
-  matching `ports` line in `docker-compose.yml`.
-- Your Navidrome decides who is an admin. On a fresh install Flakyfy adopts the one Navidrome it
-  finds on your network, so check that the **Music server** page names yours.
-- Ten wrong sign-ins from one address in 15 minutes make that address wait.
-- Over plain HTTP the password crosses your network the way Navidrome's own login does; put an
-  HTTPS proxy in front if that matters to you.
-- Saving settings, saving the raw config and restarting Flakyfy each write a log line naming who
-  did it.
-
-Music apps never need the dashboard; they only use `/rest`. Keeping `/admin` and `/api/admin`
-off a public hostname is still a good idea. Writes to the admin API must also carry an
-`X-Octo-Admin` header, which a page on another website cannot add, so a site you visit cannot
-change Flakyfy through your signed-in browser.
-
-Saved passwords, API keys, tokens and webhook addresses never come back out of the admin API:
-they read as "(saved, not shown)", and saving that back keeps what is stored. A saved one is
-also never sent to a new server address unless it is typed again with the address.
-
 
 ## Get started
 
@@ -156,22 +130,51 @@ Flakyfy, Navidrome and slskd run as root in their containers, so the files in th
 
 ## Compatible apps
 
-| Works | App | Platform |
+Any Subsonic app works: point it at Flakyfy's address and sign in with your Navidrome login. The
+tiers are our own picks. An app without one works too, and 🟡 marks the ones with a limit.
+
+### iPhone and iPad
+
+| Tier | App | Good to know |
 |---|---|---|
-| ✅ | [Feishin](https://github.com/jeffvli/feishin) | desktop |
-| ✅ | [Supersonic](https://github.com/dweymouth/supersonic) | desktop |
-| ✅ | [Sublime Music](https://github.com/sublime-music/sublime-music) | Linux |
-| ✅ | [Arpeggi](https://www.reddit.com/r/arpeggiApp/) | iOS |
-| ✅ | [Narjo](https://www.reddit.com/r/NarjoApp/) | iOS |
-| ✅ | [Amperfy](https://github.com/BLeeEZ/amperfy) | iOS |
-| ✅ | [DSub](https://github.com/daneren2005/Subsonic) | Android |
-| ✅ | [Ultrasonic](https://gitlab.com/ultrasonic/ultrasonic) | Android |
-| ✅ | [Tempo](https://github.com/CappielloAntonio/tempo) | Android |
-| ✅ | [Audinaut](https://github.com/nvllsvm/Audinaut) | Android |
-| ✅ | [SubTracks](https://github.com/austinried/subtracks) | Android / iOS |
-| ✅ | Tempus | Android |
-| ✅ | most other Subsonic apps | |
+| **A** | [Arpeggi](https://apps.apple.com/us/app/arpeggi/id6503619183) | searches through Flakyfy, so songs you don't own show up beside your own |
+| **A** 🟡 | [Aura](https://github.com/adrbn/aura) | also on Apple Watch, Apple TV and Mac; word by word lyrics, an equalizer and offline; its search mostly stays in your library ([why](#aura)) |
+| | [Narjo](https://www.reddit.com/r/NarjoApp/) | |
+| | [Amperfy](https://github.com/BLeeEZ/amperfy) | open source |
+| | [SubTracks](https://github.com/austinried/subtracks) | |
+
+### Android
+
+| Tier | App | Good to know |
+|---|---|---|
+| **S** | [Octo for Android](https://github.com/winters27/octo/releases) | made for the server Flakyfy comes from, so it also shows your downloads, imports, charts and lyrics choices; install it from its [F-Droid repository](https://winters27.github.io/octo/fdroid/repo) or the releases page |
+| | [Tempo](https://github.com/CappielloAntonio/tempo) | |
+| | Tempus | |
+| | [DSub](https://github.com/daneren2005/Subsonic) | |
+| | [Ultrasonic](https://gitlab.com/ultrasonic/ultrasonic) | |
+| | [Audinaut](https://github.com/nvllsvm/Audinaut) | |
+| | [SubTracks](https://github.com/austinried/subtracks) | |
 | 🟡 | [Symfonium](https://symfonium.app/) | your stations' tracks, not free-text search (see below) |
+
+### Desktop
+
+| App | Platform |
+|---|---|
+| [Feishin](https://github.com/jeffvli/feishin) | Windows, macOS, Linux |
+| [Supersonic](https://github.com/dweymouth/supersonic) | Windows, macOS, Linux |
+| [Sublime Music](https://github.com/sublime-music/sublime-music) | Linux |
+
+### Aura
+
+Aura is one of the best looking players there is, and hearts, radio, lyrics and Flakyfy's playlists
+reach it like any other app. Two things to know (as of Aura 2.0, read from its code):
+
+- It keeps an index of your library on the device and answers a search from it. Only a search that
+  finds nothing at all in your library reaches Flakyfy, so outside songs show up for an artist you
+  have nothing by, and stay hidden for one you do.
+- Its own Deezer results are 30-second previews, not Flakyfy's songs.
+
+To find songs you don't own by an artist you already have, search in Arpeggi.
 
 <details>
 <summary><b>Symfonium, and apps that search in older ways</b></summary>
@@ -210,7 +213,89 @@ don't own → Apps that hide songs without a size** in the admin dashboard
 
 </details>
 
+## Admin dashboard
+
+Flakyfy's own web page for every setting. Open `http://<your-host>:5274/admin` and sign in with a Navidrome admin account (see [Signing in](#signing-in)). With `ADMIN_PORT=5275` it moves to `http://<your-host>:5275/admin`; also uncomment the matching `ports` line in `docker-compose.yml` (see [A port of its own](#signing-in)).
+
+![The Status page of the Flakyfy dashboard: setup steps, where to point your apps, and every service it depends on](docs/images/dashboard/status.webp)
+
+The sidebar has seven groups (**Overview**, **Downloads**, **Library**, **Metadata**, **Discovery**, **Server** and **System**), and each group's pages sit as tabs along the top. **Ctrl K** (**Cmd K** on a Mac) jumps to any page by name. **Status** shows what Flakyfy still needs, where to point your apps and whether every service answers; **Actions** lists everything Flakyfy is working on, running and finished, and stops what can be stopped; **Listening** shows what everyone on the server has been playing.
+
+Every setting has a form, every backing service has a live status indicator, and **System**, **Raw config** lets you edit the whole effective configuration as a JSON file if you'd rather work that way. Changes hot-reload: no rebuild, and no restart for most settings. The few that only apply after a restart are marked **Restart** where you edit them, and anything saved but still waiting on a restart is shown in a bar at the bottom of every page until you restart Flakyfy. A new Flakyfy release shows as a card at the foot of the sidebar.
+
+![Listening: hours, plays and the people on the server over the last 30 days](docs/images/dashboard/listening.webp)
+
+![Streams & hearts under Downloads: what plays when a song is missing and what a heart saves](docs/images/dashboard/downloads.webp)
+
+![Better quality under Library: songs that are not lossless, filtered and picked for a higher quality copy](docs/images/dashboard/better-quality.webp)
+
+<table>
+<tr><td width="66%"><img src="docs/images/dashboard/actions.webp" alt="Actions: the jobs Flakyfy is running, with their progress and a Stop button"></td><td width="33%"><img src="docs/images/dashboard/phone-menu.webp" alt="The dashboard on a phone, with its menu open"></td></tr>
+</table>
+
+The pictures use made-up example data.
+
+To use your own logo instead of the Flakyfy wave, upload it under **About**, **Logo**. It shows in the dashboard, the family pages, the browser tab and on the covers of songs outside your library.
+
+### Signing in
+
+<details>
+<summary><b>Accounts, the recovery code, scripts and a port of its own</b></summary>
+
+The dashboard asks for a **Navidrome admin** account. Flakyfy checks it with your Navidrome and
+never keeps the password. A browser stays signed in for 90 days after its last visit, across
+restarts. **Sign out** at the bottom of the sidebar ends it now, and **Sign out everywhere**
+ends every browser and script signed in as you. Flakyfy also ends them within an hour of
+Navidrome removing your admin role or your account, as long as Flakyfy has its own Navidrome admin
+sign-in: the admin login on the **Music server** page, or a dashboard sign-in in the last day or
+so.
+
+- **Locked out?** If Navidrome is down or its address is wrong, choose **Use the recovery
+  code** and type the code from `admin-recovery-code` in Flakyfy's config folder
+  (`docker exec flakyfy cat /app/config/admin-recovery-code`). Each code works once, signs in for
+  an hour, and can change settings but not library files. On a fresh install with no Navidrome
+  found, the code is also printed in `docker logs flakyfy`. Setting the Navidrome address restarts
+  Flakyfy, which ends a recovery sign-in; sign in with Navidrome after that.
+- **Scripts** sign in the same way and keep the cookie. Keep the login in a file rather than
+  on the command line, where it lands in shell history:
+
+  ```bash
+  # flakyfy-login.json holds {"username":"admin","password":"..."}; chmod 600 it.
+  curl -c flakyfy.cookies -H 'Content-Type: application/json' -H 'X-Octo-Admin: 1' \
+    --data @flakyfy-login.json http://<your-host>:5274/api/admin/browse/auth
+  curl -b flakyfy.cookies -c flakyfy.cookies -H 'X-Octo-Admin: 1' -X POST \
+    http://<your-host>:5274/api/admin/update/check
+  ```
+
+- **Behind a proxy that signs people in** (Authelia, Authentik), set `ADMIN_SIGN_IN=off` to
+  skip Flakyfy's own sign-in. The dashboard shows a red banner while it is off, because anyone
+  who reaches it can then change Flakyfy.
+- **A port of its own:** `ADMIN_PORT=5275` serves the dashboard only on that port and refuses
+  it on 5274, so 5274 can face your music apps while 5275 stays at home. Uncomment the
+  matching `ports` line in `docker-compose.yml`.
+- Your Navidrome decides who is an admin. On a fresh install Flakyfy adopts the one Navidrome it
+  finds on your network, so check that the **Music server** page names yours.
+- Ten wrong sign-ins from one address in 15 minutes make that address wait.
+- Over plain HTTP the password crosses your network the way Navidrome's own login does; put an
+  HTTPS proxy in front if that matters to you.
+- Saving settings, saving the raw config and restarting Flakyfy each write a log line naming who
+  did it.
+
+Music apps never need the dashboard; they only use `/rest`. Keeping `/admin` and `/api/admin`
+off a public hostname is still a good idea. Writes to the admin API must also carry an
+`X-Octo-Admin` header, which a page on another website cannot add, so a site you visit cannot
+change Flakyfy through your signed-in browser.
+
+Saved passwords, API keys, tokens and webhook addresses never come back out of the admin API:
+they read as "(saved, not shown)", and saving that back keeps what is stored. A saved one is
+also never sent to a new server address unless it is typed again with the address.
+
+</details>
+
 ## Updating
+
+<details>
+<summary><b>From the dashboard, by hand, published images, and running without Docker</b></summary>
 
 Flakyfy checks GitHub every 6 hours (and again within minutes after a failed check) for a newer release. When one is out, the dashboard says so at the top of every page, and **About** shows what's new.
 
@@ -434,7 +519,12 @@ WantedBy=multi-user.target
 
 </details>
 
+</details>
+
 ## Behind a reverse proxy
+
+<details>
+<summary><b>Trusted proxies, and real addresses in Navidrome</b></summary>
 
 Flakyfy works out who is really asking on every request and tells Navidrome, so Navidrome's own
 sign-in limit counts each person on their own (and not everyone as Flakyfy), and its log names the
@@ -495,6 +585,8 @@ the phone's address, not Flakyfy's.
 - The starter `docker-compose.yml` is unchanged: forwarding stays off until you set Navidrome's
   side.
 
+</details>
+
 ## Family
 
 Flakyfy Family gives the people you share your music with accounts and libraries of their own.
@@ -518,9 +610,10 @@ tell you a starred track landed, or quietly settled for a lossy copy.
 - A **Send test** button verifies your URLs and tokens without waiting for a real
   download, and reports each transport's outcome separately.
 
----
-
 ## Frequently asked questions
+
+<details>
+<summary><b>Spotify, Plex, privacy, tags, Raspberry Pi and the wave mark</b></summary>
 
 ### Is Flakyfy a self-hosted Spotify alternative?
 
@@ -552,7 +645,7 @@ It marks songs, albums and artists that are not in your library yet, so you can 
 
 On a small disk, mind the cover copies: Flakyfy keeps each library cover it has shown in its config folder (`cover-cache/`), up to 1024 MB by default. Set `COVER_CACHE_MB` in `.env` to a smaller number of megabytes, or to 0 to keep none.
 
----
+</details>
 
 <details>
 <summary><b>Advanced: architecture, technical details, more FAQ</b></summary>

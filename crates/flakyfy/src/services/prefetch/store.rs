@@ -28,6 +28,8 @@ pub type FolderFn = Arc<dyn Fn() -> PathBuf + Send + Sync>;
 
 /// A file played this recently is never deleted: it may be playing right now.
 const IN_USE_FOR: Duration = Duration::minutes(15);
+/// A song unused this long makes room for one kept ready.
+const IDLE_AFTER: Duration = Duration::days(7);
 
 /// The extension of a song's facts beside it.
 const SIDECAR_EXTENSION: &str = "json";
@@ -587,6 +589,16 @@ impl PrefetchStore {
     /// `cap_bytes`. A song played in the last 15 minutes always stays, and nothing goes from a
     /// folder that is not Flakyfy's own. Answers how many went.
     pub fn sweep(&self, keep_days: i64, cap_bytes: u64) -> usize {
+        self.sweep_unused(keep_days, cap_bytes, IN_USE_FOR)
+    }
+
+    /// [`Self::sweep`] that takes only songs unused for a week to get under `cap_bytes`: room for a
+    /// song that may never be played is not made by dropping one that was just got ahead.
+    pub fn sweep_idle(&self, keep_days: i64, cap_bytes: u64) -> usize {
+        self.sweep_unused(keep_days, cap_bytes, IDLE_AFTER)
+    }
+
+    fn sweep_unused(&self, keep_days: i64, cap_bytes: u64, unused_for: Duration) -> usize {
         let now = self.clock.now();
         let mut state = self.current();
         if !state.read_from.as_deref().is_some_and(owns_folder) {
@@ -614,7 +626,7 @@ impl PrefetchStore {
                 continue;
             }
             let stale = promoted || now - last_used >= Duration::days(keep_days);
-            if !stale && total <= cap_bytes {
+            if !stale && (total <= cap_bytes || now - last_used < unused_for) {
                 continue;
             }
             if let Some(entry) = state.entries.remove(&key) {
@@ -1365,5 +1377,19 @@ mod tests {
         std::fs::remove_file(&path).expect("removed");
         assert!(store.ready("soulseek", "song-2").is_none());
         assert!(*told.lock() >= 1, "the hook was told");
+    }
+
+    /// With more songs to keep ready than fit, the folder would otherwise be emptied and filled
+    /// again every hour.
+    #[test]
+    fn room_for_a_song_kept_ready_is_made_only_from_songs_unused_for_a_week() {
+        let w = world();
+        w.put("old", 100);
+        w.later(Duration::days(6));
+        w.put("new", 100);
+        assert_eq!(w.store.sweep_idle(30, 100), 0);
+        w.later(Duration::days(1));
+        assert_eq!(w.store.sweep_idle(30, 100), 1);
+        assert!(w.store.is_ready("soulseek", "new") && !w.store.is_ready("soulseek", "old"));
     }
 }

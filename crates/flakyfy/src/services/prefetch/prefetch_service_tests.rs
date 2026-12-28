@@ -862,7 +862,7 @@ async fn the_status_reads_the_folder_and_clear_empties_it() {
     assert!(status.enabled);
     assert_eq!(status.ready, 1);
     assert_eq!(status.used_bytes, 4);
-    assert_eq!(status.cap_bytes, 20 * 1024 * 1024 * 1024);
+    assert_eq!(status.cap_bytes, 100 * 1024 * 1024 * 1024);
     // Played just now, so it stays.
     w.service.store().touch("soulseek", &w.ids[2]);
     assert_eq!(w.service.clear(), 0);
@@ -1050,4 +1050,42 @@ async fn the_status_says_the_room_and_what_it_comes_from() {
             serde_json::json!(3)
         )
     );
+}
+
+/// A cached song its listener likes goes to the library; one that is not in the cache is not
+/// downloaded for it, so plays alone never fill the disk.
+#[tokio::test]
+async fn only_a_song_in_the_cache_is_kept_for_good_and_once() {
+    let w = world(|s| {
+        you_tube_first(s);
+        s.prefetch.pause_when_stopped = false;
+    });
+    w.service
+        .keep_ready(vec![("alice".into(), vec![w.ids[0].clone()])])
+        .await;
+    w.run_jobs().await;
+    assert!(w.service.store().is_ready("soulseek", &w.ids[0]));
+
+    let wanted = w.ids[..2].to_vec();
+    assert_eq!(w.service.keep_for_good("alice", &wanted).await, 1);
+
+    let queue = &w.state.track_acquisition_queue;
+    assert!(queue.is_in_flight("soulseek", &w.ids[0]));
+    assert!(!queue.is_in_flight("soulseek", &w.ids[1]));
+    // The next hourly look does not hand it over again while it is on its way.
+    assert_eq!(w.service.keep_for_good("alice", &wanted).await, 0);
+}
+
+/// One listener with a long list does not keep the others waiting.
+#[tokio::test]
+async fn the_songs_kept_ready_take_turns_between_listeners() {
+    let w = world(|_| {});
+    w.service
+        .keep_ready(vec![
+            ("alice".into(), w.ids[..3].to_vec()),
+            ("ben".into(), w.ids[3..5].to_vec()),
+        ])
+        .await;
+    let first: Vec<String> = w.service.queued_ids().into_iter().take(4).collect();
+    assert_eq!(first, [0, 3, 1, 4].map(|at: usize| w.ids[at].clone()));
 }

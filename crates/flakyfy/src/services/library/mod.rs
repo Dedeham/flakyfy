@@ -41,6 +41,7 @@ pub mod notice_playlist_worker;
 pub mod notice_queue;
 pub mod quality_upgrade_worker;
 pub mod quarantine_sweep_worker;
+pub mod refresh_queue;
 pub mod rejections;
 pub mod replacement_handoff;
 pub mod stamp_written;

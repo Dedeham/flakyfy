@@ -199,7 +199,7 @@ fn since(now: DateTime<Utc>, days: i64) -> DateTime<Utc> {
 
 /// The listener's taste buckets from their plays of the last [`WINDOW_DAYS`], largest first, at
 /// most TasteMixCount. `country` gives a play's artist country (None when not known);
-/// `previous` is the keys shown now, which stay until their share falls below TasteRemoveShare.
+/// `previous` is the keys shown now, which stay until their share falls below two thirds of TasteCreateShare.
 pub fn taste(
     plays: &[Play],
     now: DateTime<Utc>,
@@ -263,7 +263,7 @@ pub fn taste_of<'a>(
     }
 
     let create = f64::from(settings.effective_taste_create_share());
-    let remove = f64::from(settings.effective_taste_remove_share());
+    let remove = settings.taste_remove_share();
     let min_artists = settings.effective_taste_min_artists() as usize;
     let bucket = |genre: &str, region: Option<Region>, tally: &Tally| -> Option<Bucket> {
         let key = key(genre, region);
@@ -311,17 +311,27 @@ pub fn profile_ready(plays: &[Play], now: DateTime<Utc>, min_plays: i32) -> bool
     plays.iter().filter(|play| play.played_at >= from).count() >= min_plays.max(0) as usize
 }
 
+/// The fewest days [`hours_per_week`] averages over, so one long evening is not a habit.
+pub const FEWEST_DAYS: i64 = 14;
+
 /// The listener's average hours a week over the last `days` ([`WINDOW_DAYS`] for the activity
-/// check).
+/// check), counted from their first play in them for someone new: at least [`FEWEST_DAYS`].
 pub fn hours_per_week(plays: &[Play], now: DateTime<Utc>, days: i64) -> f64 {
     let days = days.max(1);
     let from = since(now, days);
-    let seconds: i64 = plays
+    let counted = plays
         .iter()
-        .filter(|play| play.played_at >= from && play.played_at <= now)
-        .map(|play| play.seconds.max(0))
-        .sum();
-    seconds as f64 / 3600.0 / (days as f64 / 7.0)
+        .filter(|play| play.played_at >= from && play.played_at <= now);
+    let mut seconds = 0;
+    let mut first = now;
+    for play in counted {
+        seconds += play.seconds.max(0);
+        first = first.min(play.played_at);
+    }
+    let since_first = (now - first).num_seconds() as f64 / 86_400.0;
+    let days = days as f64;
+    let over = since_first.clamp(days.min(FEWEST_DAYS as f64), days);
+    seconds as f64 / 3600.0 / (over / 7.0)
 }
 
 /// A bucket's list name: TasteNames' for its key in any spelling [`parse_key`] reads

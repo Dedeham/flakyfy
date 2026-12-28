@@ -199,17 +199,20 @@ services:
       # Blank: http://spotiflac:8011 with the spotiflac service.
       Spotiflac__AssistUrl: ${SPOTIFLAC_ASSIST_URL:-}
 
-      # ----- get upcoming songs ahead (off by default) -----
-      # The next songs of what is playing, downloaded as FLAC before they play, into a folder
-      # outside the music folder (blank: prefetch beside settings.json). Flakyfy's apps play them;
-      # other apps need Subsonic__WaitForLosslessOnPlay.
-      Prefetch__Enabled: ${PREFETCH_ENABLED:-false}
+      # ----- get upcoming songs ahead (on by default) -----
+      # The next songs of what is playing, and the new songs of active listeners' taste lists and
+      # Discover Weekly, downloaded as FLAC before they play, into a folder outside the music folder
+      # (blank: prefetch beside settings.json). Flakyfy's apps play them; other apps need
+      # Subsonic__WaitForLosslessOnPlay. A heart, a playlist or KeepAfterPlays plays moves one
+      # into the library.
+      Prefetch__Enabled: ${PREFETCH_ENABLED:-true}
       Prefetch__Scope: ${PREFETCH_SCOPE:-RadioOnly}
       Prefetch__Count: ${PREFETCH_COUNT:-3}
       Prefetch__AtOnce: ${PREFETCH_AT_ONCE:-1}
-      Prefetch__CacheGb: ${PREFETCH_CACHE_GB:-20}
+      Prefetch__CacheGb: ${PREFETCH_CACHE_GB:-100}
       Prefetch__KeepDays: ${PREFETCH_KEEP_DAYS:-30}
       Prefetch__MinFreeGb: ${PREFETCH_MIN_FREE_GB:-10}
+      Prefetch__KeepAfterPlays: ${PREFETCH_KEEP_AFTER_PLAYS:-3}
       Prefetch__PauseWhenStopped: ${PREFETCH_PAUSE_WHEN_STOPPED:-true}
       Prefetch__Folder: ${PREFETCH_FOLDER:-}
       Prefetch__KeepMixesReady: ${PREFETCH_KEEP_MIXES_READY:-false}
@@ -245,7 +248,7 @@ services:
       RadioSources__LearnFromListening: ${RADIO_LEARN_FROM_LISTENING:-true}
       RadioSources__Deezer: ${RADIO_DEEZER:-true}
       RadioSources__LastFm: ${RADIO_LAST_FM:-true}
-      # Discover Weekly: a fresh list per account every week.
+      # Discover Weekly: a fresh list per account every week; its songs are not downloaded into the library.
       DiscoverWeekly__Enabled: ${DISCOVER_WEEKLY_ENABLED:-true}
       DiscoverWeekly__Size: ${DISCOVER_WEEKLY_SIZE:-50}
       DiscoverWeekly__Day: ${DISCOVER_WEEKLY_DAY:-Monday}
@@ -272,6 +275,8 @@ services:
       GeneratedPlaylists__RemoveBelow: ${MIX_REMOVE_BELOW:-10}
       GeneratedPlaylists__MaxPlaylists: ${MIX_MAX_PLAYLISTS:-20}
       GeneratedPlaylists__RefreshHours: ${MIX_REFRESH_HOURS:-24}
+      # How many listeners' lists are made at the same time; the others wait in line.
+      GeneratedPlaylists__RefreshesAtOnce: ${MIXES_REFRESHES_AT_ONCE:-2}
       GeneratedPlaylists__NewShare: ${MIX_NEW_SHARE:-0}
       GeneratedPlaylists__NewDays: ${MIX_NEW_DAYS:-30}
       # Empty means "{0} Mix". A default with braces cannot be written here, because the
@@ -288,17 +293,16 @@ services:
       GeneratedPlaylists__Artists: ${MIXES_ARTISTS:-false}
       GeneratedPlaylists__ArtistCount: ${MIX_ARTIST_COUNT:-5}
       # ----- Taste lists: the genres each listener plays most ("Deutschrap", "Best of Pop") -----
-      # On whether or not the mixes are; drawn again every TASTE_REFRESH_DAYS.
+      # On whether or not the mixes are; drawn again every TASTE_REFRESH_DAYS. TASTE_NEW_SHARE
+      # percent of a list are songs the listener does not have.
       GeneratedPlaylists__TasteMixes: ${TASTE_MIXES:-true}
       GeneratedPlaylists__TasteMixCount: ${TASTE_MIX_COUNT:-3}
       GeneratedPlaylists__TasteMixSize: ${TASTE_MIX_SIZE:-50}
       GeneratedPlaylists__TasteRefreshDays: ${TASTE_REFRESH_DAYS:-14}
-      GeneratedPlaylists__TasteSource: ${TASTE_SOURCE:-LibraryAndDownload}
-      GeneratedPlaylists__TasteDownloadsPerWeek: ${TASTE_DOWNLOADS_PER_WEEK:-30}
+      GeneratedPlaylists__TasteNewShare: ${TASTE_NEW_SHARE:-20}
       GeneratedPlaylists__TasteMinPlays: ${TASTE_MIN_PLAYS:-30}
       GeneratedPlaylists__TasteActiveHoursPerWeek: ${TASTE_ACTIVE_HOURS_PER_WEEK:-5}
       GeneratedPlaylists__TasteCreateShare: ${TASTE_CREATE_SHARE:-15}
-      GeneratedPlaylists__TasteRemoveShare: ${TASTE_REMOVE_SHARE:-10}
       GeneratedPlaylists__TasteMinArtists: ${TASTE_MIN_ARTISTS:-3}
       GeneratedPlaylists__TasteNames: ${TASTE_NAMES:-}
       # Empty means "Weil du viel {0} hörst", for the same reason as MIX_NAME_FORMAT.

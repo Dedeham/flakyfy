@@ -579,19 +579,46 @@ impl PrefetchService {
         self.wake.notify_one();
     }
 
-    /// Queues the songs of the playlists kept ready, after everything else: `songs` is each
-    /// listener's outside song ids. Songs queued for playlists kept ready before and not asked for
+    /// Keeps for good each of `user`'s songs that is in the cache: the library gets the cached file.
+    /// Answers how many were handed over.
+    pub async fn keep_for_good(&self, user: &str, ids: &[String]) -> usize {
+        let mut kept = 0;
+        for id in ids {
+            let (true, Some(provider), Some(external_id)) = self.parts.library.parse_song_id(id) else {
+                continue;
+            };
+            if self.parts.store.is_ready(&provider, &external_id)
+                && !self.parts.queue.is_in_flight(&provider, &external_id)
+                && self
+                    .parts
+                    .coordinator
+                    .keep_cached(&provider, &external_id, id, user)
+                    .await
+            {
+                kept += 1;
+            }
+        }
+        kept
+    }
+
+    /// Queues the songs of the playlists kept ready, after everything else, a song for each
+    /// listener in turn: `songs` is each listener's outside song ids. Songs queued for playlists kept ready before and not asked for
     /// now leave the queue. A listener whose plays keep no copies gets none.
     pub async fn keep_ready(&self, songs: Vec<(String, Vec<String>)>) {
         // Into the prefetch folder, under its space and days, even with DownloadOnPlay on: a song
         // kept ready is not a song played.
         let kind = Kind::Ahead;
         let mut fresh = Vec::new();
-        for (user, ids) in songs {
-            if !self.may_keep_copies(&user, None) {
-                continue;
-            }
-            for id in ids {
+        let songs: Vec<_> = songs
+            .into_iter()
+            .filter(|(user, _)| self.may_keep_copies(user, None))
+            .collect();
+        let longest = songs.iter().map(|(_, ids)| ids.len()).max().unwrap_or(0);
+        for at in 0..longest {
+            for (user, ids) in &songs {
+                let Some(id) = ids.get(at).cloned() else {
+                    continue;
+                };
                 let (true, Some(provider), Some(external_id)) = self.parts.library.parse_song_id(&id) else {
                     continue;
                 };
@@ -997,7 +1024,20 @@ impl PrefetchService {
         let kept = self.copies.get().map_or(0, |copies| copies.kept_bytes());
         let cap = settings.effective_cache_bytes().saturating_sub(kept);
         if self.parts.store.over(cap) {
-            self.parts.store.sweep(settings.effective_keep_days(), cap);
+            // A song that plays soon takes the place of the least lately played; one only kept
+            // ready takes no place that was used this week.
+            let soon = self
+                .state
+                .lock()
+                .queued
+                .iter()
+                .find(|job| job.kind == Kind::Ahead)
+                .is_some_and(|job| job.reason == Reason::Upcoming);
+            if soon {
+                self.parts.store.sweep(settings.effective_keep_days(), cap);
+            } else {
+                self.parts.store.sweep_idle(settings.effective_keep_days(), cap);
+            }
             if self.parts.store.over(cap) {
                 return false;
             }

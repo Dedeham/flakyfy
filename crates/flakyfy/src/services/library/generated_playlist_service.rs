@@ -18,8 +18,11 @@
 //! The taste lists live here too: per listener, the genres they play most by where the artists
 //! are from ("Deutschrap", "Best of Pop"), found from their plays in each refresh
 //! (`crate::services::listening::taste`), drawn once every TasteRefreshDays from their library
-//! (or a genre chart), and kept on disk with their songs as artist mixes are. For a listener
-//! who has them they stand in for the library's genre mixes.
+//! and, for TasteNewShare of each list, new songs of the genre's chart, and kept on disk with
+//! their songs as artist mixes are. A new song is an outside song: nothing is downloaded into the
+//! library for a list. Each stands in for the library's mix of the same genre.
+//!
+//! Refreshes wait in one line ([`super::refresh_queue`]), RefreshesAtOnce of them at a time.
 //!
 //! The Made for you lists (New Releases, Rediscover, Deep Cuts) live here too, on by default and
 //! switched apart from the mixes: built in the same refresh, from one walk of the listener's
@@ -34,7 +37,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use flakyfy_core::common::dotnet_random::DotnetRandom;
-use flakyfy_core::common::{SingleFlight, SongIdentity, dotnet, skipped_takes};
+use flakyfy_core::common::{Clock, SingleFlight, SongIdentity, dotnet, skipped_takes};
 use flakyfy_core::json::dom::Node;
 use flakyfy_core::last_fm::last_fm_radio_recommendation_service::ARTIST_RADIO_NEIGHBOURS;
 use flakyfy_core::library::for_you_lists;
@@ -50,7 +53,7 @@ use flakyfy_core::metadata::genre_key;
 use flakyfy_core::models::domain::Song;
 use flakyfy_core::models::radio::{LastFmRadioStation, LastFmRadioStationKind};
 use flakyfy_core::radio::discover_weekly::{song_key, song_keys};
-use flakyfy_core::settings::generated_playlist::{TASTE_MIX_COUNTS, TasteSource};
+use flakyfy_core::settings::generated_playlist::TASTE_MIX_COUNTS;
 use flakyfy_core::settings::{ExplicitFilter, GeneratedPlaylistSettings, SettingsStore};
 use flakyfy_subsonic::subsonic_response_builder::SubsonicResponseBuilder;
 use indexmap::IndexMap;
@@ -64,8 +67,9 @@ use tracing::{debug, info, warn};
 pub use flakyfy_core::library::generated_playlist_service::GeneratedPlaylist;
 
 use super::artist_country::{ArtistCountryLookup, CountryLibrary};
-use super::chart_playlist_service::{ChartPlaylistService, assemble};
+use super::chart_playlist_service::ChartPlaylistService;
 use super::for_you_lists::{CatalogSeed, Entry, NewReleasesBuilder, mint};
+use super::refresh_queue::{Next, QueueView, RefreshQueue};
 use super::taste_listener_store::{
     DetectedBucket, EffectiveTaste, TasteListenerStore, bucket_key, effective,
 };
@@ -74,7 +78,6 @@ use crate::services::discover::DiscoverWeekly;
 use crate::services::discover::weekly::explicit_allowed;
 use crate::services::family::{FamilyStore, kid_filter};
 use crate::services::framework::{DotnetDictionary, MemoryCache};
-use crate::services::imports::{ImportTrack, TrickleQueue};
 use crate::services::last_fm::{LastFmRadioRecommendationService, LastFmService, OperationCanceled};
 use crate::services::listening::ListeningLog;
 use crate::services::listening::taste::{self, Bucket, Region};
@@ -100,6 +103,10 @@ const RETRY_AFTER_FAILURE: TimeDelta = TimeDelta::minutes(5);
 const MARKS_FOR: Duration = Duration::from_secs(60);
 /// The most ratings set through Flakyfy remembered per listener.
 const RATED_KEPT: usize = 1000;
+/// The most new songs a taste list remembers having offered.
+const OFFERED_KEPT: usize = 500;
+/// The most songs asked of Last.fm for a taste list whose genre has no chart.
+const TAG_SONGS: i32 = 200;
 /// The most mix draws reading Navidrome at once, across every listener.
 const DRAWS_AT_ONCE: usize = 3;
 /// The kept draws' file, beside the mixes' own.
@@ -259,6 +266,8 @@ pub struct GeneratedPlaylistService {
     /// The generated playlist and genre settings, read at use.
     settings: Arc<SettingsStore>,
     refreshes: SingleFlight<String, bool>,
+    /// Whose refresh runs now and who waits.
+    refresh_queue: Arc<RefreshQueue>,
     /// The Discovery blend's candidates, until their station changes.
     drawn: MemoryCache<Arc<Vec<Node>>>,
     /// Each listener's kept draws, by user key and mix id: one per mix, the newest period's.
@@ -326,9 +335,6 @@ pub struct GeneratedPlaylistService {
     /// Each listener's taste choices, and what their refresh found. Unset: the server's
     /// settings for everyone.
     taste_listeners: OnceLock<Arc<TasteListenerStore>>,
-    /// Where songs for the taste lists are queued, into each listener's own library. Unset:
-    /// none are fetched.
-    taste_queue: OnceLock<Arc<TrickleQueue>>,
     /// The genre charts, and the chart lists' service that keeps their outside songs playable.
     charts: OnceLock<(TopSongsService, ChartPlaylistService)>,
 }
@@ -348,11 +354,24 @@ impl GeneratedPlaylistService {
     ) -> Self {
         let state_path = state_path.filter(|path| !dotnet::is_blank(&path.to_string_lossy()));
         let draws_path = state_path.as_ref().map(|path| path.with_file_name(DRAWS_FILE));
+        let refresh_queue = {
+            let settings = Arc::clone(&settings);
+            RefreshQueue::new(
+                move || {
+                    settings
+                        .current()
+                        .generated_playlists
+                        .effective_refreshes_at_once()
+                },
+                Clock::system(),
+            )
+        };
         let service = GeneratedPlaylistService {
             state_path,
             proxy,
             settings,
             refreshes: SingleFlight::new(),
+            refresh_queue,
             drawn: MemoryCache::new(256),
             draws_kept: Mutex::new(IndexMap::new()),
             draws_path,
@@ -382,7 +401,6 @@ impl GeneratedPlaylistService {
             listening: None,
             recommendations: None,
             taste_listeners: OnceLock::new(),
-            taste_queue: OnceLock::new(),
             charts: OnceLock::new(),
         };
         service.load();
@@ -434,11 +452,6 @@ impl GeneratedPlaylistService {
         let _ = self.taste_listeners.set(listeners);
     }
 
-    /// Where songs for the taste lists are queued. Once only.
-    pub fn use_taste_queue(&self, queue: Arc<TrickleQueue>) {
-        let _ = self.taste_queue.set(queue);
-    }
-
     /// The genre charts the taste lists read. Once only.
     pub fn use_charts(&self, top_songs: TopSongsService, chart_playlists: ChartPlaylistService) {
         let _ = self.charts.set((top_songs, chart_playlists));
@@ -452,6 +465,65 @@ impl GeneratedPlaylistService {
             .get()
             .and_then(|listeners| listeners.get(username));
         effective(row.as_ref(), &self.settings.current().generated_playlists)
+    }
+
+    /// Whose lists are being made, who waits, and when everyone else's are due.
+    pub fn queue_view(&self) -> QueueView {
+        let settings = self.settings.current().generated_playlists.clone();
+        let every = TimeDelta::hours(i64::from(settings.effective_refresh_hours()));
+        let known: Vec<Next> = self
+            .state
+            .lock()
+            .users
+            .iter()
+            .map(|(user, mixes)| Next {
+                user: user.clone(),
+                due_at: mixes.counts_utc + every,
+                updated_at: mixes.counts_utc,
+            })
+            .collect();
+        self.refresh_queue.view(known)
+    }
+
+    /// Everyone who has lists, by user key.
+    pub fn listeners(&self) -> Vec<String> {
+        self.state.lock().users.keys().cloned().collect()
+    }
+
+    /// The outside songs Flakyfy picked for the listener (their taste lists' new songs, Discover
+    /// Weekly), known again so they can be fetched, for the cache to get ahead: none for someone
+    /// who does not listen enough ([`EffectiveTaste::active`]). Reads the listening log.
+    pub fn picks_ahead(&self, username: &str) -> Vec<String> {
+        let mine = self.taste_of(username);
+        let hours = self.listening.as_ref().map(|log| {
+            let plays = log.plays_of(username);
+            taste::hours_per_week(&plays, Utc::now(), taste::WINDOW_DAYS)
+        });
+        if !mine.active(hours) {
+            return Vec::new();
+        }
+        let settings = self.settings.current().generated_playlists.clone();
+        let keys: Vec<String> = self
+            .state
+            .lock()
+            .users
+            .get(&user_key(username))
+            .filter(|_| mine.on)
+            .map(|state| state.taste_mixes.keys().cloned().collect())
+            .unwrap_or_default();
+        let mut songs = Vec::new();
+        for key in keys {
+            songs.extend(self.stored_taste_mix(username, &key));
+        }
+        self.keep_outside_playable(&songs);
+        if self.for_you_shown(&settings, for_you_lists::DISCOVER_KIND) {
+            songs.extend(self.stored_for_you(username, for_you_lists::DISCOVER_KIND));
+        }
+        songs
+            .iter()
+            .filter(|song| is_outside(song))
+            .filter_map(|song| str_of(song, "id").map(str::to_string))
+            .collect()
     }
 
     /// A taste list's comment for this listener: their own, else TasteCommentFormat's.
@@ -690,15 +762,33 @@ impl GeneratedPlaylistService {
             let service = Arc::clone(self);
             let name = username.to_string();
             let copy = auth.clone();
+            // Discover Weekly's lookups come before the taste lists in the same refresh.
+            let deadline = if settings.new_releases || self.discover_on() {
+                FOR_YOU_REFRESH_DEADLINE
+            } else {
+                REFRESH_DEADLINE
+            };
             let refresh = self.refreshes.run(
                 user,
-                move |token| async move { service.refresh(&name, &copy, &token).await },
-                // Discover Weekly's lookups come before the taste lists in the same refresh.
-                if settings.new_releases || self.discover_on() {
-                    FOR_YOU_REFRESH_DEADLINE
-                } else {
-                    REFRESH_DEADLINE
+                move |_flight| {
+                    // In line at once, so the line is in the order the listeners asked.
+                    let turn = service.refresh_queue.join(&name, !known);
+                    async move {
+                        turn.wait().await;
+                        // The deadline runs from here: waiting in line has used none of it.
+                        let token = CancellationToken::new();
+                        let stop = token.clone();
+                        let ends = tokio::spawn(async move {
+                            tokio::time::sleep(deadline).await;
+                            stop.cancel();
+                        });
+                        let refreshed = service.refresh(&name, &copy, &token).await;
+                        ends.abort();
+                        drop(turn);
+                        refreshed
+                    }
                 },
+                deadline,
             );
             let name = username.to_string();
             let logged = tokio::spawn(async move {
@@ -849,8 +939,12 @@ impl GeneratedPlaylistService {
                 }
             })
             .collect();
-        // A listener with taste lists has them in place of the library's genre mixes.
-        let genres_shown = settings.genres && tastes.is_empty();
+        // A taste list stands in for the library's mix of the same genre, and only that one.
+        let replaced = if mine.on {
+            taste_genres(&mixes.taste_mixes)
+        } else {
+            HashSet::new()
+        };
         // Artist mixes last, in rank order, each named after its artist by the name format.
         let artists = mixes
             .artist_mixes
@@ -876,7 +970,7 @@ impl GeneratedPlaylistService {
                     .iter()
                     .filter(|_| mixes_shown)
                     .filter(|key| {
-                        (genres_shown && key.starts_with("genre:"))
+                        (settings.genres && key.starts_with("genre:") && !is_replaced(key, &replaced))
                             || (settings.decades && key.starts_with("decade:"))
                             || (settings.country_mixes && key.starts_with(COUNTRY_PREFIX))
                             || (settings.years && key.starts_with(YEAR_PREFIX))
@@ -1055,8 +1149,6 @@ impl GeneratedPlaylistService {
             self.build_taste_mixes(username, library.as_deref(), before.as_ref(), cancellation_token)
                 .await?
         } else {
-            // Lists switched off fetch nothing more.
-            self.cancel_taste_fetches(username, &[]);
             IndexMap::new()
         };
         let (mut for_you, covers) = if settings.any_for_you() {
@@ -1097,12 +1189,12 @@ impl GeneratedPlaylistService {
                 .get(&user)
                 .map(|old| old.active.clone())
                 .unwrap_or_default();
-            // Taste lists show in place of the genre mixes, so those free their MaxPlaylists
-            // places for the decades.
-            let genres_hidden = taste_mixes.values().any(|mix| !mix.songs.is_empty());
+            // A taste list shows in place of the same genre's mix, which frees that mix's
+            // MaxPlaylists place for the next one.
+            let replaced = taste_genres(&taste_mixes);
             let shown: IndexMap<String, i32> = counts
                 .iter()
-                .filter(|(key, _)| !(genres_hidden && key.starts_with("genre:")))
+                .filter(|(key, _)| !is_replaced(key, &replaced))
                 .map(|(key, count)| (key.clone(), *count))
                 .collect();
             let active = active_mixes(&shown, &previous, &settings);
@@ -1152,12 +1244,10 @@ impl GeneratedPlaylistService {
     /// The listener's taste lists for this period, from their walk (None when it failed, which
     /// keeps the lists they had) and their plays: the listening log's, else, while it holds fewer
     /// than TasteMinPlays, the plays, hearts and ratings the walk carries. Their buckets
-    /// ([`taste::taste`], the lists shown now kept down to TasteRemoveShare) once their profile is
+    /// ([`taste::taste`], the lists shown now kept down to two thirds of TasteCreateShare) once their profile is
     /// ready, after the admin's pins (always, when they have songs) and blocks (never), at most
-    /// the count. A list keeps its songs for its period, unless what it is drawn under changed.
-    /// Songs are fetched for the lists of an active listener when the source allows, into their
-    /// own library, the weekly cap spread over the lists ([`taste_cap_through`]); a list no
-    /// longer fetched for has its queued songs taken back.
+    /// the count. A list keeps its songs for its period, unless what it is drawn under changed; a
+    /// new song the listener owns by now becomes their own copy.
     async fn build_taste_mixes(
         &self,
         username: &str,
@@ -1202,7 +1292,7 @@ impl GeneratedPlaylistService {
             let hours = taste::hours_per_week(&plays, now, taste::WINDOW_DAYS);
             (buckets, true, Some(hours))
         } else {
-            // How long they listen is not known from a walk, so nothing is fetched for them.
+            // How long they listen is not known from a walk.
             let played: i64 = library
                 .iter()
                 .map(|song| i64::from(int_of(song, "playCount").max(0)))
@@ -1255,76 +1345,88 @@ impl GeneratedPlaylistService {
         chosen.truncate(pinned.max(usize::try_from(mine.count).unwrap_or(1)));
 
         let explicit = self.explicit_filter_now(username);
-        let cap = mine.downloads_per_week;
-        let queue = self.taste_queue.get().filter(|_| mine.may_download(hours));
-        let charts_only = mine.source == TasteSource::ChartsOnly;
+        // New songs are outside songs: only where those may be shown.
+        let new_share = if self.for_you.is_some() && self.settings.current().subsonic.enable_search_discovery
+        {
+            mine.new_share.clamp(0, 100)
+        } else {
+            0
+        };
+        let unrated_is_explicit = kid_filter::unrated_is_explicit_for(
+            &self.settings.current(),
+            self.family.as_deref(),
+            Some(username),
+        );
         let (period, _, _) = taste_period(now, mine.refresh_days);
         let size = usize::try_from(mine.size).unwrap_or(0);
         let most = settings.effective_max_per_artist();
-        let rule = format!("{period}|{size}|{most}|{:?}|{explicit:?}", mine.source);
+        let rule = format!(
+            "{period}|{size}|{most}|{new_share}|{explicit:?}|{unrated_is_explicit}|{}",
+            self.skips_covers_and_instrumentals()
+        );
         let owned = library_keys(library);
         let ids: HashSet<&str> = library.iter().filter_map(|song| str_of(song, "id")).collect();
         let mut mixes: IndexMap<String, TasteMix> = IndexMap::new();
-        let mut fetched: Vec<String> = Vec::new();
-        for (at, bucket) in chosen.iter().enumerate() {
+        for bucket in &chosen {
             if cancellation_token.is_cancelled() {
                 return Err(OperationCanceled.into());
             }
-            let through = taste_cap_through(cap, chosen.len(), at);
             // A genre's rest list leaves out the regions that have a list of their own.
             let apart: Vec<Region> = chosen
                 .iter()
                 .filter(|other| other.genre == bucket.genre)
                 .filter_map(|other| other.region)
                 .collect();
-            let chart = if charts_only || queue.is_some() {
-                self.taste_chart(bucket, &apart, &countries).await
-            } else {
-                Vec::new()
-            };
-            // A chart list is made again each refresh, so songs fetched since play from the
-            // library; a library list holds still for its period.
-            let kept = previous
-                .get(&bucket.key)
-                .filter(|old| !charts_only && old.rule == rule);
-            let songs: Vec<Node> = match kept {
-                Some(old) => old
-                    .songs
-                    .iter()
-                    .filter_map(|song| Node::parse(song).ok())
-                    .filter(|song| str_of(song, "id").is_some_and(|id| ids.contains(id)))
-                    .collect(),
-                None if charts_only => self.taste_chart_list(&chart, &owned, explicit, size),
-                None => best_of(
-                    library,
-                    bucket,
-                    &apart,
-                    &countries,
-                    size,
-                    most,
-                    seed(username, &bucket.key, period),
-                ),
-            };
-            // ChartsOnly fetches its chart's missing songs only: Last.fm's tag songs would never be
-            // in its list.
-            if let Some(queue) = queue.filter(|_| !charts_only || !chart.is_empty()) {
-                let tracks = self
-                    .taste_fetches(
-                        username,
+            let old = previous.get(&bucket.key);
+            let mut offered = old.map(|old| old.offered.clone()).unwrap_or_default();
+            let mut drawn_under = rule.clone();
+            let songs = match old.filter(|old| old.rule == rule) {
+                Some(old) => still_playable(old, &ids, &owned),
+                None => {
+                    let wanted = (size * usize::try_from(new_share).unwrap_or(0)).div_ceil(100);
+                    let chart = if wanted > 0 {
+                        self.taste_chart(username, bucket, &apart, &countries).await
+                    } else {
+                        Vec::new()
+                    };
+                    let new = if wanted == 0 {
+                        Vec::new()
+                    } else {
+                        let songs = if chart_of(bucket).is_some() {
+                            chart.into_iter().map(|row| row.song).collect()
+                        } else {
+                            self.tagged_songs(username, bucket, cancellation_token).await
+                        };
+                        new_songs(songs, wanted, most, |song| {
+                            owned_copy(&owned, &song.artist, &song.title).is_none()
+                                && explicit_allowed(
+                                    song.explicit_content_lyrics,
+                                    explicit,
+                                    unrated_is_explicit,
+                                )
+                                && !offered.contains(&song_key(&song.artist, &song.title))
+                        })
+                    };
+                    // Nothing new found, perhaps only because the chart did not answer: the next
+                    // refresh looks again.
+                    if wanted > 0 && new.is_empty() {
+                        drawn_under.clear();
+                    }
+                    offered.extend(new.iter().map(|song| song_key(&song.artist, &song.title)));
+                    let forget = offered.len().saturating_sub(OFFERED_KEPT);
+                    offered.drain(..forget);
+                    let own = best_of(
+                        library,
                         bucket,
-                        &chart,
-                        &owned,
-                        explicit,
-                        through,
-                        cancellation_token,
-                    )
-                    .await;
-                if !tracks.is_empty() {
-                    let queued = queue.queue_auto(username, tracks, &bucket.key, through).await;
-                    debug!("{} for {username}: {queued} songs queued", bucket.key);
+                        &apart,
+                        &countries,
+                        size - new.len(),
+                        most,
+                        seed(username, &bucket.key, period),
+                    );
+                    weave(own, self.outside_nodes(&new))
                 }
-                fetched.push(bucket.key.clone());
-            }
+            };
             if !songs.is_empty() {
                 mixes.insert(
                     bucket.key.clone(),
@@ -1334,36 +1436,18 @@ impl GeneratedPlaylistService {
                             .region
                             .map(|region| region.key().to_string())
                             .unwrap_or_default(),
-                        rule: rule.clone(),
+                        rule: drawn_under,
+                        offered,
                         songs: songs.iter().map(|song| song.to_json_string(false)).collect(),
                     },
                 );
             }
         }
-        self.cancel_taste_fetches(username, &fetched);
         info!(
             "Taste lists for {username}: {}",
             mixes.keys().cloned().collect::<Vec<_>>().join(", ")
         );
         Ok(mixes)
-    }
-
-    /// Takes back the listener's queued taste songs of every list not in `fetched`: a list that is
-    /// gone or no longer fetched for. By the queue's own origins, since a list that had no songs
-    /// yet was never stored.
-    fn cancel_taste_fetches(&self, username: &str, fetched: &[String]) {
-        let Some(queue) = self.taste_queue.get() else {
-            return;
-        };
-        let stale: HashSet<String> = queue
-            .snapshot(Some(username))
-            .into_iter()
-            .filter_map(|job| job.origin)
-            .filter(|origin| origin.starts_with(TASTE_PREFIX) && !fetched.contains(origin))
-            .collect();
-        for origin in stale {
-            queue.cancel_origin(username, &origin);
-        }
     }
 
     /// Where songs' artists are from, as far as the country passes know.
@@ -1400,12 +1484,13 @@ impl GeneratedPlaylistService {
         }
     }
 
-    /// Apple's chart of the bucket's genre in its region's country (the server's own without a
-    /// region), without the takes Skip covers and instrumentals leaves out and, for a region,
+    /// Apple's chart of the bucket's genre in its region's country (the listener's chart country
+    /// without a region), without the takes Skip covers and instrumentals leaves out and, for a region,
     /// the songs by artists known to be from elsewhere; without a region, those by artists known
     /// to be from a region in `apart`. Empty for a genre with no chart.
     async fn taste_chart(
         &self,
+        username: &str,
         bucket: &Bucket,
         apart: &[Region],
         countries: &SongCountries<'_>,
@@ -1413,6 +1498,8 @@ impl GeneratedPlaylistService {
         let (Some((top_songs, _)), Some((id, country))) = (self.charts.get(), chart_of(bucket)) else {
             return Vec::new();
         };
+        // Without a region, the listener's own chart country, else the server's.
+        let country = country.or_else(|| top_songs.home_of(username));
         let list = top_songs.chart_in(country, id).await;
         let skip = self.skips_covers_and_instrumentals();
         list.songs
@@ -1432,113 +1519,59 @@ impl GeneratedPlaylistService {
             .collect()
     }
 
-    /// A ChartsOnly list: the chart in order, the listener's own copy where they have one, else
-    /// the outside song when outside songs may be shown and the explicit filter lets it through,
-    /// as a chart list is made; its outside songs are made playable.
-    fn taste_chart_list(
-        &self,
-        chart: &[TopSong],
-        owned: &HashMap<String, &Node>,
-        explicit: ExplicitFilter,
-        size: usize,
-    ) -> Vec<Node> {
-        let library: Vec<Option<Value>> = chart
-            .iter()
-            .map(|row| owned_copy(owned, &row.song.artist, &row.song.title).map(Node::to_value))
-            .collect();
-        let responses = self
-            .for_you
-            .as_ref()
-            .map(|services| Arc::clone(&services.responses));
-        let settings = self.settings.current();
-        let (entries, outside) = assemble(
-            chart,
-            &library,
-            responses.is_some() && settings.subsonic.enable_search_discovery,
-            explicit,
-            settings.soulseek.skip_covers_and_instrumentals,
-            size,
-            |song| {
-                responses.as_ref().map_or(Value::Null, |responses| {
-                    Value::Object(responses.convert_song_to_json_stored(song))
-                })
-            },
-        );
-        if let Some((_, charts)) = self.charts.get() {
-            charts.keep_playable(&outside);
-        }
-        entries.iter().map(Node::from_value).collect()
-    }
-
-    /// What to fetch for a taste list, at most `cap`: the chart's songs the listener does not
-    /// own, else (a genre with no chart) the songs Last.fm tags with it, each let through by
-    /// Discover Weekly's explicit rule: the listener's filter, and for a kid profile with
-    /// KidUnratedIsExplicit no unmarked song.
-    #[allow(clippy::too_many_arguments)]
-    async fn taste_fetches(
+    /// The songs Last.fm tags with a bucket's genre, for one Apple has no chart of, as outside
+    /// songs. They carry no explicit mark.
+    async fn tagged_songs(
         &self,
         username: &str,
         bucket: &Bucket,
-        chart: &[TopSong],
-        owned: &HashMap<String, &Node>,
-        explicit: ExplicitFilter,
-        cap: i32,
         cancellation_token: &CancellationToken,
-    ) -> Vec<ImportTrack> {
-        let cap = usize::try_from(cap).unwrap_or(0);
-        let unrated_is_explicit = kid_filter::unrated_is_explicit_for(
-            &self.settings.current(),
-            self.family.as_deref(),
-            Some(username),
-        );
-        let mut tracks: Vec<ImportTrack> = chart
-            .iter()
-            .map(|row| &row.song)
-            .filter(|song| owned_copy(owned, &song.artist, &song.title).is_none())
-            .filter(|song| explicit_allowed(song.explicit_content_lyrics, explicit, unrated_is_explicit))
-            .take(cap)
-            .map(|song| ImportTrack {
-                key: song_key(&song.artist, &song.title),
-                title: song.title.clone(),
-                artist: song.artist.clone(),
-                album: Some(song.album.clone()).filter(|album| !album.trim().is_empty()),
-                seconds: song.duration,
-                isrc: song.isrcs.first().cloned(),
-                ..Default::default()
-            })
-            .collect();
-        // Last.fm's songs carry no mark: none for a kid whose unmarked songs count as explicit.
-        if !tracks.is_empty() || chart_of(bucket).is_some() || unrated_is_explicit {
-            return tracks;
-        }
-        let Some(recommendations) = &self.recommendations else {
-            return tracks;
+    ) -> Vec<Song> {
+        let (Some(recommendations), Some(services)) = (&self.recommendations, &self.for_you) else {
+            return Vec::new();
         };
         let genre = bucket.genre.to_lowercase();
         let tag = match bucket.region {
             Some(Region::Dach) => format!("german {genre}"),
             _ => genre,
         };
-        let each = i32::try_from(cap).unwrap_or(i32::MAX);
-        let candidates = recommendations
-            .tag_tracks(username, &[tag], each, cancellation_token)
+        let skip = self.skips_covers_and_instrumentals();
+        recommendations
+            .tag_tracks(username, &[tag], TAG_SONGS, cancellation_token)
             .await
-            .unwrap_or_default();
-        tracks.extend(
-            candidates
-                .iter()
-                .map(|candidate| &candidate.track)
-                .filter(|track| owned_copy(owned, &track.artist, &track.title).is_none())
-                .take(cap)
-                .map(|track| ImportTrack {
-                    key: song_key(&track.artist, &track.title),
-                    title: track.title.clone(),
-                    artist: track.artist.clone(),
-                    seconds: track.duration,
-                    ..Default::default()
-                }),
-        );
-        tracks
+            .unwrap_or_default()
+            .into_iter()
+            .map(|candidate| {
+                mint(
+                    services.builder.registry(),
+                    &CatalogSeed {
+                        title: candidate.track.title,
+                        artist: candidate.track.artist,
+                        duration: candidate.track.duration,
+                        ..Default::default()
+                    },
+                )
+            })
+            .filter(|song| !skipped_takes::hides_song(song, skip))
+            .collect()
+    }
+
+    /// Outside songs as a list serves them, playable from now on.
+    fn outside_nodes(&self, songs: &[Song]) -> Vec<Node> {
+        let Some(services) = &self.for_you else {
+            return Vec::new();
+        };
+        if let Some((_, charts)) = self.charts.get() {
+            charts.keep_playable(songs);
+        }
+        songs
+            .iter()
+            .map(|song| {
+                Node::from_value(&Value::Object(
+                    services.responses.convert_song_to_json_stored(song),
+                ))
+            })
+            .collect()
     }
 
     /// A taste list's songs as stored.
@@ -1565,7 +1598,7 @@ impl GeneratedPlaylistService {
         };
         let outside: Vec<Song> = songs
             .iter()
-            .filter(|song| matches!(song.get("isExternal"), Some(Node::Bool(true))))
+            .filter(|song| is_outside(song))
             .map(|song| {
                 let text = |name: &str| str_of(song, name).unwrap_or_default().to_string();
                 Song {
@@ -3021,13 +3054,83 @@ fn taste_period(now: DateTime<Utc>, days: i32) -> (i64, DateTime<Utc>, DateTime<
     (period, start, start + TimeDelta::hours(i64::from(hours)))
 }
 
-/// How much of the weekly cap the lists up to the `at`th of `lists` may have fetched this week:
-/// an even share each, the remainder to the first, and what a list leaves unused rolls on to the
-/// next, so the first list cannot take the whole week.
-fn taste_cap_through(cap: i32, lists: usize, at: usize) -> i32 {
-    let lists = i32::try_from(lists.max(1)).unwrap_or(i32::MAX);
-    let at = i32::try_from(at).unwrap_or(i32::MAX).min(lists - 1);
-    cap / lists * (at + 1) + cap % lists
+/// The broad genres that have a taste list with songs.
+fn taste_genres(mixes: &IndexMap<String, TasteMix>) -> HashSet<String> {
+    mixes
+        .values()
+        .filter(|mix| !mix.songs.is_empty())
+        .map(|mix| mix.genre.clone())
+        .collect()
+}
+
+/// Whether a mix's key is of a library genre one of `genres` stands in for: "genre:Deutschrap"
+/// for Hip-Hop.
+fn is_replaced(key: &str, genres: &HashSet<String>) -> bool {
+    key.strip_prefix("genre:")
+        .and_then(taste::genre_of)
+        .is_some_and(|genre| genres.contains(genre))
+}
+
+/// Whether a stored song is one the library does not have.
+fn is_outside(song: &Node) -> bool {
+    matches!(song.get("isExternal"), Some(Node::Bool(true)))
+}
+
+/// A stored list's songs that still play: the library's (`ids`), and the outside ones, each as the
+/// listener's own copy once they own it.
+fn still_playable(mix: &TasteMix, ids: &HashSet<&str>, owned: &HashMap<String, &Node>) -> Vec<Node> {
+    let mut seen = HashSet::new();
+    mix.songs
+        .iter()
+        .filter_map(|song| Node::parse(song).ok())
+        .filter_map(|song| {
+            if !is_outside(&song) {
+                return str_of(&song, "id")
+                    .is_some_and(|id| ids.contains(id))
+                    .then_some(song);
+            }
+            let text = |name: &str| str_of(&song, name).unwrap_or_default();
+            Some(
+                owned_copy(owned, text("artist"), text("title"))
+                    .cloned()
+                    .unwrap_or(song),
+            )
+        })
+        .filter(|song| seen.insert(str_of(song, "id").unwrap_or_default().to_string()))
+        .collect()
+}
+
+/// The first `count` of `songs` that `fits` lets through, each song once and at most `most` by one
+/// artist.
+fn new_songs(songs: Vec<Song>, count: usize, most: i32, fits: impl Fn(&Song) -> bool) -> Vec<Song> {
+    let mut per_artist: HashMap<String, i32> = HashMap::new();
+    let mut seen = HashSet::new();
+    songs
+        .into_iter()
+        .filter(|song| {
+            if !fits(song) || !seen.insert(song_key(&song.artist, &song.title)) {
+                return false;
+            }
+            let taken = per_artist.entry(SongIdentity::key(&song.artist)).or_default();
+            *taken += 1;
+            *taken <= most
+        })
+        .take(count)
+        .collect()
+}
+
+/// `new` spread evenly through `own`, never first while there is a song of their own.
+fn weave(own: Vec<Node>, new: Vec<Node>) -> Vec<Node> {
+    let (every, mut woven) = (own.len() / (new.len() + 1), Vec::new());
+    let (every, mut new) = (every.max(1), new.into_iter());
+    for (at, song) in own.into_iter().enumerate() {
+        woven.push(song);
+        if (at + 1) % every == 0 {
+            woven.extend(new.next());
+        }
+    }
+    woven.extend(new);
+    woven
 }
 
 /// A stored taste list's bucket, as far as naming it needs.
@@ -3043,7 +3146,7 @@ fn bucket_of(key: &str, mix: &TasteMix) -> Bucket {
 }
 
 /// Apple's genre chart for a bucket's genre, and the country it is read for (None: the
-/// server's own); None for a genre Apple has no chart of.
+/// listener's chart country); None for a genre Apple has no chart of.
 fn chart_of(bucket: &Bucket) -> Option<(&'static str, Option<String>)> {
     let id = match bucket.genre.as_str() {
         "Hip-Hop" => "18",

@@ -149,6 +149,7 @@ pub fn admin_controller_routes() -> RouteSet {
             "/api/admin/charts/listeners",
             get(charts::get_listeners).put(charts::put_listeners),
         )
+        .route("/api/admin/mixes/queue", get(taste_listeners::get_queue))
         .route("/api/admin/taste/listeners", get(taste_listeners::get_listeners))
         .route(
             "/api/admin/taste/listeners/{name}",

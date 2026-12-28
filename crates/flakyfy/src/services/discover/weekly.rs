@@ -25,8 +25,7 @@ use super::store::{DiscoverStore, Pick};
 use super::trash::{TrashLibrary, trash_previous};
 use crate::services::family::audio_gate::ExplicitMark;
 use crate::services::family::{FamilyStore, kid_filter, store_file};
-use crate::services::imports::trickle_worker::FinishedListener;
-use crate::services::imports::{ImportTrack, TrickleQueue};
+use crate::services::imports::TrickleQueue;
 use crate::services::last_fm::{LastFmRadioStateStore, LastFmService};
 use crate::services::library::for_you_lists::{CatalogSeed, Entry, mint};
 use crate::services::library::taste_listener_store::{EffectiveTaste, effective};
@@ -48,9 +47,6 @@ const FACTS_BUDGET: std::time::Duration = std::time::Duration::from_secs(105);
 /// With an age or genre setting, this many times the list size is picked, so the songs the
 /// settings leave out can be made up.
 const FACTS_SPARE: usize = 3;
-/// The origin of the trickle jobs Discover Weekly queues.
-pub const DISCOVER_ORIGIN: &str = "discover";
-
 pub struct DiscoverWeekly {
     pub store: Arc<DiscoverStore>,
     pub health: Arc<HealthStore>,
@@ -62,7 +58,7 @@ pub struct DiscoverWeekly {
     registry: Arc<ExternalIdRegistry>,
     /// Where last week's unkept songs go; set once the library actions exist.
     trash: OnceLock<Arc<dyn TrashLibrary>>,
-    /// The import trickle each pick is queued on, set once the imports exist.
+    /// The import queue, which says what someone imported by hand; set once the imports exist.
     queue: OnceLock<Arc<TrickleQueue>>,
     /// The plays that tell whether an account has listened enough for a list.
     listening: Option<Arc<ListeningLog>>,
@@ -80,13 +76,19 @@ pub fn seed_score(artist: &TopArtist) -> f64 {
     1.0 + 3.0 * f64::from(artist.hearts) + 0.5 * f64::from(artist.plays.clamp(0, 20))
 }
 
-/// The library ids of the songs the walk's account hearted or gave five stars. Ids, not name
-/// keys: a song's tags can differ from the name Discover Weekly picked it by.
-pub fn hearts_of(library: &[Node]) -> HashSet<String> {
+/// The library ids of the songs the walk's account likes: hearted, given five stars, or played at
+/// least `after_plays` times (None: plays say nothing). Ids, not name keys: a song's tags can
+/// differ from the name Discover Weekly picked it by.
+pub fn liked_ids(library: &[Node], after_plays: Option<usize>) -> HashSet<String> {
+    let played = |song: &Node| {
+        after_plays.is_some_and(|enough| usize::try_from(int_of(song, "playCount")).unwrap_or(0) >= enough)
+    };
     library
         .iter()
         .filter(|song| {
-            str_of(song, "starred").is_some_and(|at| !at.is_empty()) || int_of(song, "userRating") >= 5
+            str_of(song, "starred").is_some_and(|at| !at.is_empty())
+                || int_of(song, "userRating") >= 5
+                || played(song)
         })
         .filter_map(|song| str_of(song, "id").map(str::to_string))
         .collect()
@@ -119,40 +121,6 @@ pub fn banned_keys(
     bans.iter()
         .flat_map(|ban| song_keys(&ban.artist, &ban.title))
         .collect()
-}
-
-/// Queues the picks on the import trickle as the account's songs, so they are fetched into the
-/// library like an import's: paced by the trickle, gated and verified the same, and independent
-/// of Download on play. They wait behind the account's own imports. Answers how many were queued.
-pub fn queue_picks(queue: &TrickleQueue, user: &str, picks: &[Pick]) -> i32 {
-    let tracks: Vec<ImportTrack> = picks
-        .iter()
-        .map(|pick| ImportTrack {
-            key: pick.key.clone(),
-            title: pick.title.clone(),
-            artist: pick.artist.clone(),
-            album: pick.album.clone(),
-            seconds: pick.duration,
-            ..Default::default()
-        })
-        .collect();
-    queue.add_from(user, &tracks, Some(DISCOVER_ORIGIN))
-}
-
-/// A download that landed (not a song the library already had) is noted on its pick.
-pub fn fetched_listener(store: Arc<DiscoverStore>) -> FinishedListener {
-    Arc::new(move |job| {
-        use crate::services::imports::import_models::import_track_states;
-        let Some(id) = job
-            .library_id
-            .as_deref()
-            .filter(|_| job.state == import_track_states::DONE)
-        else {
-            return;
-        };
-        // note_fetched only marks a pick of the account's lists, so any other song is ignored.
-        store.note_fetched(&job.owner, &song_key(&job.artist, &job.title), id);
-    })
 }
 
 /// The keys of every song the account's library holds, one per artist of its credit too.
@@ -229,13 +197,6 @@ impl DiscoverWeekly {
         self.taste(user).discover_weekly
     }
 
-    /// Whether the account's picks are fetched ahead: only while it is active, as for its taste
-    /// lists (`plays` none while the log is off, which fetches nothing unless the dashboard says so).
-    fn fetches_ahead(&self, user: &str, plays: Option<&[Play]>, now: DateTime<Utc>) -> bool {
-        let hours = plays.map(|plays| taste::hours_per_week(plays, now, taste::WINDOW_DAYS));
-        self.taste(user).active(hours)
-    }
-
     /// The account's plays in the listening log, or none while the log is off. Read off the async
     /// workers, since reading them blocks.
     async fn plays_of(&self, user: &str) -> Option<Vec<Play>> {
@@ -254,12 +215,12 @@ impl DiscoverWeekly {
         let _ = self.queue.set(queue);
     }
 
-    /// The listener that notes, per account, which library song each finished download became.
-    pub fn fetched_listener(&self) -> FinishedListener {
-        fetched_listener(self.store.clone())
+    fn keep_after_plays(&self) -> Option<usize> {
+        self.settings.current().prefetch.effective_keep_after_plays()
     }
 
-    /// The trash step, inside one account's refresh: the old list's unkept downloads go to the
+    /// The trash step, inside one account's refresh, for downloads an earlier version made (the
+    /// picks go into the cache now): the old list's unkept downloads go to the
     /// library trash, decided on this refresh's own walk and playlists read now. Without a refresh
     /// at least a day after the new list was made nothing is trashed.
     pub async fn trash_old(&self, user: &str, library: &[Node], now: DateTime<Utc>) {
@@ -273,7 +234,7 @@ impl DiscoverWeekly {
             .filter_map(|song| str_of(song, "id").map(str::to_string))
             .collect();
         // This walk's hearts, and what the other accounts' last walks showed.
-        let mut hearted = hearts_of(library);
+        let mut hearted = liked_ids(library, self.keep_after_plays());
         for other in self.store.users() {
             if other != user.trim().to_lowercase() {
                 hearted.extend(self.store.get(&other).hearted);
@@ -282,14 +243,24 @@ impl DiscoverWeekly {
         trash_previous(&self.store, trash.as_ref(), user, &present, &hearted, now).await;
     }
 
-    /// Notes which Discover Weekly downloads (of any account's lists) the account hearted or gave
-    /// five stars, as its walk shows: one account's heart keeps a song another account was given.
+    /// Notes which Discover Weekly downloads (of any account's lists) the account likes, as its
+    /// walk shows: one account's heart keeps a song another account was given. A song the account
+    /// imported by hand is its own, whichever list named it too.
     pub fn note_walk(&self, user: &str, library: &[Node]) {
+        if let Some(queue) = self.queue.get() {
+            let imported: HashSet<String> = queue
+                .snapshot(Some(user))
+                .into_iter()
+                .filter(|job| job.origin.is_none())
+                .filter_map(|job| job.library_id)
+                .collect();
+            self.store.release(user, &imported);
+        }
         let listed = self.store.fetched_ids();
         if listed.is_empty() {
             return;
         }
-        let mut hearted: Vec<String> = hearts_of(library)
+        let mut hearted: Vec<String> = liked_ids(library, self.keep_after_plays())
             .into_iter()
             .filter(|id| listed.contains(id))
             .collect();
@@ -430,34 +401,31 @@ impl DiscoverWeekly {
             return false;
         }
         let state = self.store.get(user);
-        state.due || state.week != Some(week_index(now, settings.discover_weekly.day_number()))
+        let looked = state
+            .waiting_since
+            .is_some_and(|at| now - at < chrono::TimeDelta::days(1));
+        state.due || (!looked && state.week != Some(week_index(now, settings.discover_weekly.day_number())))
     }
 
     /// Makes the account's list from its library walk when it is due. A failure is recorded and
     /// the list stays as it was.
     pub async fn build_if_due(&self, user: &str, library: &[Node], now: DateTime<Utc>) {
         if !self.enabled() || !self.on_for(user) {
-            // Switched off for the account or everyone: its waiting picks are not fetched either.
-            if let Some(queue) = self.queue.get() {
-                queue.cancel_origin(user, DISCOVER_ORIGIN);
-            }
             return;
         }
         if !self.wanted(user, now) {
             return;
         }
-        // Too few plays to know what the account likes: tried again next week.
+        // Too few plays to know what the account likes: looked at again tomorrow.
         let settings = self.settings.current();
         let min_plays = settings.generated_playlists.effective_taste_min_plays();
         let plays = self.plays_of(user).await;
         if !listened_enough(plays.as_deref(), library, now, min_plays) {
-            let week = week_index(now, settings.discover_weekly.day_number());
             self.store
-                .record_waiting(user, week, &format!("Waiting for {min_plays} plays"));
+                .record_waiting(user, now, &format!("Waiting for {min_plays} plays"));
             return;
         }
-        let fetch = self.fetches_ahead(user, plays.as_deref(), now);
-        match self.build(user, library, now, fetch).await {
+        match self.build(user, library, now).await {
             Ok(count) => info!("Discover Weekly for {user}: {count} songs"),
             Err(error) => {
                 warn!("Discover Weekly for {user} failed: {error}");
@@ -466,13 +434,7 @@ impl DiscoverWeekly {
         }
     }
 
-    async fn build(
-        &self,
-        user: &str,
-        library: &[Node],
-        now: DateTime<Utc>,
-        fetch: bool,
-    ) -> Result<usize, String> {
+    async fn build(&self, user: &str, library: &[Node], now: DateTime<Utc>) -> Result<usize, String> {
         let settings = self.settings.current();
         let weekly = &settings.discover_weekly;
         let sources = &settings.radio_sources;
@@ -580,14 +542,6 @@ impl DiscoverWeekly {
             });
         }
         let count = list.len();
-        if let Some(queue) = self.queue.get() {
-            if fetch {
-                queue_picks(queue, user, &list);
-            } else {
-                // An inactive account gets nothing fetched ahead, not even last week's picks.
-                queue.cancel_origin(user, DISCOVER_ORIGIN);
-            }
-        }
         self.store
             .record_build(user, week_index(now, weekly.day_number()), list, now);
         Ok(count)
@@ -789,62 +743,69 @@ mod tests {
         }
     }
 
+    /// A pick the account also imported by hand is the account's own song: an earlier version
+    /// marked it as Discover Weekly's download, and the trash step would have taken it.
     #[test]
-    fn picks_are_queued_on_the_trickle_for_their_account_with_no_download_on_play_involved() {
-        let queue = TrickleQueue::new(None);
-        let picks = [pick_of_song("A", "One"), pick_of_song("B", "Two")];
-        assert_eq!(queue_picks(&queue, "anna", &picks), 2);
-        // Asking again queues nothing twice.
-        assert_eq!(queue_picks(&queue, "anna", &picks), 0);
-        let jobs = queue.snapshot(Some("anna"));
-        assert_eq!(jobs.len(), 2);
-        assert!(jobs.iter().all(|job| job.state == "queued"));
-        assert!(
-            jobs.iter()
-                .all(|job| job.origin.as_deref() == Some(DISCOVER_ORIGIN))
-        );
-    }
-
-    #[test]
-    fn only_a_download_that_landed_is_recorded_and_a_song_the_library_had_never_is() {
-        use crate::services::imports::TrickleJob;
-        let store = Arc::new(DiscoverStore::new(None));
-        store.record_build(
-            "anna",
-            1,
-            vec![pick_of_song("A", "One"), pick_of_song("B", "Two")],
-            Utc::now(),
-        );
-        let listener = fetched_listener(store.clone());
-        let job = |artist: &str, title: &str, state: &str, id: Option<&str>| TrickleJob {
-            owner: "anna".into(),
-            artist: artist.into(),
-            title: title.into(),
-            state: state.into(),
-            library_id: id.map(str::to_string),
+    fn a_pick_imported_by_hand_is_never_trashed() {
+        use crate::services::imports::ImportTrack;
+        let state = crate::app::AppState::for_tests(flakyfy_core::settings::AppSettings::default());
+        let discover = &state.discover;
+        let queue = Arc::new(TrickleQueue::new(None));
+        discover.use_queue(queue.clone());
+        let queue = discover.queue.get().expect("a queue");
+        let track = ImportTrack {
+            key: song_key("A", "One"),
+            artist: "A".into(),
+            title: "One".into(),
             ..Default::default()
         };
-        listener(&job("A", "One", "done", Some("7")));
-        // Already in the library (no download), or a download that failed: nothing recorded.
-        listener(&job("B", "Two", "have", Some("8")));
-        listener(&job("C", "Other", "done", Some("9")));
-        let list = store.get("anna").list;
-        assert_eq!(list[0].library_id.as_deref(), Some("7"));
-        assert_eq!(list[1].library_id, None);
+        queue.add("anna", std::slice::from_ref(&track));
+        queue.update("anna", &track.key, |job| {
+            job.state = "done".into();
+            job.library_id = Some("7".into());
+        });
+        let picked = |artist: &str, title: &str, id: &str| Pick {
+            library_id: Some(id.into()),
+            ..pick_of_song(artist, title)
+        };
+        discover.store.record_build(
+            "anna",
+            1,
+            vec![picked("A", "One", "7"), picked("B", "Two", "8")],
+            Utc::now(),
+        );
+        discover.store.record_build("anna", 2, Vec::new(), Utc::now());
+
+        discover.note_walk("anna", &[]);
+
+        let ids: Vec<Option<String>> = discover
+            .store
+            .get("anna")
+            .previous
+            .into_iter()
+            .map(|pick| pick.library_id)
+            .collect();
+        assert_eq!(ids, [None, Some("8".to_string())]);
     }
 
     #[test]
-    fn hearts_are_the_ids_of_starred_or_five_star_songs_whatever_their_tags_say() {
+    fn liked_are_the_ids_of_starred_five_star_or_often_played_songs_whatever_their_tags_say() {
         let songs: Vec<Node> = [
             r#"{"id":"1","artist":"A","title":"T - Remastered","starred":"2026-01-01T00:00:00Z"}"#,
             r#"{"id":"2","artist":"B","title":"U","userRating":5}"#,
-            r#"{"id":"3","artist":"C","title":"V","userRating":4}"#,
+            r#"{"id":"3","artist":"C","title":"V","userRating":4,"playCount":2}"#,
+            r#"{"id":"4","artist":"D","title":"W","playCount":3}"#,
         ]
         .iter()
         .map(|json| Node::parse(json).unwrap())
         .collect();
-        let hearted = hearts_of(&songs);
-        assert!(hearted.contains("1") && hearted.contains("2") && !hearted.contains("3"));
+        let ids = |after_plays| {
+            let mut ids: Vec<String> = liked_ids(&songs, after_plays).into_iter().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(Some(3)), ["1", "2", "4"]);
+        assert_eq!(ids(None), ["1", "2"]);
     }
 
     #[test]
@@ -887,7 +848,9 @@ mod tests {
         discover.build_if_due("anna", &played(29), now).await;
         let waiting = discover.store.get("anna");
         assert_eq!(waiting.last_error.as_deref(), Some("Waiting for 30 plays"));
-        assert!(waiting.week.is_some() && !discover.wanted("anna", now));
+        assert!(!discover.wanted("anna", now + chrono::TimeDelta::hours(23)));
+        // Looked at again the next day, not only the next week.
+        assert!(discover.wanted("anna", now + chrono::TimeDelta::days(1)));
 
         discover.build_if_due("bob", &played(30), now).await;
         assert_eq!(
@@ -902,58 +865,9 @@ mod tests {
         };
         assert!(state.taste_listeners.update_if("cleo", 0, off).is_ok());
         assert!(!discover.wanted("cleo", now));
-        // Last week's picks still waiting are taken back once it is switched off.
-        discover.use_queue(Arc::new(TrickleQueue::new(None)));
-        let queue = discover.queue.get().expect("a queue");
-        assert_eq!(queue_picks(queue, "cleo", &[pick_of_song("A", "One")]), 1);
         discover.build_if_due("cleo", &played(30), now).await;
         assert_eq!(discover.store.get("cleo").last_error, None);
-        assert!(
-            queue
-                .snapshot(Some("cleo"))
-                .iter()
-                .all(|job| job.state != "queued")
-        );
         assert!(discover.on_for("anna") && discover.on_for("bob"));
-    }
-
-    /// Picks are fetched ahead only for an active account (TasteActiveHoursPerWeek, 5 by default),
-    /// as for its taste lists, unless the dashboard says Always or Never for it.
-    #[test]
-    fn only_an_active_account_gets_its_picks_fetched_ahead() {
-        use crate::services::library::taste_listener_store::TasteChoices;
-        let state = crate::app::AppState::for_tests(flakyfy_core::settings::AppSettings::default());
-        let discover = &state.discover;
-        let now = Utc::now();
-        let hours = |count: usize| -> Vec<Play> {
-            (0..count)
-                .map(|_| Play {
-                    played_at: now - chrono::TimeDelta::days(1),
-                    seconds: 3600,
-                    ..Default::default()
-                })
-                .collect()
-        };
-        // 5 hours a week over 90 days is about 64 hours.
-        assert!(discover.fetches_ahead("anna", Some(&hours(65)[..]), now));
-        assert!(!discover.fetches_ahead("anna", Some(&hours(60)[..]), now));
-        assert!(
-            !discover.fetches_ahead("anna", None, now),
-            "not known: nothing fetched"
-        );
-
-        let always = TasteChoices {
-            auto_downloads: Some(true),
-            ..Default::default()
-        };
-        assert!(state.taste_listeners.update_if("bob", 0, always).is_ok());
-        assert!(discover.fetches_ahead("bob", None, now));
-        let never = TasteChoices {
-            auto_downloads: Some(false),
-            ..Default::default()
-        };
-        assert!(state.taste_listeners.update_if("cleo", 0, never).is_ok());
-        assert!(!discover.fetches_ahead("cleo", Some(&hours(200)[..]), now));
     }
 
     #[test]

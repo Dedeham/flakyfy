@@ -28,7 +28,8 @@ impl PrefetchScope {
     }
 }
 
-/// Getting upcoming songs ahead, off until someone turns it on.
+/// Getting upcoming songs, and the songs Flakyfy picks for its listeners, ahead: on unless turned
+/// off.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct PrefetchSettings {
@@ -68,22 +69,27 @@ pub struct PrefetchSettings {
     /// How many songs of each mix are kept ready, from its start and at random each (1 to 20).
     /// PREFETCH_KEEP_READY_COUNT.
     pub keep_ready_count: i32,
+
+    /// How many plays keep a song of the cache for good, in the library (0 to 50, 0: only a heart
+    /// or a playlist does). PREFETCH_KEEP_AFTER_PLAYS.
+    pub keep_after_plays: i32,
 }
 
 impl Default for PrefetchSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             scope: PrefetchScope::RadioOnly,
             count: 3,
             at_once: 1,
-            cache_gb: 20,
+            cache_gb: 100,
             keep_days: 30,
             min_free_gb: 10,
             pause_when_stopped: true,
             folder: String::new(),
             keep_mixes_ready: false,
             keep_ready_count: 5,
+            keep_after_plays: 3,
         }
     }
 }
@@ -121,6 +127,11 @@ impl PrefetchSettings {
         self.keep_ready_count.clamp(1, 20) as usize
     }
 
+    /// The plays that keep a cached song, 1 to 50, or None when plays keep none.
+    pub fn effective_keep_after_plays(&self) -> Option<usize> {
+        Some(self.keep_after_plays.clamp(0, 50) as usize).filter(|plays| *plays > 0)
+    }
+
     /// The folder as typed, trimmed and without a trailing slash, or None for the default.
     pub fn effective_folder(&self) -> Option<String> {
         let folder = self.folder.trim();
@@ -139,19 +150,20 @@ mod tests {
     use crate::config::ConfigTree;
 
     #[test]
-    fn off_by_default_with_modest_limits() {
+    fn on_by_default_with_modest_limits() {
         let settings = PrefetchSettings::default();
-        assert!(!settings.enabled);
+        assert!(settings.enabled);
         assert_eq!(settings.scope, PrefetchScope::RadioOnly);
         assert_eq!(settings.effective_count(), 3);
         assert_eq!(settings.effective_at_once(), 1);
-        assert_eq!(settings.effective_cache_bytes(), 20 * GB);
+        assert_eq!(settings.effective_cache_bytes(), 100 * GB);
         assert_eq!(settings.effective_keep_days(), 30);
         assert_eq!(settings.effective_min_free_bytes(), 10 * GB);
         assert!(settings.pause_when_stopped);
         assert_eq!(settings.effective_folder(), None);
         assert!(!settings.keep_mixes_ready);
         assert_eq!(settings.effective_keep_ready_count(), 5);
+        assert_eq!(settings.effective_keep_after_plays(), Some(3));
     }
 
     #[test]
@@ -168,6 +180,7 @@ mod tests {
         tree.set("Prefetch:Folder", Some(" /cache/ahead/ ".into()));
         tree.set("Prefetch:KeepMixesReady", Some("true".into()));
         tree.set("Prefetch:KeepReadyCount", Some("99".into()));
+        tree.set("Prefetch:KeepAfterPlays", Some("0".into()));
         let (all, warnings) = crate::settings::AppSettings::bind(&tree);
         assert!(warnings.is_empty(), "{warnings:?}");
         let settings = all.prefetch;
@@ -182,5 +195,6 @@ mod tests {
         assert_eq!(settings.effective_folder().as_deref(), Some("/cache/ahead"));
         assert!(settings.keep_mixes_ready);
         assert_eq!(settings.effective_keep_ready_count(), 20);
+        assert_eq!(settings.effective_keep_after_plays(), None);
     }
 }

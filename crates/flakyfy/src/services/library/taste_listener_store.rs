@@ -8,7 +8,6 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use flakyfy_core::settings::GeneratedPlaylistSettings;
-use flakyfy_core::settings::generated_playlist::TasteSource;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -31,11 +30,10 @@ pub struct TasteChoices {
     pub size: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_days: Option<i32>,
+    /// Percent of a list that is new songs (TasteNewShare).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<TasteSource>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub downloads_per_week: Option<i32>,
-    /// None: songs are fetched while the listener is active enough (TasteActiveHoursPerWeek).
+    pub new_share: Option<i32>,
+    /// None: picks are got ahead while the listener is active enough (TasteActiveHoursPerWeek).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_downloads: Option<bool>,
     /// None and true: Discover Weekly once the profile is ready; false: never.
@@ -101,10 +99,13 @@ impl ListenerTaste {
     }
 }
 
-/// A dashboard save built on an older row: the row as it is now.
+/// Why a dashboard save changed nothing.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Conflict {
-    pub current: Box<ListenerTaste>,
+pub enum NotSaved {
+    /// It was built on an older row: the row as it is now.
+    Conflict(Box<ListenerTaste>),
+    /// The file could not be written, in words.
+    Disk(String),
 }
 
 /// One listener's genre lists with the server's settings filled in for every choice left open.
@@ -115,9 +116,9 @@ pub struct EffectiveTaste {
     pub count: i32,
     pub size: i32,
     pub refresh_days: i32,
-    pub source: TasteSource,
-    pub downloads_per_week: i32,
-    /// None: by activity (see [`Self::may_download`]); Some: the dashboard's own answer.
+    /// Percent of each list that is new songs, 0 to 100.
+    pub new_share: i32,
+    /// None: by activity (see [`Self::active`]); Some: the dashboard's own answer.
     pub auto_downloads: Option<bool>,
     pub active_hours_per_week: i32,
     pub discover_weekly: bool,
@@ -130,13 +131,7 @@ pub struct EffectiveTaste {
 }
 
 impl EffectiveTaste {
-    /// Whether songs may be fetched for the listener's taste lists, given their average hours a
-    /// week (None when not known, which fetches nothing unless the dashboard said yes).
-    pub fn may_download(&self, hours_per_week: Option<f64>) -> bool {
-        self.source != TasteSource::LibraryOnly && self.downloads_per_week > 0 && self.active(hours_per_week)
-    }
-
-    /// Whether anything is fetched ahead for the listener (taste lists, Discover Weekly): the
+    /// Whether the listener's picks (taste lists, Discover Weekly) are got ahead into the cache: the
     /// dashboard's own answer, else whether their average hours a week (None when not known)
     /// reach TasteActiveHoursPerWeek.
     pub fn active(&self, hours_per_week: Option<f64>) -> bool {
@@ -172,16 +167,13 @@ pub fn effective(row: Option<&ListenerTaste>, settings: &GeneratedPlaylistSettin
     mine.taste_mix_count = choices.count.unwrap_or(settings.taste_mix_count);
     mine.taste_mix_size = choices.size.unwrap_or(settings.taste_mix_size);
     mine.taste_refresh_days = choices.refresh_days.unwrap_or(settings.taste_refresh_days);
-    mine.taste_downloads_per_week = choices
-        .downloads_per_week
-        .unwrap_or(settings.taste_downloads_per_week);
+    mine.taste_new_share = choices.new_share.unwrap_or(settings.taste_new_share);
     EffectiveTaste {
         on: choices.taste_mixes.unwrap_or(settings.taste_mixes),
         count: mine.effective_taste_mix_count(),
         size: mine.effective_taste_mix_size(),
         refresh_days: mine.effective_taste_refresh_days(),
-        source: choices.source.unwrap_or(settings.taste_source),
-        downloads_per_week: mine.effective_taste_downloads_per_week(),
+        new_share: mine.effective_taste_new_share(),
         auto_downloads: choices.auto_downloads,
         active_hours_per_week: settings.effective_taste_active_hours_per_week(),
         discover_weekly: choices.discover_weekly.unwrap_or(true),
@@ -278,43 +270,50 @@ impl TasteListenerStore {
     }
 
     /// Saves the dashboard's choices for a listener only if their row is still at revision
-    /// `expected` (0 for a row that does not exist). The check and the write are one step. A
-    /// saved change bumps the revision and marks the listener due.
+    /// `expected` (0 for a row that does not exist). The check and the write are one step, the
+    /// file included: a save that cannot be written changes nothing. A saved change bumps the
+    /// revision and marks the listener due.
     pub fn update_if(
         &self,
         user: &str,
         expected: u64,
         choices: TasteChoices,
-    ) -> Result<ListenerTaste, Conflict> {
+    ) -> Result<ListenerTaste, NotSaved> {
         let key = user_key(user);
         let choices = tidy(choices);
-        let (mine, json, generation, moved) = {
-            let mut users = self.users.lock();
-            let before = users.by_name.get(&key).cloned().unwrap_or_default();
-            if before.revision != expected {
-                return Err(Conflict {
-                    current: Box::new(before),
-                });
-            }
-            let mut mine = before.clone();
-            let moved = mine.choices != choices;
-            if moved {
-                mine.choices = choices;
-                users.stamp += 1;
-                mine.revision = users.stamp;
-            }
-            if mine.is_empty() {
-                users.by_name.remove(&key);
-                mine.revision = 0;
-            } else {
-                users.by_name.insert(key.clone(), mine.clone());
-            }
-            users.generation += 1;
-            (mine, self.file_json(&users), users.generation, moved)
-        };
-        if let Some(json) = json {
-            self.save(json, generation);
+        let mut users = self.users.lock();
+        let before = users.by_name.get(&key).cloned();
+        let shown = before.clone().unwrap_or_default();
+        if shown.revision != expected {
+            return Err(NotSaved::Conflict(Box::new(shown)));
         }
+        let stamp = users.stamp;
+        let mut mine = shown;
+        let moved = mine.choices != choices;
+        if moved {
+            mine.choices = choices;
+            users.stamp += 1;
+            mine.revision = users.stamp;
+        }
+        if mine.is_empty() {
+            users.by_name.remove(&key);
+            mine.revision = 0;
+        } else {
+            users.by_name.insert(key.clone(), mine.clone());
+        }
+        users.generation += 1;
+        // Written before the lock goes, so nobody reads a choice that is then taken back.
+        if let Some(json) = self.file_json(&users)
+            && let Err(why) = self.save(json, users.generation)
+        {
+            users.stamp = stamp;
+            match before {
+                Some(before) => users.by_name.insert(key, before),
+                None => users.by_name.remove(&key),
+            };
+            return Err(NotSaved::Disk(why));
+        }
+        drop(users);
         if moved {
             self.due.lock().insert(key);
         }
@@ -349,7 +348,8 @@ impl TasteListenerStore {
             (self.file_json(&users), users.generation)
         };
         if let Some(json) = json {
-            self.save(json, generation);
+            // What a refresh found is found again; the next write brings it to the file.
+            let _ = self.save(json, generation);
         }
     }
 
@@ -431,7 +431,8 @@ impl TasteListenerStore {
         };
         *self.last_verified.lock() = Some(by_key.keys().cloned().collect());
         if let Some(json) = json {
-            self.save(json, generation);
+            // What a refresh found is found again; the next write brings it to the file.
+            let _ = self.save(json, generation);
         }
         done
     }
@@ -456,21 +457,22 @@ impl TasteListenerStore {
 
     /// Writes one generation of the rows, unless a newer one was written already, through a
     /// synced temporary file so a crash never leaves half a file.
-    fn save(&self, json: serde_json::Result<Vec<u8>>, generation: u64) {
+    fn save(&self, json: serde_json::Result<Vec<u8>>, generation: u64) -> Result<(), String> {
         let Some(path) = &self.path else {
-            return;
+            return Ok(());
         };
         let mut written = self.written.lock();
         if generation <= *written {
-            return;
+            return Ok(());
         }
-        match json {
-            Ok(json) => match state_file::write_atomic(path, &json) {
-                Ok(()) => *written = generation,
-                Err(e) => warn!("Could not save the genre list choices: {e}"),
-            },
+        let saved = json
+            .map_err(|e| e.to_string())
+            .and_then(|json| state_file::write_atomic(path, &json).map_err(|e| e.to_string()));
+        match &saved {
+            Ok(()) => *written = generation,
             Err(e) => warn!("Could not save the genre list choices: {e}"),
         }
+        saved
     }
 }
 

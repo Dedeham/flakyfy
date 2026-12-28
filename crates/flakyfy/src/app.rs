@@ -1396,7 +1396,12 @@ impl Acquisition {
         // turns again.
         {
             let acoust_id = clients.acoust_id.clone();
-            track_acquisition_queue.use_turns(Arc::new(move |wake| acoust_id.hold_lookup(wake)));
+            track_acquisition_queue.use_turns(Arc::new(move |wake| {
+                acoust_id.hold_lookup_for(
+                    crate::services::fingerprint::acoust_id_rate_limiter::LookupClass::Bulk,
+                    wake,
+                )
+            }));
         }
         // Files kept as heard are checked again on a play or a heart of their song and after each
         // heart a gate proves; a check that could now prove a better copy queues its upgrade.
@@ -2778,7 +2783,7 @@ impl Imports {
     ) -> Imports {
         use crate::services::imports::{
             ImportMatcher, ImportParts, ImportPlaylists, ImportService, ImportStore, NavidromePlaylists,
-            SpotifyLinkReader, TrickleQueue, TrickleServices, TrickleWorker,
+            SpotifyLinkReader, TrickleQueue, TrickleServices, TrickleWorker, YouTubeLinkReader,
         };
         let file = |name: &str| config_dir.map(|dir| dir.join(name));
         let queue = Arc::new(TrickleQueue::new(file("imports-trickle.json")));
@@ -2819,6 +2824,7 @@ impl Imports {
             }))
             .with_held(Arc::clone(&held_slot)),
             links: Arc::new(SpotifyLinkReader::new(SpotifyLinkReader::client())),
+            youtube_links: YouTubeLinkReader::from_settings(settings).map(Arc::new),
             settings: settings.clone(),
             tracker: Some(acquisition.acquisition_tracker.clone()),
         });

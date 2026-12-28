@@ -215,6 +215,7 @@ impl YoutubeChecker for AppYoutubeChecker {
             title: &song.title,
             seconds,
             video_id: None,
+            trusted_video: false,
             marked: &marked,
             background: true,
         };
@@ -223,7 +224,7 @@ impl YoutubeChecker for AppYoutubeChecker {
             // Both lookups answered and neither had the song.
             Ok(None) => return Compared::NoCopy,
             // The shim said its lane is full: waited out.
-            Err(Failure::Busy) => return Compared::Busy,
+            Err(Failure::Busy | Failure::RateLimited { .. }) => return Compared::Busy,
             // A lookup could not answer: not an answer, so the song is tried again.
             Err(Failure::Unreachable | Failure::Other) => return Compared::Unavailable,
             Err(Failure::Gone | Failure::Refused) => return Compared::Unavailable,
@@ -259,6 +260,7 @@ impl YoutubeChecker for AppYoutubeChecker {
             video_id: None,
             marked: &marked,
             background: true,
+            trusted_video: false,
         };
         let timeout = self
             .settings

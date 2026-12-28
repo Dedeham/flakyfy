@@ -1279,6 +1279,8 @@ No account, app or key is needed. For Spotify, Apple Music, YouTube Music, Amazo
 Deezer, Qobuz, SoundCloud, Pandora and YouTube, the page walks you through TuneMyMusic's free
 export to a file, private playlists and liked songs included, and the file comes back to
 Flakyfy. Flakyfy also reads a public Spotify playlist or album by its link (the first 100 songs), a
+public or unlisted YouTube or YouTube Music playlist by its link (each song streams from the
+video the playlist names; radio mixes cannot be read), a
 CSV from Exportify or Soundiiz (any CSV with a title and an artist column), the zip from
 Spotify's own **Download your data**, and a plain list of one Artist - Title a line, from a
 file or pasted. `IMPORTS_SONGS_PER_HOUR` (20) paces the trickle and `IMPORTS_REFRESH_HOURS` (6)

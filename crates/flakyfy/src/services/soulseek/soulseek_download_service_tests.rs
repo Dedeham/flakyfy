@@ -25,7 +25,7 @@ use super::*;
 use crate::services::common::test_fakes::FakeMetadata;
 use crate::services::common::{DownloadConcurrency, DownloadCore, DownloadServices};
 use crate::services::fingerprint::{AcoustIdClient, AcoustIdRateLimitHandler, AcoustIdRateLimiter};
-use crate::services::i_download_service::IDownloadService;
+use crate::services::i_download_service::{DirectStream, IDownloadService};
 use crate::services::local::DownloadHistoryService;
 use crate::services::local::test_support::FakeLocalLibrary;
 use crate::services::notifications::NotificationService;
@@ -721,6 +721,10 @@ struct SlskdState {
     /// What a fresh /stream sends at each format (`itag=`): the bytes and their content type.
     /// None of them answers as a shim older than fresh streams does.
     fresh_streams: HashMap<u32, (Vec<u8>, &'static str)>,
+    /// YouTube rate-limits the shim: /search and /stream answer 503 rate_limited, two minutes.
+    rate_limited: bool,
+    /// With `rate_limited`, the answer also says YouTube blocks the shim (`X-Octo-Blocked: 1`).
+    blocked: bool,
 }
 
 /// slskd as far as one walk needs: logged in, searches answered from a script, and every batch
@@ -846,6 +850,14 @@ impl Respond for FakeSlskd {
                 Some(tracks) => json_answer(&json!({"tracks": tracks}), 200),
                 None => ResponseTemplate::new(404),
             };
+        }
+        if (path == "/search" || path == "/stream") && self.state.lock().rate_limited {
+            let answer = json_answer(&json!({"error": "rate_limited", "retry_after": 120}), 503)
+                .insert_header("retry-after", "120");
+            if self.state.lock().blocked {
+                return answer.insert_header("x-octo-blocked", "1");
+            }
+            return answer;
         }
         if path == "/search" {
             let skipped: Vec<String> = request
@@ -3080,6 +3092,109 @@ async fn a_play_falls_back_to_the_yt_dlp_search_when_youtube_music_has_no_such_s
     assert_eq!(routing.you_tube_id.as_deref(), Some("vid123"));
 }
 
+/// What a play that finds no stream comes to: nothing playable for a gone video; while YouTube
+/// rate-limits the shim, rate limited with the shim's wait, whether the song still needs its pick
+/// or has a video; and once the shim says YouTube blocks it, blocked, so the player skips it.
+#[tokio::test]
+async fn a_play_while_youtube_rate_limits_the_shim_is_rate_limited_with_its_wait() {
+    let root = Root::new("flakyfy-stream-");
+    let walk = build(&root, false, |_| Arc::new(|_: &str| Vec::new())).await;
+    let gone = walk.songs[2].external_id.clone().expect("an id");
+    let unpicked = walk.songs[1].external_id.clone().expect("an id");
+    let pinned = walk.songs[0].external_id.clone().expect("an id");
+    walk.registry.set_you_tube_id(&gone, "gonevideo01");
+    walk.slskd
+        .state
+        .lock()
+        .dead_videos
+        .insert("gonevideo01".to_string());
+    walk.registry.set_you_tube_id(&pinned, "limitedvid1");
+    let open = |id: String| {
+        let service = walk.service.clone();
+        async move {
+            service
+                .open_direct_stream(
+                    "soulseek",
+                    &id,
+                    Some("bytes=0-1"),
+                    None,
+                    &CancellationToken::new(),
+                )
+                .await
+                .expect("no error")
+        }
+    };
+
+    assert!(matches!(open(gone).await, DirectStream::Unplayable));
+
+    walk.slskd.state.lock().rate_limited = true;
+    assert!(matches!(
+        open(unpicked).await,
+        DirectStream::RateLimited {
+            retry_after: 119..=120
+        }
+    ));
+    assert!(matches!(
+        open(pinned.clone()).await,
+        DirectStream::RateLimited {
+            retry_after: 119..=120
+        }
+    ));
+
+    walk.slskd.state.lock().blocked = true;
+    assert!(matches!(open(pinned).await, DirectStream::Blocked));
+}
+
+#[tokio::test]
+async fn rate_limited_stream_open_never_calls_facts_fresh_for_dead_pick_recovery() {
+    let root = Root::new("flakyfy-stream-rl-");
+    let walk = build(&root, false, |_| Arc::new(|_: &str| Vec::new())).await;
+    let pinned = walk.songs[0].external_id.clone().expect("an id");
+    walk.registry
+        .choose_stream_video(
+            &pinned,
+            crate::services::soulseek::StreamChoice {
+                video: "limitedvid1".into(),
+                by: "brandon".into(),
+                at: Utc::now(),
+                ..Default::default()
+            },
+        )
+        .expect("pinned");
+    walk.slskd.state.lock().rate_limited = true;
+
+    let result = walk
+        .service
+        .open_direct_stream(
+            "soulseek",
+            &pinned,
+            Some("bytes=0-"),
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("no error");
+    assert!(matches!(
+        result,
+        DirectStream::RateLimited {
+            retry_after: 119..=120
+        }
+    ));
+
+    let asked: Vec<String> = walk
+        ._server
+        .received_requests()
+        .await
+        .expect("recording")
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert!(
+        !asked.iter().any(|p| p == "/facts"),
+        "rate-limited /stream must not invoke /facts?fresh=1 recovery: {asked:?}"
+    );
+}
+
 #[tokio::test]
 async fn with_soulseek_off_soulseek_then_you_tube_goes_straight_to_the_mp3() {
     let root = Root::new("flakyfy-attempts-");
@@ -4378,4 +4493,245 @@ fn a_copy_that_fails_leaves_no_half_file_but_keeps_a_target_that_was_there() {
     std::fs::write(&target, b"old").expect("a file already there");
     assert!(super::copy_cleaning(&target, || Err(std::io::Error::other("no space left"))).is_err());
     assert_eq!(std::fs::read(&target).expect("kept"), b"old");
+}
+
+/// An import whose AcoustID dominant recording is an unmerged same-song compilation MBID that
+/// shares R's ISRC lands as "version not proven" instead of being thrown away in a loop.
+#[tokio::test]
+async fn an_import_accepts_same_isrc_compilation_recording_as_version_not_proven() {
+    let root = Root::new("flakyfy-import-comp-");
+    let Some((walk, _)) = verified_walk(&root).await else {
+        return;
+    };
+    {
+        let mut state = walk.slskd.state.lock();
+        state.last_download = "x".into();
+        state.lookup_by_video.insert(
+            "x".into(),
+            json!({"status": "ok", "results": [{
+                "id": "result", "score": 0.97,
+                "recordings": [{
+                    "id": "rec-club-mix-98",
+                    "title": "Started",
+                    "artists": [{"name": "Drake"}],
+                    "duration": 180,
+                    "sources": 120,
+                    "isrcs": ["USCM51400001", "GBREG9800001"],
+                }],
+            }]}),
+        );
+    }
+    let landed = import_with(&walk, import_gate(&["rec-started"]))
+        .await
+        .expect("same-ISRC compilation duplicate lands");
+    assert!(std::path::Path::new(&landed).is_file(), "{landed}");
+    let users: Vec<String> = walk.slskd.batches().into_iter().map(|(u, ..)| u).collect();
+    assert_eq!(
+        users,
+        names(&["wrongpeer"]),
+        "first matching peer lands without looping"
+    );
+}
+
+/// A resumed held import file that fails `import_refuses` remembers its Soulseek peer in the
+/// shipped scope (counted in `rejected_peers` without contaminating shared denials), skips that
+/// peer on the retry, and terminates cleanly with `HoldRefusalLimit` once `MAX_HELD_REFUSALS`
+/// held copies have failed.
+#[tokio::test]
+async fn a_refused_held_import_records_its_peer_skips_it_and_stops_at_the_cap() {
+    let root = Root::new("flakyfy-held-import-");
+    let Some((walk, _)) = verified_walk(&root).await else {
+        return;
+    };
+    let real_flac = walk
+        .slskd
+        .state
+        .lock()
+        .sound
+        .get(r"B\Drake\04 - Started.flac")
+        .expect("real flac bytes")
+        .clone();
+    let held_a = root.write(".octo-incoming/held/Track_soulseek_started/a.flac", 0);
+    std::fs::write(&held_a, &real_flac).expect("write held flac");
+    // Stamp folder token so `take_held_file` sees `FileState::Present`.
+    crate::services::common::folder_token::shared()
+        .judge_known_async(vec![held_a.clone()])
+        .await;
+
+    // AcoustID returns a conflicting-ISRC recording for the held file, then the wanted recording
+    // once rightpeer is downloaded.
+    {
+        let mut state = walk.slskd.state.lock();
+        state.last_download = "x".into();
+        state
+            .lookup_by_video
+            .insert("x".into(), answer_naming(&[("rec-remix", 12, "USCM51400099")]));
+    }
+    let song_id = walk.songs[3].external_id.as_deref().expect("an id").to_string();
+    let gate = import_gate(&["rec-started"]);
+    let err = started_with(
+        &walk,
+        crate::services::common::AcquisitionPlace {
+            origin: Some(AcquisitionOrigin::Import),
+            gates: vec![gate.clone()],
+            held_files: vec![held_a.clone()],
+            held_origins: vec![crate::services::common::HeldFileOrigin::soulseek(
+                held_a.clone(),
+                "wrongpeer",
+                r"A\Drake\04 - Started.flac",
+            )],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("all candidates are rec-remix");
+    assert!(
+        !std::path::Path::new(&held_a).exists(),
+        "refused held file deleted"
+    );
+    assert!(
+        walk.rejected.is_denied_for_shipped(
+            &song_id,
+            gate.r.as_ref().expect("gate r"),
+            Some("wrongpeer"),
+            Some(r"A\Drake\04 - Started.flac"),
+        ),
+        "held peer recorded in shipped scope: {err:?}"
+    );
+    assert!(walk.rejected.count() >= 1, "refused peers reflected in count");
+    assert!(
+        !walk
+            .rejected
+            .is_denied(Some("wrongpeer"), Some(r"A\Drake\04 - Started.flac")),
+        "shipped denial never contaminates global shared scope"
+    );
+    // Because `wrongpeer` was recorded when `held_a` failed `take_held_file`, Soulseek skipped
+    // `wrongpeer` and only downloaded from `rightpeer`.
+    let users: Vec<String> = walk.slskd.batches().into_iter().map(|(u, ..)| u).collect();
+    assert_eq!(
+        users,
+        names(&["rightpeer"]),
+        "wrongpeer skipped after held refusal"
+    );
+
+    // Reaching the hold-refusal cap terminates with `HoldRefusalLimit` without touching Soulseek.
+    let held_cap = root.write(".octo-incoming/held/Track_soulseek_started/cap.flac", 0);
+    std::fs::write(&held_cap, &real_flac).expect("write cap flac");
+    crate::services::common::folder_token::shared()
+        .judge_known_async(vec![held_cap.clone()])
+        .await;
+    let before_batches = walk.slskd.batches().len();
+    let capped = started_with(
+        &walk,
+        crate::services::common::AcquisitionPlace {
+            origin: Some(AcquisitionOrigin::Import),
+            gates: vec![gate],
+            held_files: vec![held_cap],
+            hold_refusals: 4,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("cap reached");
+    assert!(
+        capped
+            .downcast_ref::<crate::services::common::HoldRefusalLimit>()
+            .is_some(),
+        "expected HoldRefusalLimit, got: {capped:?}"
+    );
+    assert_eq!(
+        walk.slskd.batches().len(),
+        before_batches,
+        "no new Soulseek transfer started once hold refusal cap is reached"
+    );
+}
+
+/// A YouTube import refused by `import_refuses` records the video under `YOUTUBE_PEER` in the
+/// shipped scope, so a subsequent run skips that video instead of downloading it again in a loop.
+#[tokio::test]
+async fn a_youtube_import_refused_by_acoustid_records_the_video_and_skips_it_on_retry() {
+    let root = Root::new("flakyfy-yt-import-refuse-");
+    let Some((walk, preview)) = verified_walk(&root).await else {
+        return;
+    };
+    let mut settings = (*walk.settings.current()).clone();
+    settings.subsonic.you_tube_download_format = flakyfy_core::settings::YouTubeDownloadFormat::M4a;
+    walk.settings.set(settings);
+    let song_id = walk.songs[3].external_id.as_deref().expect("an id").to_string();
+    {
+        let mut state = walk.slskd.state.lock();
+        state.search_videos = vec!["ytm-atv".into()];
+        state.last_download = "ytm-atv".into();
+        state.lookup_by_video.insert(
+            "ytm-atv".into(),
+            answer_naming(&[("rec-remix", 12, "USCM51400099")]),
+        );
+        state.fresh_streams.insert(140, (preview, "audio/mp4"));
+    }
+    let gate = import_gate(&["rec-started"]);
+    let place = || crate::services::common::AcquisitionPlace {
+        origin: Some(AcquisitionOrigin::Import),
+        gates: vec![gate.clone()],
+        ..Default::default()
+    };
+    let first = tokio::time::timeout(
+        Duration::from_secs(60),
+        walk.service.execute_acquisition_to(
+            "soulseek",
+            &song_id,
+            false,
+            true,
+            Some(DownloadSource::YouTube),
+            &CancellationToken::new(),
+            None,
+            false,
+            None,
+            place(),
+        ),
+    )
+    .await
+    .expect("within a minute");
+    assert!(first.is_err(), "conflicting ISRC video refused: {first:?}");
+    assert!(
+        walk.rejected.is_denied_for_shipped(
+            &song_id,
+            gate.r.as_ref().expect("gate r"),
+            Some(crate::services::fingerprint::download_verification_service::YOUTUBE_PEER),
+            Some("ytm-atv"),
+        ),
+        "refused YouTube video recorded in shipped scope"
+    );
+    assert!(
+        !walk.rejected.is_denied(
+            Some(crate::services::fingerprint::download_verification_service::YOUTUBE_PEER),
+            Some("ytm-atv"),
+        ),
+        "shipped YouTube denial stays isolated from shared scope"
+    );
+
+    // On a second acquisition with the same gate, `ytm-atv` is skipped without re-fetching it.
+    walk.slskd.state.lock().last_download.clear();
+    let second = tokio::time::timeout(
+        Duration::from_secs(60),
+        walk.service.execute_acquisition_to(
+            "soulseek",
+            &song_id,
+            false,
+            true,
+            Some(DownloadSource::YouTube),
+            &CancellationToken::new(),
+            None,
+            false,
+            None,
+            place(),
+        ),
+    )
+    .await
+    .expect("within a minute");
+    assert!(second.is_err(), "no other video available: {second:?}");
+    assert_ne!(
+        walk.slskd.state.lock().last_download,
+        "ytm-atv",
+        "previously refused YouTube video was not re-downloaded on retry"
+    );
 }

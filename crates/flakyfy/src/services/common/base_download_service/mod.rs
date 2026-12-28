@@ -121,7 +121,7 @@ use crate::services::family::FamilyPlacement;
 use crate::services::fingerprint::MusicBrainzClient;
 use crate::services::fingerprint::download_verification_service::YOUTUBE_PEER;
 use crate::services::i_download_service::{
-    Ahead, AudioStream, DirectStreamInfo, IDownloadService, StreamPlay,
+    Ahead, AudioStream, DirectStream, DirectStreamInfo, IDownloadService, StreamPlay,
 };
 use crate::services::i_music_metadata_service::IMusicMetadataService;
 use crate::services::last_fm::LastFmService;
@@ -220,6 +220,14 @@ pub struct TrackDownload {
     pub held_files: Vec<String>,
     /// Those of `held_files` Lidarr brought, each with where its labels are read from.
     pub held_lidarr: Vec<crate::services::common::soulseek_hold_store::HeldLidarrFile>,
+    /// Candidate provenance for `held_files`.
+    pub held_origins: Vec<crate::services::common::soulseek_hold_store::HeldFileOrigin>,
+    /// Accumulated held-file refusals carried across hold resumes.
+    pub hold_refusals: u32,
+    /// Whether a held Mornye copy for this acquisition was already refused.
+    pub mornye_refused: bool,
+    /// Shared refusal progress handle across chain steps.
+    pub held_progress: crate::services::common::HeldProgress,
     /// Why the acquisition runs; None for one queued without an origin (the shipped checks).
     pub origin: Option<AcquisitionOrigin>,
     /// The gate of each heart or play that asked: a file is judged against each on its own.
@@ -342,8 +350,8 @@ pub trait DownloadBackend: Send + Sync + 'static {
     /// Checks if the service is properly configured and functional.
     async fn is_available(&self, base: &BaseDownloadService) -> bool;
 
-    /// A direct stream from the provider CDN (true streaming, no disk). The default is not
-    /// supported.
+    /// What a direct stream from the provider CDN came to (true streaming, no disk). The default
+    /// plays nothing.
     async fn get_direct_stream(
         &self,
         _base: &BaseDownloadService,
@@ -352,8 +360,8 @@ pub trait DownloadBackend: Send + Sync + 'static {
         _range_header: Option<&str>,
         _play: Option<&StreamPlay>,
         _cancellation_token: &CancellationToken,
-    ) -> anyhow::Result<Option<DirectStreamInfo>> {
-        Ok(None)
+    ) -> anyhow::Result<DirectStream> {
+        Ok(DirectStream::Unplayable)
     }
 
     /// Downloads a track and saves it to disk. Backends implement provider-specific logic
@@ -1376,6 +1384,9 @@ impl BaseDownloadService {
                 files: Vec::new(),
                 lidarr: Vec::new(),
                 users: Vec::new(),
+                origins: Vec::new(),
+                hold_refusals: options.place.hold_refusals,
+                mornye_refused: options.place.mornye_refused,
             }
             .into());
         };
@@ -1805,6 +1816,13 @@ impl BaseDownloadService {
             ahead: options.prefetch,
             held_files: options.place.held_files.clone(),
             held_lidarr: options.place.held_lidarr.clone(),
+            held_origins: options.place.held_origins.clone(),
+            hold_refusals: options
+                .place
+                .hold_refusals
+                .max(options.place.held_progress.hold_refusals()),
+            mornye_refused: options.place.mornye_refused || options.place.held_progress.mornye_refused(),
+            held_progress: options.place.held_progress.clone(),
             origin: options.place.origin,
             gates: options.place.gates.clone(),
             live_gates: options.place.live_gates.clone(),
@@ -4109,6 +4127,26 @@ impl IDownloadService for BaseDownloadService {
         play: Option<&StreamPlay>,
         cancellation_token: &CancellationToken,
     ) -> anyhow::Result<Option<DirectStreamInfo>> {
+        Ok(self
+            .open_direct_stream(
+                external_provider,
+                external_id,
+                range_header,
+                play,
+                cancellation_token,
+            )
+            .await?
+            .opened())
+    }
+
+    async fn open_direct_stream(
+        &self,
+        external_provider: &str,
+        external_id: &str,
+        range_header: Option<&str>,
+        play: Option<&StreamPlay>,
+        cancellation_token: &CancellationToken,
+    ) -> anyhow::Result<DirectStream> {
         self.backend
             .get_direct_stream(
                 self,

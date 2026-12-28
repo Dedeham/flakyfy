@@ -13,6 +13,7 @@ default-run = "flakyfy"
 doctest = false
 
 [dependencies]
+flakyfy-cluster.workspace = true
 flakyfy-core.workspace = true
 flakyfy-media.workspace = true
 flakyfy-subsonic.workspace = true

@@ -18,6 +18,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+flakyfy-cluster = { path = "crates/flakyfy-cluster" }
 flakyfy-core = { path = "crates/flakyfy-core" }
 flakyfy-subsonic = { path = "crates/flakyfy-subsonic" }
 flakyfy-media = { path = "crates/flakyfy-media" }

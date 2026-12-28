@@ -495,6 +495,13 @@ the phone's address, not Flakyfy's.
 - The starter `docker-compose.yml` is unchanged: forwarding stays off until you set Navidrome's
   side.
 
+## Several servers as one
+
+Music on more than one machine? `flakyfy cluster` puts several Flakyfy or Navidrome servers behind one
+address. Apps see one library, each song streams from the server that has it, and songs that are on
+two servers go on playing when one of them fails. It is off unless you start it: see
+[docs/cluster.md](docs/cluster.md).
+
 ## Family
 
 Flakyfy Family gives the people you share your music with accounts and libraries of their own.

@@ -1,0 +1,37 @@
+[package]
+name = "flakyfy-cluster"
+description = "Several Flakyfy or Navidrome servers behind one address: one library, and playback that goes on when a server is down."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+flakyfy-subsonic.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+futures.workspace = true
+hex.workspace = true
+md-5.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

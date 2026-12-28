@@ -38,6 +38,7 @@ use flakyfy_media::tags::TagWriterExtras;
 use flakyfy_subsonic::SubsonicResponseBuilder;
 use tokio_util::sync::CancellationToken;
 
+use crate::middleware::request_stats::RequestStats;
 use crate::services::admin::{
     AdminRecoveryCode, AdminRoleCheck, BrowseSessionStore, DirectoryBrowser, SignInThrottle,
 };
@@ -220,6 +221,8 @@ impl Deref for AppState {
 
 /// The services.
 pub struct AppInner {
+    /// How long the Subsonic calls take, for the Performance page.
+    pub request_stats: Arc<RequestStats>,
     /// The live settings: every section typed, and the raw configuration by key.
     pub settings: Arc<SettingsStore>,
     /// `RestartTracker`, snapshotted when the state is built, before anything can change a
@@ -4567,6 +4570,7 @@ impl AppState {
         let lifetime = CancellationToken::new();
         acquisition.acquisition_tracker.use_stop(lifetime.clone());
         let inner = AppInner {
+            request_stats: Arc::default(),
             settings_writer,
             restart_tracker: Arc::new(restart_tracker),
             settings,
@@ -4783,6 +4787,10 @@ impl AppState {
         state.start_family();
         state.watch_family_switch();
         state.wire_crash_reports(true);
+        let stats = Arc::clone(&state.request_stats);
+        state.workers.register("ResponsivenessProbe", move |stopping| {
+            stats.clone().run_probe(stopping)
+        });
         state
     }
 
@@ -5154,6 +5162,7 @@ impl AppState {
         let lifetime = CancellationToken::new();
         acquisition.acquisition_tracker.use_stop(lifetime.clone());
         let inner = AppInner {
+            request_stats: Arc::default(),
             restart_tracker,
             settings,
             settings_writer,

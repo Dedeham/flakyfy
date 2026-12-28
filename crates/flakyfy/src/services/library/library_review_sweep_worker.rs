@@ -47,6 +47,7 @@ use super::quality_upgrade_worker::compare_ordinal;
 use super::upgrade_queue::MornyeHold;
 use crate::services::common::IAcquisitionActivity;
 use crate::services::family::family_store::FamilyStore;
+use crate::services::family::store_file;
 use crate::services::family::{LibraryScope, NavidromeAdmin, ScopeResolver, ScopeView};
 use crate::services::fingerprint::AcoustIdRateLimiter;
 use crate::services::fingerprint::catalog_clip::CatalogClip;
@@ -1409,7 +1410,8 @@ impl LibraryReviewSweepWorker {
                 );
             }
             let trash = library_walk::trash_folder(Path::new(&root), &settings);
-            let listed = Arc::new(Self::enumerate(&root, Some(&trash)));
+            // A walk of the whole music folder: off the async worker.
+            let listed = Arc::new(store_file::blocking(|| Self::enumerate(&root, Some(&trash))));
             *self.files.lock() = Some(listed.clone());
             // A file kept as heard (or kept anyway) is the very audio a person heard: the sweep
             // never acts on it on its own, even when it checks Flakyfy's other downloads.
@@ -1442,7 +1444,8 @@ impl LibraryReviewSweepWorker {
         let mut skip = (*flakyfy_files).clone();
         skip.extend(self.mornye_held().await);
         let cursor = self.store.read(|s| s.cursor.clone());
-        let pick = self.next_target(&files, &root, cursor, &skip, keyless.is_some());
+        // Can stat every file on a pass where nothing changed: off the async worker.
+        let pick = store_file::blocking(|| self.next_target(&files, &root, cursor, &skip, keyless.is_some()));
 
         let Some(target) = pick.target.clone() else {
             let present: HashSet<&str> = files.iter().map(String::as_str).collect();
@@ -1504,7 +1507,9 @@ impl LibraryReviewSweepWorker {
                 .unwrap_or_default()
         });
         let held = self.mornye_held().await;
-        let pick = self.next_target(&files, step.root, cursor, &held, step.keyless.is_some());
+        let pick = store_file::blocking(|| {
+            self.next_target(&files, step.root, cursor, &held, step.keyless.is_some())
+        });
         let Some(target) = pick.target.clone() else {
             let now = step.now;
             self.record(step.generation, |s| {

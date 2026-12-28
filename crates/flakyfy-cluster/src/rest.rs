@@ -269,7 +269,7 @@ async fn rest_call(cluster: &Cluster, ask: &Ask) -> Response {
         // Asked anew each time: an app uses it to try a password.
         "ping" => match gather(cluster, ask, &ask.params).await {
             Ok((_, found)) => reply(ask, &found[0].1, None),
-            Err(response) => response,
+            Err(said_no) => refusal(ask, said_no),
         },
         "getalbumlist" | "getalbumlist2" => album_list(cluster, ask, &endpoint).await,
         "getsongsbygenre" => songs_by_genre(cluster, ask).await,
@@ -410,7 +410,7 @@ async fn gather(
     cluster: &Cluster,
     ask: &Ask,
     params: &Pairs,
-) -> Result<(Vec<usize>, Vec<(usize, Fields)>), Response> {
+) -> Result<(Vec<usize>, Vec<(usize, Fields)>), Option<Fields>> {
     let (members, params) = in_folder(cluster, ask, params).await?;
     let answers = join_all(
         members
@@ -430,17 +430,18 @@ async fn gather(
         }
     }
     if found.is_empty() {
-        return Err(refusal(ask, said_no));
+        return Err(said_no);
     }
     Ok((members, found))
 }
 
 /// The members to ask, and the parameters with a chosen music folder as its server numbers it.
-async fn in_folder(cluster: &Cluster, ask: &Ask, params: &Pairs) -> Result<(Vec<usize>, Pairs), Response> {
-    let mut members = cluster
-        .members(ask)
-        .await
-        .map_err(|said_no| refusal(ask, said_no))?;
+async fn in_folder(
+    cluster: &Cluster,
+    ask: &Ask,
+    params: &Pairs,
+) -> Result<(Vec<usize>, Pairs), Option<Fields>> {
+    let mut members = cluster.members(ask).await?;
     let mut params = params.clone();
     let folder = |params: &Pairs| -> Option<i64> {
         params
@@ -489,7 +490,7 @@ async fn album_list(cluster: &Cluster, ask: &Ask, endpoint: &str) -> Response {
         "random" => {
             let (members, mut found) = match gather(cluster, ask, &ask.params).await {
                 Ok(found) => found,
-                Err(response) => return response,
+                Err(said_no) => return refusal(ask, said_no),
             };
             let base = found[0].1.clone();
             let rows = shuffled(cluster, &members, &mut found, outer, "album", size);
@@ -508,7 +509,7 @@ async fn album_list(cluster: &Cluster, ask: &Ask, endpoint: &str) -> Response {
     };
     let (members, params) = match in_folder(cluster, ask, &ask.with(&["size", "offset"], &[])).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let list = List {
         endpoint: &ask.endpoint,
@@ -533,7 +534,7 @@ async fn album_list(cluster: &Cluster, ask: &Ask, endpoint: &str) -> Response {
 async fn songs_by_genre(cluster: &Cluster, ask: &Ask) -> Response {
     let (members, params) = match in_folder(cluster, ask, &ask.with(&["count", "offset"], &[])).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let list = List {
         endpoint: &ask.endpoint,
@@ -586,14 +587,14 @@ async fn search(cluster: &Cluster, ask: &Ask, endpoint: &str) -> Response {
     if !everything && offsets == [0, 0, 0] {
         let (all, found) = match gather(cluster, ask, &ask.params).await {
             Ok(found) => found,
-            Err(response) => return response,
+            Err(said_no) => return refusal(ask, said_no),
         };
         base.clone_from(&found[0].1);
         // A server that failed here is left out of the lists too.
         members = found.iter().map(|(s, _)| *s).collect::<Vec<_>>();
         params = match in_folder(cluster, ask, &ask.params).await {
             Ok((_, params)) => params,
-            Err(response) => return response,
+            Err(said_no) => return refusal(ask, said_no),
         };
         let mut found = found;
         for (kind, first) in KINDS.iter().zip(&mut firsts) {
@@ -608,7 +609,7 @@ async fn search(cluster: &Cluster, ask: &Ask, endpoint: &str) -> Response {
     } else {
         (members, params) = match in_folder(cluster, ask, &ask.params).await {
             Ok(found) => found,
-            Err(response) => return response,
+            Err(said_no) => return refusal(ask, said_no),
         };
     }
     let lists = KINDS.map(|(inner, count, offset)| {
@@ -690,7 +691,7 @@ fn shuffled(
 async fn random_songs(cluster: &Cluster, ask: &Ask) -> Response {
     let (members, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let size = ask.number("size", 10).min(500);
@@ -701,7 +702,7 @@ async fn random_songs(cluster: &Cluster, ask: &Ask) -> Response {
 async fn starred(cluster: &Cluster, ask: &Ask, outer: &str) -> Response {
     let (members, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let mut result = Fields::new();
@@ -724,7 +725,7 @@ async fn joined(
 ) -> Response {
     let (_, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let mut seen = HashSet::new();
@@ -745,7 +746,7 @@ async fn joined(
 async fn playlists(cluster: &Cluster, ask: &Ask) -> Response {
     let (_, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let mut names: HashSet<String> = HashSet::new();
@@ -769,7 +770,7 @@ async fn playlists(cluster: &Cluster, ask: &Ask) -> Response {
 async fn folders(cluster: &Cluster, ask: &Ask) -> Response {
     let (_, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let several = found.len() > 1;
@@ -794,7 +795,7 @@ async fn folders(cluster: &Cluster, ask: &Ask) -> Response {
 async fn genres(cluster: &Cluster, ask: &Ask) -> Response {
     let (_, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let mut all: BTreeMap<String, Value> = BTreeMap::new();
@@ -822,7 +823,7 @@ async fn genres(cluster: &Cluster, ask: &Ask) -> Response {
 async fn scan_status(cluster: &Cluster, ask: &Ask) -> Response {
     let (_, found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let mut status = found[0].1.get("scanStatus").cloned().unwrap_or_default();
     let of = |name: &'static str| {
@@ -841,7 +842,7 @@ async fn scan_status(cluster: &Cluster, ask: &Ask) -> Response {
 async fn artists(cluster: &Cluster, ask: &Ask, outer: &str) -> Response {
     let (_, mut found) = match gather(cluster, ask, &ask.params).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(said_no) => return refusal(ask, said_no),
     };
     let base = found[0].1.clone();
     let mut result = base.get(outer).cloned().unwrap_or_else(|| json!({}));

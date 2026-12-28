@@ -220,8 +220,12 @@ impl Index {
             .is_some_and(|servers| members.iter().any(|m| servers.contains(m)))
     }
 
+    /// How many songs have a copy, each counted once.
     pub fn songs_on_several(&self) -> usize {
-        self.songs.len()
+        self.songs
+            .iter()
+            .filter(|((server, _), copies)| copies.iter().all(|(other, _)| other > server))
+            .count()
     }
 }
 
@@ -256,6 +260,7 @@ mod tests {
         );
         assert_eq!(i.copies(&(0, "1".into())), [(1, "7".to_string())]);
         assert_eq!(i.copies(&(1, "8".into())), []);
+        assert_eq!(i.songs_on_several(), 1);
         assert!(i.shown_earlier(&[0, 1], 1, "7"));
         assert!(!i.shown_earlier(&[1], 1, "7"), "server a is down");
         assert!(!i.shown_earlier(&[0, 1], 0, "1"));

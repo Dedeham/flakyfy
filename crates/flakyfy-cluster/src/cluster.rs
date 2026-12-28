@@ -14,6 +14,7 @@ use futures::future::join_all;
 use md5::{Digest, Md5};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value};
+use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use crate::config::{Config, Server};
@@ -28,7 +29,7 @@ const JSON_WAIT: Duration = Duration::from_secs(30);
 /// The first play of a song found online can take a while to start.
 const STREAM_WAIT: Duration = Duration::from_secs(120);
 const HEALTH_WAIT: Duration = Duration::from_secs(5);
-const HEALTH_EVERY: Duration = Duration::from_secs(10);
+const HEALTH_EVERY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 const INDEX_EVERY: Duration = Duration::from_secs(15 * 60);
 const MEMBER_FOR: Duration = Duration::from_secs(60);
 const INDEX_PAGE: usize = 500;
@@ -54,6 +55,8 @@ pub struct Cluster {
     /// Who has an account where: by server and username, for a minute.
     members: Mutex<HashMap<(usize, String), (bool, Instant)>>,
     pub cursors: Cursors,
+    /// A server answers again: its library may be new to us.
+    came_back: Notify,
 }
 
 /// One request from an app.
@@ -170,6 +173,7 @@ impl Cluster {
             shelves: Mutex::new(shelves),
             members: Mutex::default(),
             cursors: Cursors::default(),
+            came_back: Notify::new(),
             servers: config.servers,
         };
         cluster.match_libraries();
@@ -226,7 +230,10 @@ impl Cluster {
         let name = &self.servers[server].name;
         match (was, up) {
             (true, false) => warn!("{name} does not answer; the others go on without it"),
-            (false, true) => info!("{name} answers again"),
+            (false, true) => {
+                info!("{name} answers again");
+                self.came_back.notify_one();
+            }
             _ => {}
         }
     }
@@ -628,7 +635,10 @@ impl Cluster {
             }
             loop {
                 self.read_libraries().await;
-                tokio::time::sleep(INDEX_EVERY).await;
+                tokio::select! {
+                    () = tokio::time::sleep(INDEX_EVERY) => {}
+                    () = self.came_back.notified() => {}
+                }
             }
         };
         tokio::join!(health, libraries);

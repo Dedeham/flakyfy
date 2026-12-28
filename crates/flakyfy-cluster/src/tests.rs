@@ -416,6 +416,30 @@ async fn a_wrong_password_is_told_even_for_someone_just_seen() {
 }
 
 #[tokio::test]
+async fn a_library_is_read_as_soon_as_its_server_is_there() {
+    let s = setup().await;
+    s.attic.away.store(true, Ordering::Relaxed);
+    let config = Config {
+        index_file: None,
+        ..s.config.clone()
+    };
+    let cluster = Cluster::new(config).expect("a cluster");
+    let watch = tokio::spawn(cluster.clone().watch());
+    while cluster.is_up(1) || cluster.song_counts()[0].is_none() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    s.attic.away.store(false, Ordering::Relaxed);
+    let read = async {
+        while cluster.song_counts()[1].is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let in_time = tokio::time::timeout(std::time::Duration::from_secs(10), read).await;
+    watch.abort();
+    assert!(in_time.is_ok());
+}
+
+#[tokio::test]
 async fn xml_is_the_default() {
     let s = setup().await;
     let text = get_text(&s.app, "/rest/getAlbumList2?type=alphabeticalByName&u=sam").await;

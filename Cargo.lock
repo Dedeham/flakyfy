@@ -688,6 +688,7 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "chrono",
+ "flakyfy-cluster",
  "flakyfy-core",
  "flakyfy-media",
  "flakyfy-subsonic",
@@ -729,6 +730,31 @@ dependencies = [
  "uuid",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "flakyfy-cluster"
+version = "2026.10.5"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "flakyfy-subsonic",
+ "futures",
+ "hex",
+ "md-5",
+ "parking_lot",
+ "rand",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "url",
 ]
 
 [[package]]

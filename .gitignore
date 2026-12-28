@@ -104,11 +104,12 @@ __pycache__/
 # The parity harness and its runs stay local.
 parity/
 
-# Markdown notes, plans and reports stay local. Published: the READMEs, the Family
-# guide the README links to and the icon attribution.
+# Markdown notes, plans and reports stay local. Published: the READMEs, the Family and
+# cluster guides the README links to and the icon attribution.
 *.md
 !README.md
 !docs/family.md
+!docs/cluster.md
 !scripts/admin-icons/SOURCES.md
 
 # Agent and Claude tooling stays local: its rules, plugin list and state are never committed.

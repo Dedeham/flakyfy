@@ -1,0 +1,23 @@
+# Several Flakyfy (or Navidrome) servers behind one address. See docs/cluster.md.
+#
+# Put this file in a folder of its own, write the three values into a .env file beside it, and
+# run: docker compose up -d
+#   FLAKYFY_CLUSTER_SERVERS=home=http://192.168.1.10:5274,attic=http://192.168.1.11:5274
+#   FLAKYFY_CLUSTER_USER=admin
+#   FLAKYFY_CLUSTER_PASSWORD=...
+# To survive the loss of the machine this runs on, run it on two machines with the same values.
+services:
+  flakyfy-cluster:
+    image: ghcr.io/dedeham/flakyfy:${FLAKYFY_IMAGE_TAG:-latest}
+    container_name: flakyfy-cluster
+    command: ["cluster"]
+    restart: unless-stopped
+    ports:
+      - "${FLAKYFY_CLUSTER_PUBLISH:-5280}:8080"
+    environment:
+      FLAKYFY_CLUSTER_SERVERS: ${FLAKYFY_CLUSTER_SERVERS:?name your servers}
+      FLAKYFY_CLUSTER_USER: ${FLAKYFY_CLUSTER_USER:-}
+      FLAKYFY_CLUSTER_PASSWORD: ${FLAKYFY_CLUSTER_PASSWORD:-}
+    volumes:
+      # What it read of each library, so a restart still knows the songs of a server that is down.
+      - ./flakyfy-cluster:/app/config

@@ -139,6 +139,9 @@ impl Respond for LibraryNavidrome {
             "rest/getArtists" => ok(
                 r#""artists":{"index":[{"name":"B","artist":[{"id":"arPR","name":"Bad Bunny","musicBrainzId":""}]},{"name":"R","artist":[{"id":"arES","name":"Rosalía","musicBrainzId":"mb-es"}]}]}"#,
             ),
+            "rest/getStarred2" => ok(
+                r#""starred2":{"song":[{"id":"own","title":"Vermisse","artist":"Dardan & Azet","starred":"2026-11-01T00:00:00Z"}]}"#,
+            ),
             _ => ok(""),
         };
         ResponseTemplate::new(200)
@@ -609,6 +612,44 @@ async fn the_overlay_puts_hearts_on_library_songs_and_leaves_outside_songs_alone
         songs[2].get("starred").and_then(Node::as_str),
         Some("2026-02-02T00:00:00Z")
     );
+}
+
+fn outside_songs() -> Vec<Node> {
+    vec![
+        song_node(r#"{"id":"x1","title":"Vermisse","artist":"Dardan","isExternal":true}"#),
+        song_node(r#"{"id":"x2","title":"Vermisse (Acoustic)","artist":"Dardan","isExternal":true}"#),
+        song_node(r#"{"id":"x3","title":"Niemals","artist":"Dardan","isExternal":true}"#),
+        song_node(r#"{"id":"lib","title":"Vermisse","artist":"Dardan"}"#),
+    ]
+}
+
+fn ids_of(songs: &[Node]) -> Vec<&str> {
+    songs.iter().filter_map(|song| str_of(song, "id")).collect()
+}
+
+#[tokio::test]
+async fn an_outside_song_gives_way_to_the_hearted_copy_credited_to_more_artists() {
+    let fixture = fixture().await;
+    let lists = service(&fixture, GeneratedPlaylistSettings::default());
+    let mut songs = outside_songs();
+
+    lists.prefer_hearted("alice", &auth(), &mut songs).await;
+
+    // Another recording, another song and the listener's own rows stay.
+    assert_eq!(ids_of(&songs), ["own", "x2", "x3", "lib"]);
+    assert_eq!(str_of(&songs[0], "starred"), Some("2026-11-01T00:00:00Z"));
+}
+
+#[tokio::test]
+async fn outside_songs_stay_when_the_hearts_cannot_be_read() {
+    let fixture = fixture().await;
+    fixture.navidrome.failing.lock().push("rest/getStarred2".into());
+    let lists = service(&fixture, GeneratedPlaylistSettings::default());
+    let mut songs = outside_songs();
+
+    lists.prefer_hearted("alice", &auth(), &mut songs).await;
+
+    assert_eq!(ids_of(&songs), ["x1", "x2", "x3", "lib"]);
 }
 
 #[tokio::test]

@@ -53,11 +53,18 @@ value_of() { sed -n "/^$1=/{s/^$1=//;s/\r\$//;p;q}" "$2"; }
 # One line per value, so a value can never add a key of its own.
 one_line() { printf '%s' "$1" | tr '\r\n' '  '; }
 
+# update/ is Flakyfy's to write, and this runs as root: a file is written inside a folder mktemp
+# just made (root's, 0700, never one a link could already sit on) and renamed into place; -T
+# replaces a link, even one to a folder, rather than moving the file into it. Created by the shell, the file gets 0644 from the
+# umask, so Flakyfy can read it even when its root is not the host's (rootless Docker,
+# userns-remap); mktemp's own files are 0600.
 write_file() { # path, then the lines to write
-  local path="$1" tmp="$1.tmp"
+  local path="$1" dir
+  dir="$(mktemp -d "$1.XXXXXX")"
   shift
-  printf '%s\n' "$@" > "$tmp"
-  mv -f "$tmp" "$path"
+  printf '%s\n' "$@" > "$dir/file"
+  mv -fT "$dir/file" "$path"
+  rmdir "$dir"
 }
 
 write_status() { # state, step, error
@@ -67,12 +74,13 @@ write_status() { # state, step, error
     "error=$(one_line "${3:-}")" "started=$started" "finished=$finished"
 }
 
-log() { printf '%s %s\n' "$(now)" "$*" >> "$LOG"; }
+# Into the log this run opened (fd 8), never through whatever update/log names later.
+log() { printf '%s %s\n' "$(now)" "$*" >&8; }
 
 # Runs a command with its output in the log.
 run() {
   log "\$ $*"
-  "$@" >> "$LOG" 2>&1
+  "$@" >&8 2>&1
 }
 
 # The failure is reported to the dashboard, so the unit itself ends cleanly.
@@ -289,6 +297,11 @@ refresh_helper() {
   run "$source/install-updater.sh" --config "$(dirname "$UPDATE_DIR")" --quiet || log "Reinstalling the helper failed; the old one stays"
 }
 
+# A link here would have root write the lock, log and status wherever the container points it.
+if [ -L "$UPDATE_DIR" ]; then
+  printf 'flakyfy-updater: %s is a link; refusing to follow it\n' "$UPDATE_DIR" >&2
+  exit 1
+fi
 mkdir -p "$UPDATE_DIR"
 cd "$FLAKYFY_DIR"
 
@@ -297,25 +310,30 @@ if [ "${1:-}" = "--describe" ]; then
   exit 0
 fi
 
-# One run at a time; systemd already ensures it, this covers a run started by hand.
-exec 9> "$UPDATE_DIR/.lock"
+# One run at a time; systemd already ensures it, this covers a run started by hand. The lock is
+# the helper itself, opened to read, so nothing in update/ is ever opened for writing by name.
+exec 9< "$0"
 flock 9
 
 [ -f "$REQUEST" ] || exit 0
 # Taken first, so the path unit cannot start again on the same request.
-mv -f "$REQUEST" "$TAKEN"
+mv -fT "$REQUEST" "$TAKEN"
 id="$(value_of id "$TAKEN")"
 tag="$(value_of tag "$TAKEN")"
 rm -f "$TAKEN"
 
-: > "$LOG"
+log_dir="$(mktemp -d "$LOG.XXXXXX")"
+exec 8>> "$log_dir/log"
+mv -fT "$log_dir/log" "$LOG"
+rmdir "$log_dir"
 started="$(now)"
 # Anything that stops the script unplanned still reaches the dashboard.
 trap 'log "stopped at line $LINENO"; write_status failed "" "The helper stopped unexpectedly. The log has the details."; exit 0' ERR
 [[ "$id" =~ $ID_PATTERN ]] || id="invalid"
-log "Update request $id for ${tag:-nothing}"
-[ "$id" != invalid ] || fail "The request had no valid id, so it was ignored."
+[ "$id" != invalid ] || { tag=""; fail "The request had no valid id, so it was ignored."; }
+# The tag is logged only once it is known to be a dated release.
 [[ "$tag" =~ $TAG_PATTERN ]] || { tag=""; fail "The request did not name a dated release, so it was ignored."; }
+log "Update request $id for $tag"
 
 mode="$(install_kind)"
 describe "$mode"

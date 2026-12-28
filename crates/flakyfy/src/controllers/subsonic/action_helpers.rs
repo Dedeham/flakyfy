@@ -402,11 +402,12 @@ fn collect_playlist_names(element: &XElement, names: &mut Vec<String>) {
 // Radio stations, as the controller exposes them.
 // -------------------------------------------------------------------------------------
 
-/// The Discovery Radio station, for an account that has a Discover Weekly list while it is on: it
-/// is not offered then. An account without a list (never built, or every build failed) keeps it.
+/// The Discovery Radio station, for an account that has a Discover Weekly list while it is on for
+/// that account: it is not offered then. An account without a list (never built, or every build failed) keeps it.
 pub fn replaced_by_discover_weekly(state: &AppState, username: &str, station: &LastFmRadioStation) -> bool {
     station.kind == LastFmRadioStationKind::Discovery
         && state.discover.enabled()
+        && state.discover.on_for(username)
         && !state.discover.store.get(username).list.is_empty()
 }
 
@@ -1083,6 +1084,36 @@ mod tests {
         );
         assert!(replaced_by_discover_weekly(&state, "anna", &station));
         assert!(!replaced_by_discover_weekly(&state, "bob", &station));
+    }
+
+    #[test]
+    fn discovery_radio_stays_for_an_account_whose_discover_weekly_is_switched_off() {
+        use crate::services::library::taste_listener_store::TasteChoices;
+        let mut settings = flakyfy_core::settings::AppSettings::default();
+        settings.discover_weekly.enabled = true;
+        let state = AppState::for_tests(settings);
+        let station = LastFmRadioStation {
+            kind: LastFmRadioStationKind::Discovery,
+            ..Default::default()
+        };
+        state.discover.store.record_build(
+            "anna",
+            1,
+            vec![crate::services::discover::store::Pick::default()],
+            chrono::Utc::now(),
+        );
+        let off = TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("anna", 0, off).is_ok());
+
+        assert!(!state.discover.on_for("anna"));
+        assert!(!replaced_by_discover_weekly(&state, "anna", &station));
+        assert!(
+            state.discover.entries("anna").is_empty(),
+            "no Discover Weekly list is served"
+        );
     }
 
     #[test]

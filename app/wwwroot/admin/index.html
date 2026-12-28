@@ -3229,6 +3229,113 @@
               <label class="switch"><input type="checkbox" name="RadioSources.LastFm" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row">
+              <div class="set-info">
+                <div class="set-info-t">Music Graph</div>
+                <div class="set-info-d">A music catalog of artists, songs and the links between them, read on your server with no outside lookups. It powers radio without a Last.fm key. Built by the Octo project, CC BY-NC 4.0.</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="f-music-graph-enabled" name="RadioSources.OpenMusicGraph" aria-label="Enable the Music Graph" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row sub music-graph-status-row">
+              <div class="set-info">
+                <div class="set-info-t music-graph-status-head"><span>Catalog status</span><span class="music-graph-pill" id="music-graph-pill" hidden></span></div>
+                <div class="set-info-d music-graph-status-copy" id="music-graph-status" aria-live="polite">Checking catalog status...</div>
+                <div class="music-graph-metrics" id="music-graph-metrics" hidden></div>
+                <p class="music-graph-note" id="music-graph-note" aria-live="polite" hidden><span class="visually-hidden">Note: </span><span id="music-graph-note-text"></span></p>
+                <p class="music-graph-issue" id="music-graph-issue" aria-live="polite" hidden></p>
+              </div>
+              <div class="set-ctrl music-graph-actions">
+                <button class="btn btn-ghost" type="button" id="music-graph-update"><svg class="icon" aria-hidden="true"><use href="#i-arrows-clockwise"/></svg><span>Update now</span></button>
+              </div>
+            </div>
+            <details class="set-more music-graph-details" id="music-graph-schedule-details">
+              <summary>Catalog update schedule and source</summary>
+              <div class="set-row stack">
+                <div class="set-info">
+                  <label class="set-info-t" for="f-music-graph-schedule">Automatic updates</label>
+                  <div class="set-info-d">How often Flakyfy checks the update address below. With no address, Flakyfy updates bring newer catalogs.</div>
+                </div>
+                <select class="set-input" id="f-music-graph-schedule" name="RadioSources.OpenMusicGraphSchedule">
+                  <option value="off">Off (manual only)</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly" selected>Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
+              <div class="set-row stack music-graph-quiet-row" id="music-graph-quiet-row">
+                <div class="set-info">
+                  <div class="set-info-t">Quiet hours</div>
+                  <div class="set-info-d">Automatic updates run during this window in your server's local time so playback stays untouched.</div>
+                </div>
+                <div class="music-graph-quiet-pair">
+                  <div class="music-graph-quiet-field">
+                    <label class="music-graph-quiet-label" for="f-music-graph-quiet-start">From</label>
+                    <select class="set-input" id="f-music-graph-quiet-start" name="RadioSources.OpenMusicGraphQuietStart" data-number="true">
+                      <option value="0">12:00 AM</option>
+                      <option value="1">1:00 AM</option>
+                      <option value="2" selected>2:00 AM</option>
+                      <option value="3">3:00 AM</option>
+                      <option value="4">4:00 AM</option>
+                      <option value="5">5:00 AM</option>
+                      <option value="6">6:00 AM</option>
+                      <option value="7">7:00 AM</option>
+                      <option value="8">8:00 AM</option>
+                      <option value="9">9:00 AM</option>
+                      <option value="10">10:00 AM</option>
+                      <option value="11">11:00 AM</option>
+                      <option value="12">12:00 PM</option>
+                      <option value="13">1:00 PM</option>
+                      <option value="14">2:00 PM</option>
+                      <option value="15">3:00 PM</option>
+                      <option value="16">4:00 PM</option>
+                      <option value="17">5:00 PM</option>
+                      <option value="18">6:00 PM</option>
+                      <option value="19">7:00 PM</option>
+                      <option value="20">8:00 PM</option>
+                      <option value="21">9:00 PM</option>
+                      <option value="22">10:00 PM</option>
+                      <option value="23">11:00 PM</option>
+                    </select>
+                  </div>
+                  <div class="music-graph-quiet-field">
+                    <label class="music-graph-quiet-label" for="f-music-graph-quiet-end">To</label>
+                    <select class="set-input" id="f-music-graph-quiet-end" name="RadioSources.OpenMusicGraphQuietEnd" data-number="true">
+                      <option value="0">12:00 AM</option>
+                      <option value="1">1:00 AM</option>
+                      <option value="2">2:00 AM</option>
+                      <option value="3">3:00 AM</option>
+                      <option value="4">4:00 AM</option>
+                      <option value="5">5:00 AM</option>
+                      <option value="6" selected>6:00 AM</option>
+                      <option value="7">7:00 AM</option>
+                      <option value="8">8:00 AM</option>
+                      <option value="9">9:00 AM</option>
+                      <option value="10">10:00 AM</option>
+                      <option value="11">11:00 AM</option>
+                      <option value="12">12:00 PM</option>
+                      <option value="13">1:00 PM</option>
+                      <option value="14">2:00 PM</option>
+                      <option value="15">3:00 PM</option>
+                      <option value="16">4:00 PM</option>
+                      <option value="17">5:00 PM</option>
+                      <option value="18">6:00 PM</option>
+                      <option value="19">7:00 PM</option>
+                      <option value="20">8:00 PM</option>
+                      <option value="21">9:00 PM</option>
+                      <option value="22">10:00 PM</option>
+                      <option value="23">11:00 PM</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="set-row stack">
+                <div class="set-info">
+                  <label class="set-info-t" for="f-music-graph-url">Catalog update address</label>
+                  <div class="set-info-d">Where Flakyfy fetches catalog updates. Leave blank to use the catalog stored on your server.</div>
+                </div>
+                <input class="set-input" id="f-music-graph-url" name="RadioSources.OpenMusicGraphUrl" type="url" placeholder="Leave blank to use a local catalog file" autocomplete="off" />
+              </div>
+            </details>
+            <div class="set-row">
               <div class="set-info"><div class="set-info-t">Deezer</div><div class="set-info-d">Artists related to the ones you play, and their top songs. No key needed. The first source of Discover Weekly.</div></div>
               <label class="switch"><input type="checkbox" name="RadioSources.Deezer" checked /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
@@ -3259,6 +3366,7 @@
             </div>
             <details class="set-more">
               <summary>How much each source counts</summary>
+              <div class="set-row stack"><div class="set-info"><label class="set-info-t" for="f-music-graph-weight">Music Graph</label><div class="set-info-d">0 to 3. 0 leaves the source out. Default: 1.0.</div></div><input class="set-input" id="f-music-graph-weight" name="RadioSources.OpenMusicGraphWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">Deezer</div><div class="set-info-d">Default: 1.0.</div></div><input class="set-input" name="RadioSources.DeezerWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">YouTube Music</div><div class="set-info-d">0 to 3. 0 leaves the source out. Default: 1.0.</div></div><input class="set-input" name="RadioSources.YouTubeMusicWeight" type="number" min="0" max="3" step="0.1" /></div>
               <div class="set-row stack"><div class="set-info"><div class="set-info-t">Last.fm</div><div class="set-info-d">Default: 0.9.</div></div><input class="set-input" name="RadioSources.LastFmWeight" type="number" min="0" max="3" step="0.1" /></div>
@@ -3600,6 +3708,82 @@
 
         <div class="set-section">
           <div class="set-head">
+            <h3 class="set-title">Genre lists by taste</h3>
+            <p class="set-desc">Lists for the genres each listener plays most, by where the artists are from, such as Deutschrap, US-Rap or Best of Pop. They take the place of the genre mixes above for anyone who has played enough.</p>
+          </div>
+          <form data-section="generated-playlists-taste" class="set-card">
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Genre lists by taste</div><div class="set-info-d">On to begin with. Each person can be changed below.</div></div>
+              <label class="switch"><input type="checkbox" id="f-taste-on" name="GeneratedPlaylists.TasteMixes" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row" data-depends-on="f-taste-on">
+              <div class="set-info"><div class="set-info-t">Lists per listener</div><div class="set-info-d">Their largest genres first.</div></div>
+              <input class="set-input" name="GeneratedPlaylists.TasteMixCount" type="number" min="1" max="10" data-number="true" aria-label="Lists per listener" />
+            </div>
+            <div class="set-row" data-depends-on="f-taste-on">
+              <div class="set-info"><div class="set-info-t">Songs per list</div></div>
+              <input class="set-input" name="GeneratedPlaylists.TasteMixSize" type="number" min="10" max="200" data-number="true" aria-label="Songs per list" />
+            </div>
+            <div class="set-row" data-depends-on="f-taste-on">
+              <div class="set-info"><div class="set-info-t">Draw again every <span class="set-opt">days</span></div></div>
+              <input class="set-input" name="GeneratedPlaylists.TasteRefreshDays" type="number" min="1" max="90" data-number="true" aria-label="Draw the lists again every this many days" />
+            </div>
+            <div class="set-row" data-depends-on="f-taste-on">
+              <div class="set-info"><div class="set-info-t">Songs come from</div><div class="set-info-d">Downloaded songs go to the listener's own library.</div></div>
+              <select class="set-input" id="f-taste-source" name="GeneratedPlaylists.TasteSource">
+                <option value="LibraryAndDownload">The library, and songs fetched for the list</option>
+                <option value="LibraryOnly">The library only</option>
+                <option value="ChartsOnly">The genre's charts, missing songs fetched</option>
+              </select>
+            </div>
+            <div class="set-row" data-depends-on="f-taste-on">
+              <div class="set-info"><div class="set-info-t">Songs fetched a week per listener</div><div class="set-info-d">0 fetches none.</div></div>
+              <input class="set-input" name="GeneratedPlaylists.TasteDownloadsPerWeek" type="number" min="0" max="1000" data-number="true" aria-label="Songs fetched a week per listener" />
+            </div>
+            <details class="set-more" data-depends-on="f-taste-on">
+              <summary>Who gets lists, and their names</summary>
+              <div class="set-row">
+                <div class="set-info"><div class="set-info-t">Lists after <span class="set-opt">plays</span></div><div class="set-info-d">Plays a listener needs, in the last 90 days or in their library's play counts, before they get lists and Discover Weekly. Below it the genre mixes stand in.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteMinPlays" type="number" min="0" max="10000" data-number="true" aria-label="Plays before a listener gets lists" />
+              </div>
+              <div class="set-row">
+                <div class="set-info"><div class="set-info-t">Songs are fetched from <span class="set-opt">hours a week</span></div><div class="set-info-d">Average listening over the last 90 days. Below it nothing is fetched ahead, for their lists or Discover Weekly.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteActiveHoursPerWeek" type="number" min="0" max="168" data-number="true" aria-label="Hours a week before songs are fetched" />
+              </div>
+              <div class="set-row">
+                <div class="set-info"><div class="set-info-t">A genre gets a list at <span class="set-opt">percent</span></div><div class="set-info-d">Of the listener's listening.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteCreateShare" type="number" min="1" max="100" data-number="true" aria-label="Percent of listening before a genre gets a list" />
+              </div>
+              <div class="set-row">
+                <div class="set-info"><div class="set-info-t">A genre keeps its list down to <span class="set-opt">percent</span></div><div class="set-info-d">Below the first number, so a list at the edge does not come and go.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteRemoveShare" type="number" min="0" max="100" data-number="true" aria-label="Percent a genre keeps its list down to" />
+              </div>
+              <div class="set-row">
+                <div class="set-info"><div class="set-info-t">A genre needs <span class="set-opt">artists</span></div><div class="set-info-d">So one artist is not a genre.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteMinArtists" type="number" min="1" max="50" data-number="true" aria-label="Artists a genre needs" />
+              </div>
+              <div class="set-row stack">
+                <div class="set-info"><div class="set-info-t">List names</div><div class="set-info-d">Pairs of genre and name, separated by ;, such as hip-hop@dach=Deutschrap; pop=Pop Hits. Empty keeps the built-in names.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteNames" type="text" maxlength="2000" placeholder="hip-hop@dach=Deutschrap" />
+              </div>
+              <div class="set-row stack">
+                <div class="set-info"><div class="set-info-t">List comment</div><div class="set-info-d">{0} becomes the list's name.</div></div>
+                <input class="set-input" name="GeneratedPlaylists.TasteCommentFormat" type="text" maxlength="200" placeholder="Weil du viel {0} hörst" />
+              </div>
+            </details>
+          </form>
+        </div>
+
+        <div class="set-section" id="taste-people" data-spot="taste-people" data-own-save hidden>
+          <div class="set-head">
+            <h3 class="set-title">Genres &amp; Playlists for each person</h3>
+            <p class="set-desc">What each person plays, and their own choices. An empty choice follows the settings above. Owner and co-admins only.</p>
+          </div>
+          <div class="set-card" id="taste-people-body"></div>
+        </div>
+
+        <div class="set-section">
+          <div class="set-head">
             <h3 class="set-title">Which mixes</h3>
             <p class="set-desc">Flakyfy serves the mixes itself: nothing is written to Navidrome, and nobody can edit one by accident.</p>
           </div>
@@ -3629,7 +3813,7 @@
               <label class="switch"><input type="checkbox" name="GeneratedPlaylists.Years" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row" data-depends-on="f-mixes-on">
-              <div class="set-info"><div class="set-info-t">Artist mixes</div><div class="set-info-d">A mix for each listener's most played artists, such as Radiohead Mix: half the artist's songs, half songs by artists like them from your library.</div><div class="set-info-d radio-note" id="mix-artist-nokey" hidden>Without a working Last.fm key, an artist mix is that artist's songs only.</div><div class="set-info-more">Last.fm names the artists like them. An artist keeps their mix while they stay near the top, so the mixes do not change with every week's plays.</div></div>
+              <div class="set-info"><div class="set-info-t">Artist mixes</div><div class="set-info-d">A mix for each listener's most played artists, such as Radiohead Mix: half the artist's songs, half songs by artists like them from your library.</div><div class="set-info-d radio-note" id="mix-artist-nokey" hidden></div><div class="set-info-more">The Music Graph knows the artists like them, and a Last.fm key adds Last.fm's. An artist keeps their mix while they stay near the top, so the mixes do not change with every week's plays.</div></div>
               <label class="switch"><input type="checkbox" id="f-mix-artists" name="GeneratedPlaylists.Artists" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
             </div>
             <div class="set-row sub" data-depends-on="f-mix-artists">
@@ -3856,6 +4040,52 @@
         </header>
         <div id="family-sections" aria-live="polite">
           <p>Loading…</p>
+        </div>
+        <div class="set-section" id="family-globals" hidden>
+          <div class="set-head">
+            <h3 class="set-title">Family settings</h3>
+            <p class="set-desc">For everyone in the family.</p>
+          </div>
+          <form data-section="family-globals" class="set-card">
+            <div class="set-row stack">
+              <div class="set-info"><div class="set-info-t">Home networks</div><div class="set-info-d">Networks that count as home, with commas between them. Everything else is away.</div></div>
+              <input class="set-input" name="Family.HomeNetworks" type="text" maxlength="2000" />
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Invite links work for <span class="set-opt">days</span></div></div>
+              <input class="set-input" name="Family.InviteDays" type="number" min="1" max="365" data-number="true" aria-label="Days an invite link works" />
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Members can be managed from away</div><div class="set-info-d">Whether the owner and co-admins can manage the family away from home.</div></div>
+              <label class="switch"><input type="checkbox" name="Family.ManageFromAway" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">The owner's apps show members' libraries</div></div>
+              <label class="switch"><input type="checkbox" name="Family.OwnerSeesMemberLibraries" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">The owner's apps show members' playlists</div></div>
+              <label class="switch"><input type="checkbox" name="Family.OwnerSeesMemberPlaylists" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Kids also skip songs with no explicit mark</div></div>
+              <label class="switch"><input type="checkbox" name="Family.KidUnratedIsExplicit" /><span class="sw-track"></span><span class="sw-thumb"></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Navidrome accounts outside the family</div></div>
+              <select class="set-input" name="Family.UnmanagedAccounts">
+                <option value="AsToday">Stay as they are</option>
+              </select>
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Radio streams per person</div></div>
+              <input class="set-input" name="Family.RadioStreamsPerPerson" type="number" min="1" max="20" data-number="true" aria-label="Radio streams per person" />
+            </div>
+            <div class="set-row">
+              <div class="set-info"><div class="set-info-t">Fast downloads may reach <span class="set-opt">times the cap</span></div><div class="set-info-d">How many times a capped member's bitrate a download may average before it is slowed.</div></div>
+              <input class="set-input" name="Family.FastPullFactor" type="number" min="0" max="100" data-number="true" aria-label="Times the cap a fast download may reach" />
+            </div>
+          </form>
         </div>
       </section>
 

@@ -172,9 +172,11 @@ use crate::services::prefetch::{
     AppKeepReadySources, HeardSampleParts, HeardSamples, KeepReadyService, KeepReadyStore, PrefetchParts,
     PrefetchService, PrefetchStore, PrefetchedFiles, PreviewCopies,
 };
+use crate::services::radio::library_radio::{LibraryRadio, SWEEP_EVERY};
 use crate::services::radio::{
-    IRadioSource, LastFmRadioSource, ListenBrainzRadioSource, RadioOutcomeStore, RadioSourceSet,
-    SongRadioService, SoundsAlikeRadioSource, YouTubeMusicRadioSource,
+    IRadioSource, LastFmRadioSource, ListenBrainzRadioSource, OpenMusicGraphRadioSource, OpenMusicGraphStore,
+    OpenMusicGraphUpdater, RadioOutcomeStore, RadioSourceSet, SongRadioService, SoundsAlikeRadioSource,
+    YouTubeMusicRadioSource, build_graph_http_client,
 };
 use crate::services::sonic::{
     BackfillOn, BackfillPace, ISonicClient, NavidromeSonicLibrary, SonicAnalysisWorker, SonicClient,
@@ -517,6 +519,9 @@ pub struct AppInner {
     pub last_fm_radio_refresh_worker: Arc<LastFmRadioRefreshWorker>,
     /// `RadioSourceSet`: every radio source (`IRadioSource`), asked together.
     pub radio_sources: Arc<RadioSourceSet>,
+    /// `OpenMusicGraphUpdater`: the Music Graph radio reads, its status and its updates; its
+    /// schedule is the "OpenMusicGraphUpdater" worker.
+    pub music_graph: Arc<OpenMusicGraphUpdater>,
     /// Discover Weekly: per-account lists and builds, and the source canary.
     pub discover: Arc<DiscoverWeekly>,
     /// `SongRadioService`: getSimilarSongs over the sources; each request hands it its own
@@ -637,6 +642,9 @@ pub struct AppInner {
     pub family_pool: Arc<FamilyPoolStore>,
     /// `listening/`: each person's completed plays, for their Listening page.
     pub listening: Arc<crate::services::listening::ListeningLog>,
+    /// `taste-listeners.json`: each person's genre list choices from the dashboard, and what the
+    /// last taste refresh found.
+    pub taste_listeners: Arc<crate::services::library::TasteListenerStore>,
     /// `crash-reports/`: what the apps upload when they crash, grouped by signature.
     pub crash_reports: Arc<crate::services::crash_reports::store::CrashStore>,
     /// The server's own panics: the slot table and the group each location belongs to.
@@ -2021,6 +2029,7 @@ struct Stores {
     family_playlists: Arc<FamilyPlaylistStore>,
     family_pool: Arc<FamilyPoolStore>,
     listening: Arc<crate::services::listening::ListeningLog>,
+    taste_listeners: Arc<crate::services::library::TasteListenerStore>,
 }
 
 impl Stores {
@@ -2206,6 +2215,9 @@ impl Stores {
                 config_dir.join("listening"),
                 settings.clone(),
             )),
+            taste_listeners: Arc::new(crate::services::library::TasteListenerStore::new(Some(
+                config_dir.join("taste-listeners.json"),
+            ))),
         }
     }
 
@@ -2973,7 +2985,10 @@ struct Radio {
     generated_playlists: Arc<GeneratedPlaylistService>,
     discover: Arc<DiscoverWeekly>,
     sources: Arc<RadioSourceSet>,
+    music_graph: Arc<OpenMusicGraphUpdater>,
     song_radio: Arc<SongRadioService>,
+    /// Flakyfy's own radio over each listener's library, over the Open Music Graph.
+    library_radio: Arc<LibraryRadio>,
     outcomes: Arc<RadioOutcomeStore>,
     sonic_store: Arc<SonicStore>,
     sonic_worker: Arc<SonicAnalysisWorker>,
@@ -3043,6 +3058,40 @@ impl Radio {
                 .with_pacing(std::time::Duration::ZERO, ListenBrainzRadioClient::MAX_QUEUE_WAIT),
             None => ListenBrainzRadioClient::new(settings.clone()),
         });
+        // The Music Graph: the newest of the one the install carries and the config folder's.
+        let (bundled_graph, bundled_graph_source, built_in_graph_fallback, graph_named_by_env) = {
+            use crate::services::radio::open_music_graph_store::{
+                BUNDLED_GRAPH_FILE_ENV, GraphSource, built_in_graph_beside_binary, bundled_graph_file,
+            };
+            match overrides.music_graph_bundled.clone() {
+                Some(bundled) => (bundled, GraphSource::BuiltIn, None, false),
+                None if std::env::var(BUNDLED_GRAPH_FILE_ENV).is_ok_and(|value| !value.trim().is_empty()) => {
+                    (
+                        bundled_graph_file(),
+                        GraphSource::Named,
+                        built_in_graph_beside_binary(),
+                        true,
+                    )
+                }
+                None => (bundled_graph_file(), GraphSource::BuiltIn, None, false),
+            }
+        };
+        let music_graph_store = Arc::new(OpenMusicGraphStore::with_bundled_as(
+            config_dir,
+            bundled_graph,
+            bundled_graph_source,
+            built_in_graph_fallback,
+        ));
+        if !music_graph_store.is_mounted() && !graph_named_by_env {
+            tracing::warn!(
+                "No Music Graph beside the binary or in the config folder, so radio goes without it. Download the file named in music-graph.pin once into the config folder, then click Update now on the dashboard's Radio page."
+            );
+        }
+        let music_graph = Arc::new(OpenMusicGraphUpdater::new(
+            music_graph_store.clone(),
+            settings.clone(),
+            build_graph_http_client(),
+        ));
         let source_list: Vec<Arc<dyn IRadioSource>> = vec![
             Arc::new(LastFmRadioSource::new(integrations.last_fm.clone())),
             Arc::new(YouTubeMusicRadioSource::new(
@@ -3051,6 +3100,10 @@ impl Radio {
             )),
             Arc::new(ListenBrainzRadioSource::new(
                 listen_brainz.clone(),
+                settings.clone(),
+            )),
+            Arc::new(OpenMusicGraphRadioSource::new(
+                music_graph_store.clone(),
                 settings.clone(),
             )),
             Arc::new(SoundsAlikeRadioSource::new(sonic_store.clone(), settings.clone())),
@@ -3074,6 +3127,8 @@ impl Radio {
             settings.clone(),
             stores.external_id_registry.clone(),
         ));
+        let library_radio = Arc::new(LibraryRadio::new(music_graph_store.clone(), settings.clone()));
+        library_radio.use_plays(state.clone());
         let refresh_queue = Arc::new(LastFmRadioRefreshQueue::new());
         let sessions = Arc::new(LastFmRadioStreamSessionStore::new());
         let cache = Arc::new(match &overrides.radio_cache_dir {
@@ -3112,6 +3167,10 @@ impl Radio {
             recommendations: Some(recommendations.clone()),
         });
         streams.use_listening(stores.listening.clone());
+        let genre_sources = sources.clone();
+        stores
+            .listening
+            .use_own_genres(move |artist| genre_sources.artist_genres(artist, 1).into_iter().next());
         let warmup = Arc::new(LastFmRadioWarmupService::new(streams.clone(), state.clone()));
         let refresh_worker = Arc::new(
             LastFmRadioRefreshWorker::new(
@@ -3153,18 +3212,23 @@ impl Radio {
             }),
         ));
         // Discover Weekly: made from each listener's library walk, kept in discover-weekly.json.
-        let discover = Arc::new(DiscoverWeekly::new(
-            Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
-            Arc::new(HealthStore::new(Some(
-                config_dir.join("radio-source-health.json"),
-            ))),
-            settings.clone(),
-            DeezerSource::new(Arc::clone(deezer)),
-            Arc::new(YouTubeMusicClient::new(settings)),
-            listen_brainz.clone(),
-            integrations.last_fm.clone(),
-            stores.external_id_registry.clone(),
-        ));
+        let discover = Arc::new(
+            DiscoverWeekly::new(
+                Arc::new(DiscoverStore::new(Some(config_dir.join("discover-weekly.json")))),
+                Arc::new(HealthStore::new(Some(
+                    config_dir.join("radio-source-health.json"),
+                ))),
+                settings.clone(),
+                DeezerSource::new(Arc::clone(deezer)),
+                Arc::new(YouTubeMusicClient::new(settings)),
+                listen_brainz.clone(),
+                integrations.last_fm.clone(),
+                stores.external_id_registry.clone(),
+            )
+            .with_listening(stores.listening.clone())
+            .with_family(stores.family_store.clone())
+            .with_radio_state(state.clone()),
+        );
         let generated_playlists = Arc::new(
             GeneratedPlaylistService::new(
                 Some(config_dir.join("generated-playlists.json")),
@@ -3178,8 +3242,23 @@ impl Radio {
             .with_countries(country_library)
             .with_family(stores.family_store.clone())
             .with_last_fm(integrations.last_fm.clone())
-            .with_discover(discover.clone()),
+            .with_discover(discover.clone())
+            .with_library_radio(library_radio.clone())
+            .with_listening(stores.listening.clone())
+            .with_recommendations(recommendations.clone()),
         );
+        // Each listener's taste choices from the dashboard: their taste lists, whether they get
+        // Discover Weekly, and whether its songs are fetched for them.
+        generated_playlists.use_taste_listeners(stores.taste_listeners.clone());
+        {
+            let (listeners, settings) = (stores.taste_listeners.clone(), settings.clone());
+            discover.use_taste_of(Arc::new(move |user: &str| {
+                crate::services::library::taste_listener_store::effective(
+                    listeners.get(user).as_ref(),
+                    &settings.current().generated_playlists,
+                )
+            }));
+        }
         Radio {
             discover,
             state,
@@ -3192,7 +3271,9 @@ impl Radio {
             refresh_worker,
             generated_playlists,
             sources,
+            music_graph,
             song_radio,
+            library_radio,
             outcomes,
             sonic_store,
             sonic_worker,
@@ -3230,6 +3311,14 @@ impl Radio {
         let outcomes = self.outcomes.clone();
         workers.register("RadioOutcomeStore", move |stopping| {
             outcomes.clone().run_flusher(stopping)
+        });
+        let library_radio = self.library_radio.clone();
+        workers.register("LibraryRadioSweep", move |stopping| {
+            library_radio.clone().run_sweeper(SWEEP_EVERY, stopping)
+        });
+        let music_graph = self.music_graph.clone();
+        workers.register("OpenMusicGraphUpdater", move |stopping| {
+            music_graph.clone().run_scheduler(stopping)
         });
     }
 }
@@ -3440,6 +3529,10 @@ pub struct TestServices {
     pub sonic_client: Option<Arc<dyn ISonicClient>>,
     /// Where `ListenBrainzRadioClient` sends its labs and API calls, unpaced.
     pub listen_brainz_radio_urls: Option<(String, String)>,
+    /// The Music Graph the install carries, in place of `data/music-graph/` beside the binary
+    /// and `FLAKYFY_MUSIC_GRAPH_FILE`. Handler tests set `Some(None)` when they name none, so the
+    /// shell's environment never reaches them; only production leaves it `None`.
+    pub music_graph_bundled: Option<Option<PathBuf>>,
     /// `Admin:SignIn`. None runs the test with the sign-in off, for the tests of what an
     /// endpoint does rather than who may call it; the sign-in tests set it.
     pub sign_in: Option<String>,
@@ -4328,6 +4421,11 @@ impl AppState {
         );
         charts.register_workers(&workers);
         catalog_stand_in.use_store_of(&settings, &charts.top_songs);
+        // The taste lists read the genre charts, and keep their outside songs playable as the
+        // chart lists do.
+        radio
+            .generated_playlists
+            .use_charts(charts.top_songs.clone(), (*charts.playlists).clone());
         let deezer_reach = Some(Arc::clone(&catalog_stand_in.reach));
         let apple_catalog = Some(Arc::clone(&catalog_stand_in.apple));
         let sync_catalog = Arc::new(SyncCatalogService::new(
@@ -4521,6 +4619,8 @@ impl AppState {
         imports.register_workers(&workers);
         // Discover Weekly picks are fetched through the import trickle, into the library.
         radio.discover.use_queue(imports.trickle.queue());
+        // Songs for the taste lists of active listeners too, each into the listener's own library.
+        radio.generated_playlists.use_taste_queue(imports.trickle.queue());
         imports.trickle.on_finished(radio.discover.fetched_listener());
         let held_playlists = start_held(
             &stores,
@@ -4697,6 +4797,7 @@ impl AppState {
             last_fm_radio_refresh_worker: radio.refresh_worker,
             discover: radio.discover.clone(),
             radio_sources: radio.sources,
+            music_graph: radio.music_graph,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
             sonic_store: radio.sonic_store,
@@ -4747,6 +4848,7 @@ impl AppState {
             ))),
             family_pool: stores.family_pool,
             listening: stores.listening,
+            taste_listeners: stores.taste_listeners,
             navidrome_admin: family_navidrome.0,
             library_index: family_navidrome.1,
             library_scope: family_navidrome.2,
@@ -4794,7 +4896,8 @@ impl AppState {
     }
 
     /// [`AppState::for_tests`] with some services swapped for a test's fakes.
-    pub fn for_tests_with(settings: AppSettings, overrides: TestServices) -> AppState {
+    pub fn for_tests_with(settings: AppSettings, mut overrides: TestServices) -> AppState {
+        overrides.music_graph_bundled.get_or_insert(None);
         let mut settings = settings;
         settings.admin.sign_in = overrides.sign_in.clone().unwrap_or_else(|| "off".to_string());
         let store = if overrides.environment.is_empty() {
@@ -5013,6 +5116,9 @@ impl AppState {
         if let Some(wired) = &catalog_stand_in {
             wired.use_store_of(&settings, &charts.top_songs);
         }
+        radio
+            .generated_playlists
+            .use_charts(charts.top_songs.clone(), (*charts.playlists).clone());
         let sync_catalog = Arc::new(SyncCatalogService::new(
             navidrome.subsonic_proxy.clone(),
             metadata_service.clone(),
@@ -5282,6 +5388,7 @@ impl AppState {
             last_fm_radio_refresh_worker: radio.refresh_worker,
             discover: radio.discover.clone(),
             radio_sources: radio.sources,
+            music_graph: radio.music_graph,
             song_radio: radio.song_radio,
             radio_outcomes: radio.outcomes,
             sonic_store: radio.sonic_store,
@@ -5332,6 +5439,7 @@ impl AppState {
             ))),
             family_pool: stores.family_pool,
             listening: stores.listening,
+            taste_listeners: stores.taste_listeners,
             navidrome_admin: family_navidrome.0,
             library_index: family_navidrome.1,
             library_scope: family_navidrome.2,
@@ -5508,6 +5616,21 @@ mod tests {
             Arc::strong_count(&state.stream_size_warmer.flights()) >= 3,
             "the play's pick registers its flights"
         );
+    }
+
+    /// A person's Discover Weekly switch on the dashboard reaches Discover Weekly, for them only.
+    #[test]
+    fn a_persons_discover_weekly_switch_reaches_discover_weekly() {
+        let state = AppState::for_tests(AppSettings::default());
+        let off = crate::services::library::taste_listener_store::TasteChoices {
+            discover_weekly: Some(false),
+            ..Default::default()
+        };
+        assert!(state.taste_listeners.update_if("alice", 0, off).is_ok());
+        assert!(!state.discover.on_for("alice"));
+        assert!(!state.discover.wanted("alice", chrono::Utc::now()));
+        assert!(state.discover.entries("alice").is_empty());
+        assert!(state.discover.on_for("bob"));
     }
 
     /// The restart tracker is built with the state, so it holds the values the process started
@@ -5759,6 +5882,7 @@ mod tests {
             "SonicAnalysisWorker",
             "TransitionBpmBackfill",
             "RadioOutcomeStore",
+            "OpenMusicGraphUpdater",
         ] {
             assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
         }
@@ -5780,7 +5904,7 @@ mod tests {
         assert!(state.sonic_store.path().ends_with("sonic-features.json"));
         assert!(state.sonic_worker.transitions().stamps_ids());
         assert_eq!(state.sonic_worker.status().state, "Waiting");
-        assert_eq!(state.radio_sources.weights(None, false).len(), 5);
+        assert_eq!(state.radio_sources.weights(None, false).len(), 6);
         let token = state
             .last_fm_radio_stream_sessions
             .issue("alice", "or1", [("u", "alice")], None);

@@ -23,6 +23,9 @@
 //!
 //!   Body values override query values; an overridden key keeps its first place.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use flakyfy_core::common::dotnet;
 use indexmap::IndexMap;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -46,6 +49,9 @@ pub struct RequestParts<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StringValuesCollection {
     entries: Vec<(String, Vec<String>)>,
+    /// Each key's place in `entries`, by [`dotnet::ordinal_ignore_case_key`]: a scan per key
+    /// made a request of many keys quadratic, minutes of CPU from one long query string.
+    index: HashMap<String, usize>,
 }
 
 impl StringValuesCollection {
@@ -57,22 +63,26 @@ impl StringValuesCollection {
     pub fn append(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
         let value = value.into();
-        match self
-            .entries
-            .iter_mut()
-            .find(|(k, _)| dotnet::eq_ignore_case(k, &key))
-        {
-            Some((_, values)) => values.push(value),
-            None => self.entries.push((key, vec![value])),
+        match self.index.entry(dotnet::ordinal_ignore_case_key(&key)) {
+            Entry::Occupied(at) => self.entries[*at.get()].1.push(value),
+            Entry::Vacant(slot) => {
+                slot.insert(self.entries.len());
+                self.entries.push((key, vec![value]));
+            }
         }
     }
 
     /// Every value sent under `key`, matched ignoring case.
     pub fn get(&self, key: &str) -> Option<&[String]> {
-        self.entries
-            .iter()
-            .find(|(k, _)| dotnet::eq_ignore_case(k, key))
-            .map(|(_, v)| v.as_slice())
+        let at = *self.index.get(&dotnet::ordinal_ignore_case_key(key))?;
+        Some(self.entries[at].1.as_slice())
+    }
+
+    /// Every value sent under `key` spelled exactly so.
+    pub fn get_spelled(&self, key: &str) -> Option<&[String]> {
+        let at = *self.index.get(&dotnet::ordinal_ignore_case_key(key))?;
+        let (spelled, values) = &self.entries[at];
+        (spelled == key).then_some(values.as_slice())
     }
 
     /// The keys as first spelled, with their values, in the order first sent.
@@ -104,18 +114,23 @@ pub fn join_values(values: &[String]) -> String {
 /// The query string by the rules in the module docs. The text is the query without its `?`;
 /// a second `?` is part of the first key.
 pub fn parse_query(raw: &str) -> StringValuesCollection {
+    parse_segments(raw, usize::MAX)
+}
+
+/// The same parse, after dropping one leading `?`. The form reader's fallback parses a body this
+/// way, and like the form reader it reads at most `VALUE_COUNT_LIMIT` values: a 30 MB body of
+/// millions of keys would otherwise take gigabytes to hold.
+pub fn parse_query_helpers(text: &str) -> StringValuesCollection {
+    parse_segments(text.strip_prefix('?').unwrap_or(text), VALUE_COUNT_LIMIT)
+}
+
+fn parse_segments(raw: &str, limit: usize) -> StringValuesCollection {
     let mut collection = StringValuesCollection::new();
-    for segment in raw.split('&').filter(|s| !s.is_empty()) {
+    for segment in raw.split('&').filter(|s| !s.is_empty()).take(limit) {
         let (name, value) = segment.split_once('=').unwrap_or((segment, ""));
         collection.append(decode_component(name), decode_component(value));
     }
     collection
-}
-
-/// The same parse, after dropping one leading `?`. The form reader's fallback parses a body this
-/// way.
-pub fn parse_query_helpers(text: &str) -> StringValuesCollection {
-    parse_query(text.strip_prefix('?').unwrap_or(text))
 }
 
 /// `+` as a space, then [`unescape_data_string`].

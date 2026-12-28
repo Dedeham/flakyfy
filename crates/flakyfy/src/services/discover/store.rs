@@ -29,6 +29,8 @@ pub struct Pick {
     pub artist_id: Option<String>,
     pub cover_url: Option<String>,
     pub duration: Option<i32>,
+    /// The catalog's explicit mark (Deezer's `explicit_content_lyrics`), none when not known.
+    pub explicit_content: Option<i32>,
     /// The library song Discover Weekly fetched for it, once the download landed. Only a song
     /// with this set is ever trashed, so a song the library already had is never touched.
     pub library_id: Option<String>,
@@ -171,6 +173,16 @@ impl DiscoverStore {
         }
     }
 
+    /// Records a week the account was not ready for (`why`): asked again next week, and the last
+    /// list stays.
+    pub fn record_waiting(&self, user: &str, week: i64, why: &str) {
+        self.update(user, |state| {
+            state.week = Some(week);
+            state.due = false;
+            state.last_error = Some(why.to_string());
+        });
+    }
+
     /// Records a failed build: the last list stays, so the account never loses its list.
     pub fn record_failure(&self, user: &str, error: &str) {
         self.update(user, |state| state.last_error = Some(error.to_string()));
@@ -239,6 +251,23 @@ mod tests {
         assert_eq!(again.history, ["a|1", "b|2"]);
         assert_eq!(again.counts["deezer"], 1);
         assert!(again.last_error.is_none() && !again.due);
+    }
+
+    #[test]
+    fn a_week_the_account_was_not_ready_for_keeps_its_list_and_is_not_asked_again() {
+        let store = DiscoverStore::new(None);
+        store.record_build("a", 1, vec![pick("x|y", "deezer")], Utc::now());
+        store.mark_due("a");
+        store.record_waiting("a", 2, "Waiting for 30 plays in the last 90 days");
+        let state = store.get("a");
+        assert_eq!((state.week, state.due, state.list.len()), (Some(2), false, 1));
+        assert!(state.last_error.is_some_and(|why| why.contains("30 plays")));
+    }
+
+    #[test]
+    fn a_pick_saved_before_explicit_marks_reads_with_none() {
+        let read: Pick = serde_json::from_str(r#"{"key":"a|b","artist":"A","title":"B"}"#).unwrap();
+        assert_eq!(read.explicit_content, None);
     }
 
     #[test]

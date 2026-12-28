@@ -98,6 +98,7 @@ async fn rig_with_duration(known: bool) -> Rig {
         new_releases: false,
         rediscover: false,
         deep_cuts: false,
+        taste_mixes: false,
         liked_songs: false,
         popular_now: false,
         charts: String::new(),

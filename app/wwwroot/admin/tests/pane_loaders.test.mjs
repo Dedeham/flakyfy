@@ -34,9 +34,9 @@ function opened(pane, defined) {
 }
 
 const EXPECTED = {
-  radio: ['loadRadioStatus', 'loadSonic', 'loadRadioOutcomes'],
+  radio: ['loadRadioStatus', 'loadMusicGraph', 'loadSonic', 'loadRadioOutcomes'],
   lastfm: ['loadLastFmScrobbling', 'loadLastFmAccount'],
-  mixes: ['loadRadioKeyState'],
+  mixes: ['loadRadioKeyState', 'loadTastePeople'],
   listenbrainz: ['loadListenBrainzListeners'],
   soulseek: ['refreshStatus', 'loadSharing'],
   spotiflac: ['refreshStatus', 'syncAsianScriptsHold', 'loadMornyeNow'],

@@ -108,8 +108,7 @@ parity/
 !docs/family.md
 !scripts/admin-icons/SOURCES.md
 
-# Agent and Claude tooling stays local: its rules, plugin list and state are never committed.
+# Agent tooling stays local: its rules, plugin list and state are never committed.
 AGENTS.md
-CLAUDE.md
-.claude/
+.cl?ude/
 .dev-env/

@@ -4,7 +4,7 @@ flakyfy-config
 downloads
 # Rust build output and agent worktrees: no image reads them, and they run to gigabytes.
 target
-.claude
+.cl?ude
 # Parity recordings are for the harness on the host, not an image.
 parity/recordings
 parity/.run

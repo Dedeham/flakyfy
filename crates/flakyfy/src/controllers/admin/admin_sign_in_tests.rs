@@ -35,6 +35,8 @@ struct FakeNavidrome {
     user_list_as_listener: AtomicBool,
     admin2_demoted: AtomicBool,
     non_admin_sees_self: AtomicBool,
+    /// Navidrome failing every sign-in with a 503, as while it restarts.
+    login_fails: AtomicBool,
     /// An flakyfy-sonic from before transition profiles, with Sounds alike turned off in .env
     /// (RADIO_SOUNDS_ALIKE=false): it reads nothing.
     sonic_off: AtomicBool,
@@ -107,6 +109,9 @@ async fn navidrome(
     };
 
     if path == "/auth/login" {
+        if fake.flag(&fake.login_fails) {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         let login: Value = serde_json::from_slice(&body).unwrap_or_default();
         let user = login["username"].as_str().unwrap_or("").to_string();
         let password = login["password"].as_str().unwrap_or("");
@@ -697,6 +702,16 @@ async fn ten_wrong_passwords_make_the_address_wait() {
     let blocked = factory.sign_in("admin", "pw").await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(blocked.header("retry-after").is_some());
+}
+
+#[tokio::test]
+async fn a_failing_navidrome_is_not_a_wrong_password_and_never_makes_anyone_wait() {
+    let factory = SignInFactory::new().await;
+    factory.navidrome.login_fails.store(true, Ordering::SeqCst);
+    for _ in 0..=SignInThrottle::MAX_FAILURES {
+        let reply = factory.sign_in("admin", "pw").await;
+        assert_eq!(reply.status, StatusCode::BAD_GATEWAY, "{}", reply.text());
+    }
 }
 
 // ---- the recovery code ------------------------------------------------------------------------

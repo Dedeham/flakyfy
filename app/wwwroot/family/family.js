@@ -342,7 +342,7 @@
         el('div', { class: 'sidebar-nav-label' }, 'Server'),
         el('a', { class: 'sidebar-nav-item', href: '/admin/' }, F.icon('out'), el('span', null, 'Server dashboard'))));
     }
-    var main = el('main', { class: 'content', id: 'view' }, el('p', { class: 'state' }, 'Loading'));
+    var main = el('main', { class: 'content', id: 'view' }, el('p', { class: 'state' }, 'Loading…'));
     var sidebar = el('aside', { class: 'sidebar', id: 'fam-sidebar', 'aria-label': 'Family page' },
       el('div', { class: 'sidebar-brand' },
         el('img', { src: '/Assets/flakyfy_logo.png', alt: '', class: 'sidebar-logo' }),
@@ -356,7 +356,11 @@
       el('button', { class: 'btn btn-ghost btn-icon', id: 'fam-menu', type: 'button', 'aria-label': 'Open the menu', 'aria-controls': 'fam-sidebar', onclick: openDrawer }, F.icon('menu')),
       el('img', { src: '/Assets/flakyfy_logo.png', alt: '', class: 'fam-topbar-logo' }),
       el('span', { class: 'fam-topbar-name' }, 'Flakyfy Family'));
+    // The address's hash names the view, so the skip link moves the focus itself.
+    var skip = el('a', { class: 'skip-link', href: '#view', onclick: function (e) { e.preventDefault(); main.focus(); } }, 'Skip to the page');
+    main.setAttribute('tabindex', '-1');
     F.clear(app).appendChild(el('div', { class: 'app fam-app' },
+      skip,
       top,
       el('div', { class: 'fam-scrim', onclick: closeDrawer, 'aria-hidden': 'true' }),
       sidebar,
@@ -395,7 +399,7 @@
     el('label', { class: 'fam-label', for: 'password' }, 'Password', pass),
     error,
     button);
-    F.clear(app).appendChild(el('div', { class: 'fam-center' },
+    F.clear(app).appendChild(el('main', { class: 'fam-center' },
       el('div', { class: 'fam-solo' },
         el('div', { class: 'sidebar-brand fam-solo-brand' },
           el('img', { src: '/Assets/flakyfy_logo.png', alt: '', class: 'sidebar-logo' }),
@@ -1163,7 +1167,7 @@
   }
 
   function lastFmCard() {
-    var body = el('div', { class: 'fam-form' }, el('p', { class: 'fam-quiet' }, 'Loading'));
+    var body = el('div', { class: 'fam-form' }, el('p', { class: 'fam-quiet' }, 'Loading…'));
     var node = card('Last.fm', 'Send what you play to your own Last.fm account.', null, body);
     var load = async function () {
       var reply = await api('GET', '/me/lastfm');
@@ -1802,7 +1806,7 @@
       el('div', { class: 'fam-pair-info', 'aria-hidden': 'true' },
         el('div', { class: 'fam-way' }, el('span', { class: 'fam-skel', style: 'width:180px;height:12px' }), el('div', { class: 'fam-skel fam-skel-row' })),
         el('div', { class: 'fam-way' }, el('span', { class: 'fam-skel', style: 'width:220px;height:12px' }), el('span', { class: 'fam-skel', style: 'width:200px;height:12px' }))),
-      el('p', { class: 'visually-hidden' }, 'Loading'));
+      el('p', { class: 'visually-hidden' }, 'Loading…'));
   }
 
   // One plain line and a retry button, with Flakyfy's reason under it when it gave one.

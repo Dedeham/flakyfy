@@ -17,3 +17,14 @@
 .acc-scroll td.acc-bar { min-width: 6rem; padding: 0; background: linear-gradient(to right, var(--accent, #c0504d) var(--pct, 0%), transparent var(--pct, 0%)); background-size: 100% 0.5rem; background-repeat: no-repeat; background-position: left center; }
 #acc-unrated { min-height: 2.5em; }
 .set-card, .set-row { min-width: 0; }
+/* Numbers line up on the right under their own heading, and rows are ruled like every other list. */
+:is(.acc-wrap, .acc-scroll) table { border-collapse: collapse; font-size: var(--t-meta); }
+:is(.acc-wrap, .acc-scroll) :is(th, td) { padding: 9px var(--s-m); text-align: right; }
+:is(.acc-wrap, .acc-scroll) :is(th, td):first-child { padding-left: 0; text-align: left; }
+:is(.acc-wrap, .acc-scroll) :is(th, td):last-child { padding-right: 0; }
+:is(.acc-wrap, .acc-scroll) thead th { color: var(--mute); font-weight: 500; }
+:is(.acc-wrap, .acc-scroll) tbody tr { border-top: 1px solid var(--hairline); }
+:is(.acc-wrap, .acc-scroll) :is(td, th)[colspan] { max-width: none; color: var(--mute); font-weight: 400; text-align: left; }
+@media (min-width: 900px) { :is(.acc-wrap, .acc-scroll) table { table-layout: fixed; } }
+/* On a phone the table scrolls sideways in its card, so no word breaks in two. */
+@media (max-width: 899px) { :is(.acc-wrap, .acc-scroll) table { width: max-content; min-width: 100%; } :is(.acc-wrap, .acc-scroll) :is(th, td) { overflow-wrap: normal; white-space: nowrap; } }

@@ -89,7 +89,7 @@
 
   // ── Step 2: your login ───────────────────────────────────────────────────────────────
   async function renderLogin(name) {
-    show([progress(2), heading('Your login', 'Loading')]);
+    show([progress(2), heading('Your login', 'Loading…')]);
     var reply = await F.api('GET', '/me/login');
     if (!reply.ok) {
       show([

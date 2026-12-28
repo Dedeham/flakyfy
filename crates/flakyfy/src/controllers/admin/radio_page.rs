@@ -130,7 +130,15 @@ async fn preview(State(state): State<AppState>, RawQuery(query): RawQuery) -> Re
     let songs: Vec<Value> = account_state
         .list
         .iter()
-        .map(|pick| json!({ "artist": pick.artist, "title": pick.title, "source": pick.source }))
+        .map(|pick| {
+            json!({
+                "artist": pick.artist,
+                "title": pick.title,
+                "source": pick.source,
+                "year": pick.year,
+                "genre": pick.genre,
+            })
+        })
         .collect();
     let mut answer = account(user.trim(), &account_state);
     answer["list"] = Value::Array(songs);

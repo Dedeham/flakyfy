@@ -33,6 +33,7 @@ const GETTING_SONGS = [
 ];
 const RADIO_AND_DISCOVERY = [
   { tab: 'radio', icon: '#i-radio', label: 'Radio' },
+  { tab: 'weekly', icon: '#i-music-notes', label: 'Discover Weekly' },
   { tab: 'search', icon: '#i-magnifying-glass', label: 'Search' },
   { tab: 'mixes', icon: '#i-playlist', label: 'Mixes' },
   { tab: 'lastfm', icon: '#b-lastfm', label: 'Last.fm' },
@@ -95,8 +96,9 @@ test('the seal-check icon is listed between radio and sign-in, and drawn in the 
   assert.ok(sprite.includes('id="i-seal-check"'));
 });
 
-test('Radio, Search and Mixes sit in that order', () => {
-  assert.equal(paneNames.indexOf('radio') + 1, paneNames.indexOf('search'));
+test('Radio, Discover Weekly, Search and Mixes sit in that order', () => {
+  assert.equal(paneNames.indexOf('radio') + 1, paneNames.indexOf('weekly'));
+  assert.equal(paneNames.indexOf('weekly') + 1, paneNames.indexOf('search'));
   assert.ok(paneNames.indexOf('search') < paneNames.indexOf('mixes'));
 });
 
@@ -122,6 +124,7 @@ test('each moved form sits in the pane the page map gives it, once', () => {
     'lastfm-personalized': 'radio',
     'radio-sources': 'radio',
     'lastfm-discovery': 'radio',
+    'discover-weekly': 'weekly',
     'subsonic-behavior': 'search',
     'checks-account': 'checks',
     'soulseek-verify': 'checks',

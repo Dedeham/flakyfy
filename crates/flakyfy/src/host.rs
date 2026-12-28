@@ -255,6 +255,7 @@ pub async fn run() -> anyhow::Result<()> {
         }
     };
     let (_, report) = tokio::join!(server_done, state.workers.shutdown_until(deadline));
+    state.connect.close_places().await;
     if !report.abandoned.is_empty() {
         warn!(
             "Abandoned background workers at shutdown: {}",

@@ -22,6 +22,8 @@ pub(crate) mod route_tests;
 pub(crate) mod album_ownership;
 pub mod browsing;
 pub(crate) mod caller_checks;
+pub mod connect;
+pub mod dashboard_address;
 pub mod downloads;
 pub mod extensions;
 pub mod family;
@@ -41,7 +43,11 @@ mod test_app;
 #[cfg(test)]
 mod closed_catalog_tests;
 #[cfg(test)]
+mod connect_tests;
+#[cfg(test)]
 mod cover_cache_tests;
+#[cfg(test)]
+mod dashboard_address_tests;
 #[cfg(test)]
 mod extensions_tests;
 #[cfg(test)]
@@ -174,6 +180,8 @@ pub fn routes() -> RouteSet {
         .merge(media::routes())
         .merge(stars::routes())
         .merge(extensions::routes())
+        .merge(connect::routes())
+        .merge(dashboard_address::routes())
         .merge(downloads::routes())
         .merge(lyrics::routes())
         .merge(top_songs::routes())

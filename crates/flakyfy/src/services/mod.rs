@@ -6,6 +6,7 @@ pub mod admin;
 pub mod apple;
 pub mod charts;
 pub mod common;
+pub mod connect;
 pub mod cover_art;
 pub mod crash_reports;
 pub mod discover;

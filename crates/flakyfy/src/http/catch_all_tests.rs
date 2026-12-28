@@ -64,6 +64,10 @@ fn flakyfy_owned_paths_are_matched_as_the_controller_matched_them() {
         ("favicon.ico", true),
         ("FAVICON.ICO", true),
         ("favicon.ico/x", false),
+        ("player", true),
+        ("Player/nope.js", true),
+        ("players", false),
+        ("brand/x.css", true),
         ("rest/ping", false),
         ("api/song", false),
     ] {

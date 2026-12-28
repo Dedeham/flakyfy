@@ -389,6 +389,8 @@ pub async fn browse_session(
         "recovery": recovery,
         "signInOff": off,
         "install": state.deploy_facts().install.as_str(),
+        // Flakyfy always plays from Navidrome; the web player reads this from any Octo server.
+        "startupMode": "navidrome",
     }));
     if user.is_some()
         && let Some(cookie) = cookie
@@ -427,6 +429,7 @@ pub async fn browse_sign_out(
     match user {
         Some(user) => {
             ended = state.browse_sessions.revoke_user(&user);
+            state.connect.revoke_user(&user);
             info!("{user} signed out everywhere ({ended} sign-ins ended)");
         }
         None => state.browse_sessions.revoke(cookie.as_deref()),

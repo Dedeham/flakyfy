@@ -196,6 +196,31 @@ pub fn with_playlist_extensions(reply: SubsonicReply, format: &str) -> SubsonicR
     }
 }
 
+/// octoConnect: a person's open devices, remote control and moving playback between them
+/// (`/rest/octoConnect*`). Listed for every caller. Version 2 adds each install's place
+/// (`places`) and taking the music here (`octoConnectResume`); version 1 stays listed for the
+/// apps that check it.
+pub const CONNECT_EXTENSION: &str = "octoConnect";
+pub const CONNECT_EXTENSION_VERSIONS: &[i32] = &[1, 2];
+
+/// A getOpenSubsonicExtensions answer with [`CONNECT_EXTENSION`] added. A failed or unreadable
+/// answer goes out as it came.
+pub fn with_connect_extension(reply: SubsonicReply, format: &str) -> SubsonicReply {
+    const OWN: &[(&str, &[i32])] = &[(CONNECT_EXTENSION, CONNECT_EXTENSION_VERSIONS)];
+    let merged = if format.eq_ignore_ascii_case("json") {
+        merge_extensions_json(&reply.body, OWN)
+    } else {
+        merge_extensions_xml(&reply.body, OWN)
+    };
+    let Some(text) = merged else {
+        return reply;
+    };
+    SubsonicReply {
+        body: text.into_bytes(),
+        ..reply
+    }
+}
+
 /// octoStreamVersions: getStreamVersions and setStreamVersion, the YouTube videos an outside
 /// song can stream from and choosing the one it plays for everyone on the server (`video=auto`
 /// goes back to Flakyfy's own pick). Listed only for callers who may choose.
@@ -424,6 +449,31 @@ impl SubsonicResponseBuilder {
             element.push(entry);
         }
         SubsonicReply::xml(&envelope("ok").child(element))
+    }
+
+    /// [`Self::create_error`] with an `octoCode` on the error, which Octo's clients key on.
+    pub fn create_coded_error(
+        &self,
+        format: &str,
+        code: i32,
+        octo_code: &str,
+        message: &str,
+    ) -> SubsonicReply {
+        if format == "json" {
+            return self.create_json_response(json!({
+                "status": "failed",
+                "version": SUBSONIC_VERSION,
+                "error": { "code": code, "message": message, "octoCode": octo_code },
+            }));
+        }
+        SubsonicReply::xml(
+            &envelope("failed").child(
+                subsonic_element("error")
+                    .attr("code", code)
+                    .attr("message", message)
+                    .attr("octoCode", octo_code),
+            ),
+        )
     }
 
     /// Creates a Subsonic error response.
